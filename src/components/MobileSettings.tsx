@@ -301,30 +301,29 @@ export function MobileSettings({
     if (!root || window.matchMedia("(prefers-reduced-motion: reduce)").matches)
       return;
     const context = gsap.context(() => {
-      if (window.matchMedia("(max-width: 760px)").matches)
+      // One transform on the root: staggering every card made the first open
+      // fight the main-thread paint budget on phones.
+      if (window.matchMedia("(max-width: 760px)").matches) {
+        root.style.willChange = "transform";
         gsap.fromTo(
           root,
           { x: "100%" },
-          { x: 0, duration: 0.3, ease: "power3.out" },
+          {
+            x: 0,
+            duration: 0.34,
+            ease: "power3.out",
+            force3D: true,
+            onComplete: () => {
+              root.style.willChange = "";
+            },
+          },
         );
-      else
+      } else
         gsap.fromTo(
           root,
-          { autoAlpha: 0, y: 16 },
-          { autoAlpha: 1, y: 0, duration: 0.28, ease: "power2.out" },
+          { autoAlpha: 0, y: 12 },
+          { autoAlpha: 1, y: 0, duration: 0.26, ease: "power2.out" },
         );
-      gsap.fromTo(
-        root.querySelectorAll(".tg-hero, .tg-card"),
-        { autoAlpha: 0, y: 14 },
-        {
-          autoAlpha: 1,
-          y: 0,
-          duration: 0.32,
-          stagger: 0.035,
-          delay: 0.04,
-          ease: "power2.out",
-        },
-      );
     }, root);
     return () => context.revert();
   }, []);
@@ -1165,7 +1164,7 @@ export function MobileSettings({
                 </span>
                 <span className="tg-row-copy">
                   Тема
-                  <small>Тёмная</small>
+                  <small>Tract Classic</small>
                 </span>
                 <Check size={17} className="tg-chevron" />
               </div>

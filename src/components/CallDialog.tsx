@@ -412,7 +412,17 @@ export function CallDialog({
         )}
         <div className="call-controls">
           {(phase === "ready" || phase === "incoming" || phase === "error") && (
-            <button className="call-accept" onClick={start}>
+            <button
+              className="call-accept"
+              aria-label={
+                phase === "incoming"
+                  ? "Принять звонок"
+                  : phase === "error"
+                    ? "Повторить звонок"
+                    : "Позвонить"
+              }
+              onClick={start}
+            >
               {phase === "error" ? (
                 <RotateCcw />
               ) : target.video ? (

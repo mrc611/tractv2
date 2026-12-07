@@ -600,6 +600,22 @@ export default function Messenger({
     const order: MobileTab[] = ["contacts", "calls", "chats", "settings"];
     const current = section === "contacts" ? 0 : section === "calls" ? 1 : 2;
     const width = () => element.getBoundingClientRect().width || 360;
+    // Touchmove fires faster than the display refreshes: batch the drag into
+    // one compositor-only transform per frame instead of one write per event.
+    let max = 360,
+      frame = 0,
+      pending = 0;
+    const paint = (x: number) => {
+      pending = x;
+      if (frame) return;
+      frame = window.requestAnimationFrame(() => {
+        frame = 0;
+        element.style.transform = `translate3d(${pending}px, 0, 0)`;
+      });
+    };
+    const settle = () => {
+      element.style.willChange = "";
+    };
     let startX = 0,
       startY = 0,
       dx = 0,
@@ -629,6 +645,8 @@ export default function Messenger({
       velocity = 0;
       direction = "none";
       active = true;
+      max = width();
+      element.style.willChange = "transform";
       gsap.killTweensOf(element);
     };
     const moved = (event: TouchEvent) => {
@@ -649,29 +667,34 @@ export default function Messenger({
       event.preventDefault();
       const atStart = current === 0 && dx > 0;
       const shift = atStart ? dx * 0.24 : dx;
-      gsap.set(element, {
-        x: Math.max(-width(), Math.min(width(), shift)),
-      });
+      paint(Math.max(-max, Math.min(max, shift)));
     };
     const ended = () => {
       if (!active) return;
       active = false;
-      if (direction !== "h") return;
+      if (direction !== "h") {
+        settle();
+        return;
+      }
       if (Math.abs(dx) > 10) blockClick();
-      const max = width();
       const flick = Math.abs(velocity) > 0.55 && Math.abs(dx) > 46;
       const atStart = current === 0 && dx > 0;
       const commit =
         (Math.abs(dx) > max * 0.32 || flick) && !atStart && Math.abs(dx) > 0;
       if (!commit) {
-        gsap.to(element, { x: 0, duration: 0.3, ease: "power3.out" });
+        gsap.to(element, {
+          x: 0,
+          duration: 0.32,
+          ease: "power3.out",
+          onComplete: settle,
+        });
         return;
       }
       const directionSign = dx < 0 ? 1 : -1;
       const next = dx < 0 ? order[current + 1] : order[current - 1];
       gsap.to(element, {
         x: directionSign * max,
-        duration: 0.2,
+        duration: 0.19,
         ease: "power2.in",
         onComplete: () => {
           gsap.set(element, { x: 0 });
@@ -687,7 +710,12 @@ export default function Messenger({
             gsap.fromTo(
               element,
               { x: directionSign * max * 0.3 },
-              { x: 0, duration: 0.28, ease: "power3.out" },
+              {
+                x: 0,
+                duration: 0.32,
+                ease: "power3.out",
+                onComplete: settle,
+              },
             );
           });
         },
@@ -695,7 +723,12 @@ export default function Messenger({
     };
     const cancelled = () => {
       active = false;
-      gsap.to(element, { x: 0, duration: 0.24, ease: "power3.out" });
+      gsap.to(element, {
+        x: 0,
+        duration: 0.26,
+        ease: "power3.out",
+        onComplete: settle,
+      });
     };
     element.addEventListener("touchstart", began, { passive: true });
     element.addEventListener("touchmove", moved, { passive: false });
@@ -719,19 +752,43 @@ export default function Messenger({
     )
       return;
     gsap.killTweensOf(element);
-    if (mobileChat)
+    if (mobileChat) {
+      element.style.willChange = "transform";
       gsap.fromTo(
         element,
         { x: "100%" },
-        { x: 0, duration: 0.3, ease: "power3.out" },
+        {
+          x: 0,
+          duration: 0.34,
+          ease: "power3.out",
+          force3D: true,
+          onComplete: () => {
+            element.style.willChange = "";
+          },
+        },
       );
-    else gsap.set(element, { x: 0 });
+    } else gsap.set(element, { x: 0 });
   }, [mobileChat]);
   useEffect(() => {
     if (!mobileChat) return;
     const element = conversationRef.current;
     if (!element) return;
     const width = () => element.getBoundingClientRect().width || 360;
+    // The edge swipe follows the finger with one transform per frame.
+    let max = 360,
+      frame = 0,
+      pending = 0;
+    const paint = (x: number) => {
+      pending = x;
+      if (frame) return;
+      frame = window.requestAnimationFrame(() => {
+        frame = 0;
+        element.style.transform = `translate3d(${pending}px, 0, 0)`;
+      });
+    };
+    const settle = () => {
+      element.style.willChange = "";
+    };
     let startX = 0,
       startY = 0,
       dx = 0,
@@ -750,6 +807,8 @@ export default function Messenger({
       velocity = 0;
       direction = "none";
       active = touch.clientX < 46;
+      max = width();
+      if (active) element.style.willChange = "transform";
       gsap.killTweensOf(element);
     };
     const moved = (event: TouchEvent) => {
@@ -769,32 +828,45 @@ export default function Messenger({
       if (direction !== "h") return;
       if (dx < 0) dx = 0;
       event.preventDefault();
-      gsap.set(element, { x: Math.min(width(), dx) });
+      paint(Math.min(max, dx));
     };
     const ended = () => {
       if (!active) return;
       active = false;
-      if (direction !== "h") return;
-      const max = width();
+      if (direction !== "h") {
+        settle();
+        return;
+      }
       const commit = dx > max * 0.3 || (velocity > 0.55 && dx > 48);
       if (!commit) {
-        gsap.to(element, { x: 0, duration: 0.3, ease: "power3.out" });
+        gsap.to(element, {
+          x: 0,
+          duration: 0.32,
+          ease: "power3.out",
+          onComplete: settle,
+        });
         return;
       }
       gsap.to(element, {
         x: max,
-        duration: 0.22,
+        duration: 0.21,
         ease: "power2.in",
         onComplete: () => {
           setMobileChat(false);
           setChatSearch(null);
           gsap.set(element, { x: 0 });
+          settle();
         },
       });
     };
     const cancelled = () => {
       active = false;
-      gsap.to(element, { x: 0, duration: 0.24, ease: "power3.out" });
+      gsap.to(element, {
+        x: 0,
+        duration: 0.26,
+        ease: "power3.out",
+        onComplete: settle,
+      });
     };
     element.addEventListener("touchstart", began, { passive: true });
     element.addEventListener("touchmove", moved, { passive: false });
