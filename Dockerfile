@@ -35,7 +35,7 @@ COPY --from=builder --chown=tract:tract /app/.next/standalone ./
 COPY --from=builder --chown=tract:tract /app/.next/static ./.next/static
 COPY --from=builder --chown=tract:tract /app/public ./public
 COPY --from=production-dependencies --chown=tract:tract /app/node_modules ./node_modules
-COPY --from=migration-cli /usr/local/lib/node_modules/drizzle-kit /usr/local/lib/node_modules/drizzle-kit
+COPY --from=migration-cli /usr/local/lib/node_modules /usr/local/lib/node_modules
 COPY --from=migration-cli /usr/local/bin/drizzle-kit /usr/local/bin/drizzle-kit
 COPY --chown=tract:tract package.json drizzle.config.ts ./
 COPY --chown=tract:tract tsconfig.json ./tsconfig.json
