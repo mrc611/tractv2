@@ -40,6 +40,10 @@ COPY --from=migration-cli /usr/local/lib/node_modules /usr/local/lib/node_module
 # that symlink into a regular file, so Node resolves drizzle-kit's dependencies
 # from /usr/local/bin and cannot find its nested esbuild. Recreate the symlink.
 RUN ln -sfn ../lib/node_modules/drizzle-kit/bin.cjs /usr/local/bin/drizzle-kit
+# drizzle-kit resolves drizzle-orm and the pg driver from its own package
+# location, not from /app, so link the app's pinned copies into the global tree.
+RUN ln -sfn /app/node_modules/drizzle-orm /usr/local/lib/node_modules/drizzle-orm \
+ && ln -sfn /app/node_modules/pg /usr/local/lib/node_modules/pg
 COPY --chown=tract:tract package.json drizzle.config.ts ./
 COPY --chown=tract:tract tsconfig.json ./tsconfig.json
 COPY --chown=tract:tract src/db ./src/db
