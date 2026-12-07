@@ -72,6 +72,34 @@ services:
       - /app/.next/cache:size=128m,uid=1001,gid=1001,mode=0750
     networks: [tract-internal]
 
+  # TURN relay for calls. Host networking keeps the UDP relay range reachable
+  # without publishing thousands of ports through Docker's proxy, and it lets
+  # coturn advertise the host's real address in ICE candidates.
+  turn:
+    image: coturn/coturn:4.19.2-r0-alpine
+    restart: unless-stopped
+    network_mode: host
+    entrypoint: ["/bin/sh", "-c"]
+    environment:
+      TURN_REALM: ${TURN_REALM:-tract}
+      TURN_USERNAME: ${TURN_USERNAME:-tract}
+      TURN_CREDENTIAL: ${TURN_CREDENTIAL:?Set TURN_CREDENTIAL in .env}
+      TURN_PORT: ${TURN_PORT:-3478}
+      TURN_MIN_PORT: ${TURN_MIN_PORT:-49160}
+      TURN_MAX_PORT: ${TURN_MAX_PORT:-49200}
+      TURN_EXTERNAL_IP: ${TURN_EXTERNAL_IP:-}
+    command:
+      - >
+        exec turnserver -n --log-file=stdout --lt-cred-mech --fingerprint
+        --realm="$$TURN_REALM" --user="$$TURN_USERNAME:$$TURN_CREDENTIAL"
+        --listening-port="$$TURN_PORT"
+        --min-port="$$TURN_MIN_PORT" --max-port="$$TURN_MAX_PORT"
+        --no-tls --no-dtls --no-cli --no-multicast-peers --stale-nonce=600
+        --total-quota=100
+        $${TURN_EXTERNAL_IP:+--external-ip=$$TURN_EXTERNAL_IP}
+    security_opt:
+      - no-new-privileges:true
+
 volumes:
   tract-postgres:
     name: tract-postgres

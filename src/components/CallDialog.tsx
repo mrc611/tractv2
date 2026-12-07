@@ -313,10 +313,10 @@ export function CallDialog({
               await conn.addIceCandidate(candidate.data).catch(() => {});
             }
           }
-        if (phase === "connecting" && Date.now() - ringStart.current > 90000) {
+        if (phase === "connecting" && Date.now() - ringStart.current > 30000) {
           await finish();
           setError(
-            "Истекло время подключения. Проверьте сеть и настройки TURN.",
+            "Не удалось соединить устройства за 30 секунд. Если вы в мобильной сети, нужен TURN-сервер: проверьте TURN_URLS и открытые порты.",
           );
           setPhase("error");
         }

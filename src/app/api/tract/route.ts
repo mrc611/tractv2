@@ -1024,9 +1024,13 @@ async function handlePost(
       const iceServers: RTCIceServer[] = [
         { urls: "stun:stun.l.google.com:19302" },
       ];
-      if (process.env.TURN_URLS)
+      const turnUrls = (process.env.TURN_URLS || "")
+        .split(",")
+        .map((url) => url.trim())
+        .filter(Boolean);
+      if (turnUrls.length)
         iceServers.push({
-          urls: process.env.TURN_URLS.split(","),
+          urls: turnUrls,
           username: process.env.TURN_USERNAME || "",
           credential: process.env.TURN_CREDENTIAL || "",
         });
