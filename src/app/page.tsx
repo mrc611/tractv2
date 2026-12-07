@@ -15,7 +15,6 @@ export default async function Page({
     const params = await searchParams;
     return (
       <AuthScreen
-        registrationEnabled={process.env.ALLOW_REGISTRATION !== "false"}
         sessionExpired={params.session === "expired"}
         build={await buildId()}
       />

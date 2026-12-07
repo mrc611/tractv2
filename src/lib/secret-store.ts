@@ -6,6 +6,9 @@ import type { Chat, Message, Snapshot } from "./types";
 export type SecretStore = { chats: Chat[]; messages: Message[] };
 
 const key = (userId: string) => "tract-secret-store:" + userId;
+// A long secret chat easily exhausts the localStorage quota, after which every
+// write would fail silently and new messages would vanish on reload.
+const MAX_MESSAGES = 2000;
 
 export function readSecretStore(userId: string): SecretStore {
   if (typeof window === "undefined") return { chats: [], messages: [] };
@@ -24,10 +27,24 @@ export function readSecretStore(userId: string): SecretStore {
 
 export function writeSecretStore(userId: string, store: SecretStore) {
   if (typeof window === "undefined") return;
-  try {
-    localStorage.setItem(key(userId), JSON.stringify(store));
-  } catch {
-    /* Storage full: the message stays in memory for this session. */
+  let keep = Math.min(store.messages.length, MAX_MESSAGES);
+  for (;;) {
+    const messages =
+      keep >= store.messages.length
+        ? store.messages
+        : store.messages.slice(store.messages.length - keep);
+    try {
+      localStorage.setItem(
+        key(userId),
+        JSON.stringify({ chats: store.chats, messages }),
+      );
+      if (messages !== store.messages) store.messages = messages;
+      return;
+    } catch {
+      // Storage full: keep the newest messages and shrink the history further.
+      if (!keep) return;
+      keep = Math.floor(keep / 4);
+    }
   }
 }
 
@@ -44,7 +61,7 @@ export function mergeSecretStore(snapshot: Snapshot, userId: string): Snapshot {
     if (!seen.has(message.id)) messages.push(message);
   messages.sort(
     (a, b) =>
-      new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
+      new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime(),
   );
   return { ...snapshot, chats, messages };
 }

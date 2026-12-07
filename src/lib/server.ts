@@ -7,6 +7,7 @@ import {
   messages,
   calls,
   rateLimits,
+  messageHidden,
 } from "@/db/schema";
 import {
   and,
@@ -20,6 +21,7 @@ import {
   lt,
   like,
   isNotNull,
+  notExists,
 } from "drizzle-orm";
 import { randomBytes, createHash } from "node:crypto";
 import { cookies, headers } from "next/headers";
@@ -138,6 +140,9 @@ export async function logout(policy: SessionCookiePolicy) {
     path: "/",
   });
 }
+// The media sweep touches every message of a chat, so snapshot() only runs it
+// once a minute instead of on each poll and page render.
+let lastMediaSweep = 0;
 export async function limit(key: string, max: number) {
   const since = new Date(Date.now() - 15 * 60000);
   const [row] = await db
@@ -212,16 +217,21 @@ export async function snapshot(u: DbUser): Promise<Snapshot> {
       );
   // Media is a temporary relay: after an hour the server copy is gone and
   // only devices that downloaded it keep a copy in their local cache.
-  await db
-    .update(messages)
-    .set({ media: sql`concat('/api/media/', ${messages.id})` })
-    .where(
-      and(
-        isNotNull(messages.media),
-        like(messages.media, "data:%"),
-        lt(messages.createdAt, new Date(Date.now() - 60 * 60000)),
-      ),
-    );
+  const sweepAt = Date.now();
+  if (ids.length && sweepAt - lastMediaSweep > 60000) {
+    lastMediaSweep = sweepAt;
+    await db
+      .update(messages)
+      .set({ media: sql`concat('/api/media/', ${messages.id})` })
+      .where(
+        and(
+          inArray(messages.chatId, ids),
+          isNotNull(messages.media),
+          like(messages.media, "data:%"),
+          lt(messages.createdAt, new Date(sweepAt - 60 * 60000)),
+        ),
+      );
+  }
   const [allMembers, allMessages, log] = await Promise.all([
     ids.length
       ? db.select().from(members).where(inArray(members.chatId, ids))
@@ -247,7 +257,23 @@ export async function snapshot(u: DbUser): Promise<Snapshot> {
             >`case when ${messages.media} like 'data:%' then '/api/media/' || ${messages.id} else ${messages.media} end`,
           })
           .from(messages)
-          .where(inArray(messages.chatId, ids))
+          .where(
+            and(
+              inArray(messages.chatId, ids),
+              // Messages hidden "only for me" stay for the other members.
+              notExists(
+                db
+                  .select({ hit: sql`1` })
+                  .from(messageHidden)
+                  .where(
+                    and(
+                      eq(messageHidden.messageId, messages.id),
+                      eq(messageHidden.userId, u.id),
+                    ),
+                  ),
+              ),
+            ),
+          )
           .orderBy(desc(messages.createdAt))
           .limit(600)
       : [],
@@ -355,7 +381,11 @@ export async function snapshot(u: DbUser): Promise<Snapshot> {
       ...c,
       status:
         c.status === "ringing" && c.createdAt.getTime() < Date.now() - 60000
-          ? "missed"
+          ? // Only the person who received the call can have missed it; for
+            // the caller it is an unanswered (cancelled) call.
+            c.callee === u.id
+            ? "missed"
+            : "cancelled"
           : c.status,
       createdAt: c.createdAt.toISOString(),
     })),

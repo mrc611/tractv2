@@ -560,7 +560,9 @@ export function Sidebar({
                           ? "Пропущенный"
                           : c.status === "declined"
                             ? "Отклонён"
-                            : c.duration
+                            : c.status === "cancelled"
+                              ? "Отменён"
+                              : c.duration
                               ? `${c.caller === data.me.id ? "Исходящий" : "Входящий"} (${formatDuration(c.duration)})`
                               : c.caller === data.me.id
                                 ? "Исходящий"

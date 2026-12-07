@@ -130,6 +130,22 @@ export const messages = pgTable(
   },
   (t) => [index("tract_messages_chat_date").on(t.chatId, t.createdAt)],
 );
+// Messages a member removed "only for me": the row stays for everyone else.
+export const messageHidden = pgTable(
+  "tract_message_hidden",
+  {
+    messageId: text("message_id")
+      .notNull()
+      .references(() => messages.id, { onDelete: "cascade" }),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.messageId, t.userId] })],
+);
 export const mediaDeliveries = pgTable(
   "tract_media_deliveries",
   {

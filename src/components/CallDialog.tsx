@@ -184,13 +184,20 @@ export function CallDialog({
       local.current = stream;
       if (localRef.current) localRef.current.srcObject = stream;
       const config = await api("ice-config");
-      const conn = new RTCPeerConnection({ iceServers: config.iceServers });
+      const conn = new RTCPeerConnection({
+        iceServers: config.iceServers,
+        iceCandidatePoolSize: 2,
+        bundlePolicy: "max-bundle",
+        rtcpMuxPolicy: "require",
+      });
       pc.current = conn;
       stream.getTracks().forEach((t) => conn.addTrack(t, stream));
       conn.ontrack = (e) => {
-        if (remoteRef.current)
+        if (remoteRef.current) {
           remoteRef.current.srcObject =
             e.streams[0] || new MediaStream([e.track]);
+          void remoteRef.current.play().catch(() => {});
+        }
       };
       conn.onicecandidate = (e) => {
         if (!e.candidate) return;
@@ -263,7 +270,9 @@ export function CallDialog({
       try {
         const c = await api("call-status", { id: id.current });
         if (!alive.current) return;
-        if (["ended", "missed", "declined"].includes(c.status)) {
+        if (
+          ["ended", "missed", "declined", "cancelled"].includes(c.status)
+        ) {
           ended.current = true;
           stop();
           setError(
@@ -271,7 +280,9 @@ export function CallDialog({
               ? "Собеседник отклонил звонок"
               : c.status === "missed"
                 ? "Нет ответа"
-                : "Разговор завершён",
+                : c.status === "cancelled"
+                  ? "Звонок отменён"
+                  : "Разговор завершён",
           );
           setPhase("ended");
           return;
@@ -316,7 +327,7 @@ export function CallDialog({
       } finally {
         pollBusy.current = false;
       }
-    }, 950);
+    }, 700);
     return () => clearInterval(timer);
   }, [phase, finish, meId, stop]);
   const close = () => {

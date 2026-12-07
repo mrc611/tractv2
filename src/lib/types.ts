@@ -94,18 +94,32 @@ export function preview(m?: Message) {
           ? m.fileName || "Документ"
           : m.text || "Фотография";
 }
-export async function api(
+export async function api<T = Record<string, any>>(
   action: string,
   payload: Record<string, unknown> = {},
-) {
+): Promise<T> {
   const response = await fetch("/api/tract", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ action, ...payload }),
     cache: "no-store",
   });
-  const data = await response.json();
-  if (!response.ok)
-    throw new Error(data.error || "Не удалось выполнить действие");
-  return data;
+  // A proxy or a crashed route can answer with HTML, so never assume JSON.
+  const raw = await response.text();
+  let data: Record<string, unknown> = {};
+  try {
+    if (raw) data = JSON.parse(raw) as Record<string, unknown>;
+  } catch {
+    data = {};
+  }
+  if (!response.ok) {
+    const error = new Error(
+      typeof data.error === "string"
+        ? data.error
+        : "Сервер временно недоступен. Попробуйте ещё раз.",
+    ) as Error & { status?: number };
+    error.status = response.status;
+    throw error;
+  }
+  return data as unknown as T;
 }

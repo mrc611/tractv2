@@ -1,5 +1,5 @@
 "use client";
-import { AsYouType } from "libphonenumber-js/min";
+import { AsYouType, parsePhoneNumberFromString } from "libphonenumber-js/min";
 import type { InputHTMLAttributes } from "react";
 
 // Formats digits into the mask of the selected country as the person types.
@@ -7,7 +7,13 @@ import type { InputHTMLAttributes } from "react";
 function masked(value: string) {
   let digits = value.replace(/\D/g, "");
   if (!digits) return "";
-  if (digits.startsWith("8")) digits = "7" + digits.slice(1);
+  // Eight is the Russian trunk prefix, but also the first digit of many
+  // country codes (+86 China, +81 Japan, +82 Korea, +84 Vietnam…). Only
+  // rewrite it when the rest really forms a Russian number.
+  if (digits.length === 11 && digits.startsWith("8")) {
+    const russian = parsePhoneNumberFromString("+7" + digits.slice(1));
+    if (russian?.isValid()) digits = "7" + digits.slice(1);
+  }
   return new AsYouType().input("+" + digits);
 }
 

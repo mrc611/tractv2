@@ -5404,3 +5404,171 @@ textarea:-webkit-autofill {
   flex: 1 1 auto;
   min-width: 64px;
 }
+
+/* iOS-style interactive chat transition: the conversation slides over the
+   list and uncovers it under the finger. */
+@media (max-width: 760px) {
+  .messenger.mobile-conversation {
+    display: block;
+    position: relative;
+    overflow: hidden;
+  }
+  .messenger.mobile-conversation > .rail {
+    display: none;
+  }
+  .messenger.mobile-conversation > .sidebar {
+    display: flex;
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    z-index: 1;
+    filter: brightness(0.82);
+  }
+  .messenger.mobile-conversation > .conversation {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    width: 100%;
+    z-index: 2;
+    background: #131c24;
+    box-shadow: -18px 0 44px #000000a6;
+    will-change: transform;
+  }
+}
+
+/* Seamless app background all the way to the iOS home-indicator area. */
+html,
+body {
+  background: #131c24;
+  min-height: 100dvh;
+}
+.messenger {
+  background: #131c24;
+}
+@media (max-width: 760px) {
+  body {
+    background: #131c24;
+  }
+  .tg-tabs {
+    bottom: calc(env(safe-area-inset-bottom) + 6px);
+  }
+  .messenger.mobile-conversation > .sidebar,
+  .messenger.mobile-conversation > .conversation {
+    background: #131c24;
+  }
+}
+
+/* iOS standalone: make sure the app paints the entire window, including the
+   home-indicator strip below the floating tab bar. */
+html {
+  height: -webkit-fill-available;
+}
+body {
+  min-height: 100vh;
+  min-height: -webkit-fill-available;
+}
+.messenger {
+  min-height: 100vh;
+  min-height: -webkit-fill-available;
+}
+
+
+/* Context menu: the tools box lives inside the bubble, so its own transform
+   must be dropped while the fixed menu is open, and the preview needs its own
+   layer instead of stretching the bubble. */
+.bubble-tools.open {
+  transform: none;
+}
+.message-preview {
+  position: fixed;
+  z-index: 2;
+  top: calc(env(safe-area-inset-top) + 136px);
+  left: 14px;
+  right: 14px;
+  max-height: 32vh;
+  overflow-y: auto;
+  padding: 10px 14px;
+  border-radius: 14px;
+  background: #202428f2;
+  border: 1px solid #ffffff12;
+  backdrop-filter: blur(24px);
+  color: #cfd8e3;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.message-preview img {
+  display: block;
+  max-width: 100%;
+  max-height: 28vh;
+  border-radius: 10px;
+  object-fit: cover;
+}
+@media (max-width: 760px) {
+  .message-preview {
+    top: calc(env(safe-area-inset-top) + 140px);
+    left: 10px;
+    right: 10px;
+  }
+}
+
+/* Message selection for bulk delete. */
+.message-row.selecting .bubble {
+  opacity: 0.94;
+}
+.message-row.selected .bubble {
+  outline: 2px solid #8abcf0;
+  outline-offset: 1px;
+}
+.select-hit {
+  position: absolute;
+  inset: -2px 0;
+  z-index: 20;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+}
+.select-toggle {
+  position: absolute;
+  top: 50%;
+  left: 2px;
+  z-index: 21;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  transform: translateY(-50%);
+  border: 1.5px solid #8abcf0;
+  border-radius: 50%;
+  background: #141a22;
+  color: #0b1117;
+  pointer-events: none;
+}
+.outgoing .select-toggle {
+  left: auto;
+  right: 2px;
+}
+.selection-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  background: #1b222b;
+  border-top: 1px solid #ffffff12;
+}
+.selection-bar span {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  color: #9eacb9;
+}
+.selection-bar button {
+  height: 32px;
+  padding: 0 11px;
+  border-radius: 8px;
+  background: #2b3540;
+  color: #e8edf3;
+  font-size: 13px;
+}
+.selection-bar button:disabled {
+  opacity: 0.45;
+}

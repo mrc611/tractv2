@@ -142,6 +142,9 @@ export default function ChatMessage({
   replyAuthor,
   showAvatar = true,
   read = true,
+  selecting = false,
+  selected = false,
+  onSelect,
 }: {
   message: Message;
   person?: Person;
@@ -153,6 +156,9 @@ export default function ChatMessage({
   replyAuthor?: string;
   showAvatar?: boolean;
   read?: boolean;
+  selecting?: boolean;
+  selected?: boolean;
+  onSelect?: () => void;
 }) {
   const own = m.senderId === meId,
     [menu, setMenu] = useState(false),
@@ -252,8 +258,22 @@ export default function ChatMessage({
   return (
     <div
       id={"msg-" + m.id}
-      className={`message-row ${own ? "outgoing" : "incoming"} ${m.type === "photo" ? "with-photo" : ""} ${m.type === "voice" ? "with-voice" : ""}`}
+      className={`message-row ${own ? "outgoing" : "incoming"} ${m.type === "photo" ? "with-photo" : ""} ${m.type === "voice" ? "with-voice" : ""} ${selecting ? "selecting" : ""} ${selected ? "selected" : ""}`}
     >
+      {selecting && (
+        <>
+          <button
+            type="button"
+            className="select-hit"
+            aria-label={selected ? "Убрать из выбранных" : "Выбрать сообщение"}
+            aria-pressed={selected}
+            onClick={onSelect}
+          />
+          <span className="select-toggle" aria-hidden="true">
+            {selected && <Check size={13} />}
+          </span>
+        </>
+      )}
       {!own && group && (
         <div className="message-avatar">
           {showAvatar && (
@@ -466,7 +486,9 @@ export default function ChatMessage({
                   Редактировать
                 </button>
               )}
-              {own && (
+              {/* In a direct chat either side may remove a message; in a
+                  group only the author (and the owner) can. */}
+              {(own || (!group && !m.local)) && (
                 <button
                   className="danger"
                   onClick={() => select(() => actions.remove(m))}

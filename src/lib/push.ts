@@ -69,6 +69,51 @@ export async function subscribe(userId: string, sub: unknown) {
       set: { userId, keys },
     });
 }
+// A ringing call has to reach every device of the callee, exactly like a
+// message does.
+export async function notifyCall(
+  callee: string,
+  callerName: string,
+  video: boolean,
+  origin: string,
+) {
+  const recipients = await db
+    .select({ sub: pushSubscriptions, preferences: users.preferences })
+    .from(pushSubscriptions)
+    .innerJoin(users, eq(users.id, pushSubscriptions.userId))
+    .where(eq(pushSubscriptions.userId, callee));
+  const enabled = recipients.filter((r) => r.preferences.notifications !== false);
+  if (!enabled.length) return;
+  const keys = await vapid();
+  await Promise.allSettled(
+    enabled.map(async ({ sub }) => {
+      try {
+        await webpush.sendNotification(
+          { endpoint: sub.endpoint, keys: sub.keys },
+          JSON.stringify({
+            title: callerName,
+            body: video ? "Видеозвонок" : "Входящий звонок",
+          }),
+          {
+            TTL: 60,
+            timeout: 7000,
+            vapidDetails: {
+              subject: process.env.VAPID_SUBJECT || origin,
+              publicKey: keys.publicKey,
+              privateKey: keys.privateKey,
+            },
+          },
+        );
+      } catch (e) {
+        const code = (e as { statusCode?: number }).statusCode;
+        if (code === 404 || code === 410)
+          await db
+            .delete(pushSubscriptions)
+            .where(eq(pushSubscriptions.endpoint, sub.endpoint));
+      }
+    }),
+  );
+}
 export async function notifyChat(
   chatId: string,
   senderId: string,
@@ -88,9 +133,9 @@ export async function notifyChat(
         eq(members.muted, false),
       ),
     );
-  const enabled = recipients.filter(
-    (r) => r.preferences.notifications === true,
-  );
+  // Notifications are on unless the account explicitly turned them off, so
+  // accounts created before the preference existed still receive them.
+  const enabled = recipients.filter((r) => r.preferences.notifications !== false);
   if (!enabled.length) return;
   const keys = await vapid();
   await Promise.allSettled(

@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import gsap from "gsap";
 import {
   AtSign,
@@ -28,6 +28,7 @@ import { AsYouType } from "libphonenumber-js/min";
 import { Avatar, FormError, Toggle } from "./ui";
 import { PhoneInput } from "./PhoneInput";
 import { api, type Action, type Snapshot } from "@/lib/types";
+import { disablePush, enablePush, pushAvailable } from "@/lib/push-client";
 import { useScreenHistory } from "@/lib/nav";
 type InstallPrompt = Event & {
   prompt: () => Promise<void>;
@@ -45,6 +46,7 @@ type Screen =
   | "password";
 type DeviceSession = { current: boolean; agent: string; createdAt: string };
 const PULL = 84;
+const SWIPE = 112;
 const TITLES: Record<Exclude<Screen, null>, string> = {
   edit: "Мой профиль",
   devices: "Устройства",
@@ -135,9 +137,40 @@ export function MobileSettings({
     [currentPassword, setCurrentPassword] = useState(""),
     [newPassword, setNewPassword] = useState(""),
     [repeatPassword, setRepeatPassword] = useState(""),
-    [passwordBusy, setPasswordBusy] = useState(false);
+    [passwordBusy, setPasswordBusy] = useState(false),
+    [pushState, setPushState] = useState<
+      "checking" | "on" | "off" | "blocked" | "unsupported"
+    >("checking");
 
   useScreenHistory(screen !== null, () => setScreen(null));
+  // The switch shows this device, not the account: permission may be missing
+  // here even when another device already receives pushes.
+  const refreshPush = useCallback(async () => {
+    if (!pushAvailable()) {
+      setPushState("unsupported");
+      return;
+    }
+    if (Notification.permission === "denied") {
+      setPushState("blocked");
+      return;
+    }
+    if (Notification.permission !== "granted") {
+      setPushState("off");
+      return;
+    }
+    try {
+      const registration = await navigator.serviceWorker.ready;
+      const sub = await registration.pushManager.getSubscription();
+      setPushState(sub ? "on" : "off");
+    } catch {
+      setPushState("off");
+    }
+  }, []);
+  useEffect(() => {
+    if (screen !== "notifications") return;
+    const timer = window.setTimeout(() => void refreshPush(), 0);
+    return () => window.clearTimeout(timer);
+  }, [screen, refreshPush]);
   const rootRef = useRef<HTMLElement>(null),
     scroll = useRef<HTMLDivElement>(null),
     swipeRef = useRef(onTabSwipe),
@@ -220,19 +253,19 @@ export function MobileSettings({
       if (!started) return;
       const dx = (event.touches[0]?.clientX ?? x) - x,
         dy = (event.touches[0]?.clientY ?? y) - y;
-      if (direction === "none" && (Math.abs(dx) > 10 || Math.abs(dy) > 10))
+      if (direction === "none" && (Math.abs(dx) > 14 || Math.abs(dy) > 14))
         direction = Math.abs(dx) > Math.abs(dy) ? "h" : "v";
       if (direction === "h") {
         if (screen === null) {
           if (Math.abs(dx) > 8) event.preventDefault();
-          if (Math.abs(dx) > PULL) {
+          if (Math.abs(dx) > SWIPE) {
             started = false;
             swipeRef.current?.(dx < 0 ? 1 : -1);
           }
           return;
         }
         if (dx > 8) event.preventDefault();
-        if (dx > PULL) {
+        if (x < 46 && dx > SWIPE) {
           started = false;
           setScreen(null);
         }
@@ -268,11 +301,18 @@ export function MobileSettings({
     if (!root || window.matchMedia("(prefers-reduced-motion: reduce)").matches)
       return;
     const context = gsap.context(() => {
-      gsap.fromTo(
-        root,
-        { autoAlpha: 0, y: 16 },
-        { autoAlpha: 1, y: 0, duration: 0.28, ease: "power2.out" },
-      );
+      if (window.matchMedia("(max-width: 760px)").matches)
+        gsap.fromTo(
+          root,
+          { x: "100%" },
+          { x: 0, duration: 0.3, ease: "power3.out" },
+        );
+      else
+        gsap.fromTo(
+          root,
+          { autoAlpha: 0, y: 16 },
+          { autoAlpha: 1, y: 0, duration: 0.28, ease: "power2.out" },
+        );
       gsap.fromTo(
         root.querySelectorAll(".tg-hero, .tg-card"),
         { autoAlpha: 0, y: 14 },
@@ -303,49 +343,52 @@ export function MobileSettings({
     };
   }, [screen]);
   const pref = data.me.preferences;
+  const pushOn = pushState === "on" && pref.notifications !== false;
   async function setPref(key: string, enabled: boolean) {
     setError("");
     try {
-      if (key === "notifications" && enabled) {
-        if (!("Notification" in window))
-          throw new Error(
-            "В этом браузере уведомления недоступны. На iPhone установите приложение на экран «Домой».",
-          );
-        if ((await Notification.requestPermission()) !== "granted")
-          throw new Error("Разрешите уведомления в настройках браузера.");
+      await action("preferences", { key, enabled });
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  }
+  async function togglePush() {
+    setError("");
+    if (pushState === "unsupported") {
+      setError(
+        "В этом браузере уведомления недоступны. На iPhone установите приложение на экран «Домой».",
+      );
+      return;
+    }
+    if (pushState === "blocked") {
+      setError(
+        "Уведомления запрещены в настройках браузера для этого сайта. Разрешите их и откройте экран снова.",
+      );
+      return;
+    }
+    try {
+      if (pushOn) {
+        await disablePush();
+        await action("preferences", { key: "notifications", enabled: false });
+        setPushState("off");
+        return;
       }
-      if (
-        key === "notifications" &&
-        "serviceWorker" in navigator &&
-        "PushManager" in window
-      ) {
-        try {
-          const reg = await navigator.serviceWorker.ready;
-          let sub = await reg.pushManager.getSubscription();
-          if (enabled) {
-            const config = await api("push-config");
-            const raw = atob(
-              config.publicKey.replace(/-/g, "+").replace(/_/g, "/"),
-            );
-            if (!sub)
-              sub = await reg.pushManager.subscribe({
-                userVisibleOnly: true,
-                applicationServerKey: Uint8Array.from(raw, (c) =>
-                  c.charCodeAt(0),
-                ),
-              });
-            await api("push-subscribe", { subscription: sub.toJSON() });
-          } else if (sub) {
-            await api("push-unsubscribe", { endpoint: sub.endpoint });
-            await sub.unsubscribe();
-          }
-        } catch {
-          notify(
-            "Системный push недоступен. Уведомления будут работать, пока Tract открыт.",
+      // One tap both asks the browser for permission and registers the device.
+      if (Notification.permission !== "granted") {
+        const permission = await Notification.requestPermission();
+        if (permission !== "granted") {
+          setPushState(permission === "denied" ? "blocked" : "off");
+          setError(
+            permission === "denied"
+              ? "Уведомления запрещены в настройках браузера для этого сайта."
+              : "Разрешение на уведомления не выдано",
           );
+          return;
         }
       }
-      await action("preferences", { key, enabled });
+      await enablePush();
+      await action("preferences", { key: "notifications", enabled: true });
+      setPushState("on");
     } catch (e) {
       setError((e as Error).message);
     }
@@ -829,14 +872,30 @@ export function MobileSettings({
         ) : screen === "notifications" ? (
           <div className="tg-sub">
             <div className="tg-card">
-              {toggleRow(
-                "notifications",
-                "Уведомления",
-                "О новых сообщениях в фоне",
-                Bell,
-                "red",
-                false,
-              )}
+              <div className="tg-row static">
+                <span className="tg-icon red">
+                  <Bell size={17} />
+                </span>
+                <span className="tg-row-copy">
+                  Уведомления
+                  <small>
+                    {pushState === "checking"
+                      ? "Проверяем разрешение…"
+                      : pushState === "unsupported"
+                        ? "Не поддерживаются на этом устройстве"
+                        : pushState === "blocked"
+                          ? "Запрещены в настройках браузера"
+                          : pushOn
+                            ? "Push включён на этом устройстве"
+                            : "Нажмите, чтобы разрешить уведомления"}
+                  </small>
+                </span>
+                <Toggle
+                  on={pushOn}
+                  label="Уведомления"
+                  onClick={() => void togglePush()}
+                />
+              </div>
               {toggleRow(
                 "sounds",
                 "Звуки",

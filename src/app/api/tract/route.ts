@@ -1,5 +1,5 @@
 import { NextRequest, after } from "next/server";
-import { vapid, subscribe, notifyChat } from "@/lib/push";
+import { vapid, subscribe, notifyChat, notifyCall } from "@/lib/push";
 import { publish } from "@/lib/events";
 import { randomUUID, randomBytes } from "node:crypto";
 import { db } from "@/db";
@@ -13,6 +13,7 @@ import {
   sessions,
   mediaDeliveries,
   secretRelay,
+  messageHidden,
   invites,
 } from "@/db/schema";
 import {
@@ -50,6 +51,24 @@ function sessionDescription(input: unknown) {
   if (!description.startsWith("v=0\n"))
     throw new ApiError("Некорректные параметры звонка");
   return description.replace(/\n/g, "\r\n") + "\r\n";
+}
+const MEDIA_DATA =
+  /^data:(image\/(png|jpeg|webp|gif)|audio\/[a-z0-9.+-]+(?:;\s*codecs=[a-z0-9.,+-]+)?|application\/[a-z0-9.+-]+|text\/plain);base64,[A-Za-z0-9+/=]+$/i;
+function mediaData(input: unknown) {
+  const media = value(input, 6000000);
+  if (!MEDIA_DATA.test(media)) fail("Формат файла не поддерживается");
+  return media;
+}
+// Attachments live on the server for an hour only; a device that still has the
+// file must upload it again when it forwards or saves the message.
+function copiedMedia(source: string | null, supplied: unknown) {
+  if (!source) return null;
+  if (source.startsWith("data:")) return source;
+  if (typeof supplied === "string") return mediaData(supplied);
+  return fail(
+    "Вложение больше не хранится на сервере. Откройте его на устройстве, где оно сохранено, и отправьте заново.",
+    409,
+  );
 }
 const json = (data: unknown, status = 200) =>
   Response.json(data, {
@@ -102,6 +121,7 @@ const MUTATING = new Set([
   "send",
   "edit-message",
   "delete-message",
+  "delete-messages",
   "react",
   "pin-message",
   "forward-message",
@@ -157,7 +177,12 @@ async function handlePost(
       throw new ApiError("Некорректный запрос");
     }
     const action = value(b.action, 40);
-    const ip = req.headers.get("x-forwarded-for")?.split(",")[0] || "local";
+    // Only a trusted reverse proxy may report the client address; otherwise
+    // anyone can dodge the login throttle by spoofing the header.
+    const ip =
+      process.env.TRUST_PROXY === "true"
+        ? req.headers.get("x-forwarded-for")?.split(",")[0].trim() || "local"
+        : "local";
     if (action === "logout") {
       await logout(cookiePolicy);
       return json({ ok: true });
@@ -195,8 +220,13 @@ async function handlePost(
         )
           fail("Приглашение недействительно или уже использовано", 403);
       }
-      if (process.env.ALLOW_REGISTRATION === "false" && !invite)
-        fail("Самостоятельная регистрация отключена администратором", 403);
+      // Accounts are created by an administrator; a public sign-up form does
+      // not exist. An invite link is the only self-service path.
+      if (!invite)
+        fail(
+          "Самостоятельная регистрация закрыта: аккаунт создаёт администратор",
+          403,
+        );
       await limit("register:" + ip, 35);
       const number = phone(b.phone),
         password = hashPassword(b.password),
@@ -270,6 +300,11 @@ async function handlePost(
       if (me.role !== "admin") fail("Нужны права администратора", 403);
     };
     const getChat = () => access(uid, b.chatId);
+    const originUrl =
+      "https://" +
+      (req.headers.get("x-forwarded-host") ||
+        req.headers.get("host") ||
+        req.nextUrl.host);
     const push = (c: typeof chats.$inferSelect) =>
       after(() =>
         notifyChat(
@@ -277,10 +312,7 @@ async function handlePost(
           uid,
           c.kind === "group" ? c.name : me.name,
           c.kind === "secret",
-          "https://" +
-            (req.headers.get("x-forwarded-host") ||
-              req.headers.get("host") ||
-              req.nextUrl.host),
+          originUrl,
         ),
       );
     if (action === "push-config") {
@@ -375,13 +407,6 @@ async function handlePost(
       }
       if (typeof b.discoverable === "boolean")
         changes.discoverable = b.discoverable;
-      if (
-        typeof b.avatar === "string" &&
-        /^\/media\/(max|artem|sofia|anna|denis|lena|ivan|masha)\.jpg$/.test(
-          b.avatar,
-        )
-      )
-        changes.avatar = b.avatar;
       if (!Object.keys(changes).length) fail("Нет изменений профиля");
       await db.update(users).set(changes).where(eq(users.id, uid));
       return json({ ok: true });
@@ -545,19 +570,8 @@ async function handlePost(
       const items = rows
         .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime())
         .slice(0, 200);
-      // Envelopes are removed the moment they are handed to the device.
-      if (items.length)
-        await db
-          .delete(secretRelay)
-          .where(
-            and(
-              eq(secretRelay.toUser, uid),
-              inArray(
-                secretRelay.id,
-                items.map((row) => row.id),
-              ),
-            ),
-          );
+      // Envelopes stay until the device acknowledges them: a lost response or
+      // a closed tab must never make a secret message disappear.
       return json({
         items: items.map((row) => ({
           id: row.id,
@@ -727,7 +741,10 @@ async function handlePost(
     if (action === "chat-delete") {
       const { chat } = await getChat();
       if (chat.kind === "saved") fail("Избранное нельзя удалить");
-      if (chat.owner === uid)
+      // A direct chat cannot exist with one participant: removing it on one
+      // side has to remove it everywhere, otherwise the other side keeps an
+      // orphaned conversation nobody can write into.
+      if (chat.kind === "direct" || chat.owner === uid)
         await db.delete(chats).where(eq(chats.id, chat.id));
       else
         await db
@@ -754,14 +771,7 @@ async function handlePost(
           !/^enc1\.[A-Za-z0-9+/=]+\.[A-Za-z0-9+/=]+$/.test(text))
       )
         fail("Секретные сообщения должны быть зашифрованы на устройстве");
-      const media = type === "text" ? null : value(b.media, 6000000);
-      if (
-        media &&
-        !/^data:(image\/(png|jpeg|webp|gif)|audio\/[a-z0-9.+-]+(?:;\s*codecs=[a-z0-9.,+-]+)?|application\/[a-z0-9.+-]+|text\/plain);base64,[A-Za-z0-9+/=]+$/i.test(
-          media,
-        )
-      )
-        fail("Формат файла не поддерживается");
+      const media = type === "text" ? null : mediaData(b.media);
       if (type === "photo" && !media?.startsWith("data:image/"))
         fail("Выберите изображение");
       if (type === "voice" && !media?.startsWith("data:audio/"))
@@ -817,8 +827,9 @@ async function handlePost(
     }
     if (action === "edit-message" || action === "delete-message") {
       const { message: m, chat } = await getMessage();
-      if (m.senderId !== uid) fail("Можно изменять только свои сообщения", 403);
       if (action === "delete-message") {
+        if (m.senderId !== uid && chat.kind === "group" && chat.owner !== uid)
+          fail("Удалить сообщение может автор или создатель группы", 403);
         await db.delete(messages).where(eq(messages.id, m.id));
         if (chat.pinId === m.id)
           await db
@@ -826,6 +837,8 @@ async function handlePost(
             .set({ pinId: null, pinText: "" })
             .where(eq(chats.id, chat.id));
       } else {
+        if (m.senderId !== uid)
+          fail("Можно изменять только свои сообщения", 403);
         const text = value(b.text, chat.kind === "secret" ? 20000 : 6000);
         if (
           chat.kind === "secret" &&
@@ -836,6 +849,60 @@ async function handlePost(
           .update(messages)
           .set({ text, edited: true })
           .where(eq(messages.id, m.id));
+      }
+      return json({ ok: true });
+    }
+    if (action === "delete-messages") {
+      const { chat } = await getChat();
+      if (chat.kind === "secret")
+        fail("Секретные сообщения удаляются только на устройстве");
+      const scope = b.scope === "me" ? "me" : "everyone";
+      const ids = Array.isArray(b.ids)
+        ? [
+            ...new Set(
+              b.ids.filter((id): id is string => typeof id === "string"),
+            ),
+          ].slice(0, 500)
+        : null;
+      const where = and(
+        eq(messages.chatId, chat.id),
+        ids ? inArray(messages.id, ids) : undefined,
+      );
+      if (scope === "me") {
+        const rows = await db
+          .select({ id: messages.id })
+          .from(messages)
+          .where(where)
+          .limit(20000);
+        // Batches keep one INSERT under the Postgres parameter limit.
+        for (let start = 0; start < rows.length; start += 500)
+          await db
+            .insert(messageHidden)
+            .values(
+              rows
+                .slice(start, start + 500)
+                .map((row) => ({ messageId: row.id, userId: uid })),
+            )
+            .onConflictDoNothing();
+        return json({ ok: true, removed: rows.length });
+      }
+      // Any member of a direct chat may remove a message for everyone; in a
+      // group that right belongs to the author and the owner.
+      const onlyMine = chat.kind === "group" && chat.owner !== uid;
+      await db
+        .delete(messages)
+        .where(and(where, onlyMine ? eq(messages.senderId, uid) : undefined));
+      if (chat.pinId) {
+        const [pin] = await db
+          .select({ id: messages.id })
+          .from(messages)
+          .where(eq(messages.id, chat.pinId))
+          .limit(1);
+        if (!pin)
+          await db
+            .update(chats)
+            .set({ pinId: null, pinText: "" })
+            .where(eq(chats.id, chat.id));
       }
       return json({ ok: true });
     }
@@ -850,6 +917,7 @@ async function handlePost(
           .from(messages)
           .where(eq(messages.id, m.id))
           .for("update");
+        if (!r) throw new ApiError("Сообщение удалено", 404);
         const ids = r.reactions[e] || [];
         const reactions = {
           ...r.reactions,
@@ -882,6 +950,7 @@ async function handlePost(
       const { chat: dest } = await getChat();
       if (m.encrypted || dest.kind === "secret")
         fail("Секретные сообщения нельзя пересылать");
+      const media = copiedMedia(m.media, b.media);
       const [sender] = await db
         .select({ name: users.name })
         .from(users)
@@ -893,6 +962,7 @@ async function handlePost(
           id,
           chatId: dest.id,
           senderId: uid,
+          media,
           createdAt: new Date(),
           forwardedFrom: m.forwardedFrom || sender?.name || "Пользователь",
           reactions: {},
@@ -900,6 +970,11 @@ async function handlePost(
           replyTo: null,
           expiresAt: null,
         });
+        if (media)
+          await t
+            .insert(mediaDeliveries)
+            .values({ messageId: id, userId: uid })
+            .onConflictDoNothing();
         await t
           .update(members)
           .set({ unread: sql`${members.unread}+1` })
@@ -922,9 +997,11 @@ async function handlePost(
         id: randomUUID(),
         chatId: r.id,
         senderId: uid,
+        media: copiedMedia(m.media, b.media),
         createdAt: new Date(),
         reactions: {},
         replyTo: null,
+        expiresAt: null,
       });
       return json({ ok: true });
     }
@@ -945,6 +1022,7 @@ async function handlePost(
         video: !!b.video,
         offer: { type: "offer", sdp: sessionDescription(b.sdp) },
       });
+      after(() => notifyCall(callee, me.name, !!b.video, originUrl));
       return json({ id });
     }
     if (action === "ice-config") {
@@ -994,12 +1072,16 @@ async function handlePost(
         await db
           .update(calls)
           .set({
+            // "missed" means the person who was called never answered. When
+            // the caller hangs up first, the call is cancelled, not missed.
             status:
               c.status === "connected"
                 ? "ended"
-                : b.decline
-                  ? "declined"
-                  : "missed",
+                : uid === c.caller
+                  ? "cancelled"
+                  : b.decline
+                    ? "declined"
+                    : "missed",
             duration:
               c.status === "connected"
                 ? Math.max(0, Math.min(86400, Number(b.duration) || 0))

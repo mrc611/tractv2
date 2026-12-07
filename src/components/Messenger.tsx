@@ -71,9 +71,11 @@ import {
   writeSecretStore,
 } from "@/lib/secret-store";
 import { startPwa } from "@/lib/pwa";
+import { ensurePush } from "@/lib/push-client";
 import { MobileTabs, type MobileTab } from "./MobileTabs";
 import { MobileSettings } from "./MobileSettings";
 import { useScreenHistory } from "@/lib/nav";
+import gsap from "gsap";
 import {
   Avatar,
   Dialog,
@@ -120,6 +122,17 @@ const toData = (blob: Blob): Promise<string> =>
     r.onload = () => res(String(r.result));
     r.onerror = () => rej(new Error("Не удалось прочитать файл"));
   });
+// Attachments are relayed through /api/media/<id>; forwarding or saving one
+// re-uploads the bytes while this device still has them cached.
+const refreshedMedia = async (m: Message): Promise<Record<string, unknown>> => {
+  if (!m.media || m.media.startsWith("data:")) return {};
+  const response = await fetch(m.media);
+  if (!response.ok)
+    throw new Error(
+      "Вложение больше не хранится на сервере. Отправьте его заново с устройства, где оно сохранено.",
+    );
+  return { media: await toData(await response.blob()) };
+};
 const safeStore = (key: string, value: string) => {
   try {
     localStorage.setItem(key, value);
@@ -185,6 +198,11 @@ export default function Messenger({
     [confirm, setConfirm] = useState<Confirmation | null>(null),
     [confirmBusy, setConfirmBusy] = useState(false),
     [confirmError, setConfirmError] = useState(""),
+    [selecting, setSelecting] = useState(false),
+    [selected, setSelected] = useState<Set<string>>(new Set()),
+    [deleteTarget, setDeleteTarget] = useState<{
+      ids: string[] | null;
+    } | null>(null),
     [install, setInstall] = useState<InstallPrompt | null>(null),
     [mobileSettings, setMobileSettings] = useState(false),
     [secretPrimary, setSecretPrimary] = useState(false),
@@ -356,17 +374,36 @@ export default function Messenger({
       const ack: string[] = [];
       for (const item of items) {
         const person = people.get(item.from);
-        if (!person) continue;
-        let chat = store.chats.find((entry) => entry.id === item.chatId);
-        if (item.kind === "chat-delete") {
-          store.chats = store.chats.filter((entry) => entry.id !== item.chatId);
-          store.messages = store.messages.filter(
-            (message) => message.chatId !== item.chatId,
-          );
+        // The relay keeps an envelope until it is acknowledged, so an item is
+        // only dropped once this device is sure it can never use it.
+        if (!person) {
           ack.push(item.id);
           continue;
         }
+        const known = store.chats.find((entry) => entry.id === item.chatId);
+        if (item.kind === "chat-delete") {
+          if (known?.memberIds.includes(item.from)) {
+            store.chats = store.chats.filter(
+              (entry) => entry.id !== item.chatId,
+            );
+            store.messages = store.messages.filter(
+              (message) => message.chatId !== item.chatId,
+            );
+          }
+          ack.push(item.id);
+          continue;
+        }
+        // Only the two devices of a secret chat may post into it.
+        if (known && !known.memberIds.includes(item.from)) {
+          ack.push(item.id);
+          continue;
+        }
+        let chat = known;
         if (!chat) {
+          if (item.kind !== "invite") {
+            ack.push(item.id);
+            continue;
+          }
           chat = {
             id: item.chatId,
             name: person.name,
@@ -385,6 +422,8 @@ export default function Messenger({
             readAt: item.createdAt,
           };
           store.chats.push(chat);
+          ack.push(item.id);
+          continue;
         }
         if (item.kind === "invite") {
           ack.push(item.id);
@@ -398,7 +437,11 @@ export default function Messenger({
               item.chatId,
               item.text,
             ).catch(() => null);
-            if (text === null) continue;
+            if (text === null) {
+              // The stored key cannot decrypt it, so a retry never succeeds.
+              ack.push(item.id);
+              continue;
+            }
             store.messages.push({
               id: item.messageId,
               chatId: item.chatId,
@@ -425,7 +468,10 @@ export default function Messenger({
             item.chatId,
             item.text,
           ).catch(() => null);
-          if (text === null) continue;
+          if (text === null) {
+            ack.push(item.id);
+            continue;
+          }
           store.messages = store.messages.map((message) =>
             message.id === item.messageId
               ? { ...message, text, edited: true }
@@ -505,7 +551,27 @@ export default function Messenger({
         if (queue.length) {
           flushing.current = true;
           for (const q of queue) {
-            await api("send", q);
+            try {
+              await api("send", q);
+            } catch (error) {
+              const status = (error as { status?: number }).status;
+              // A message the server refuses for good would otherwise block
+              // every queued message behind it forever.
+              // 401 keeps the message until the session is restored, and
+              // timeouts/429 are retried once the server is ready again.
+              const permanent =
+                typeof status === "number" &&
+                status >= 400 &&
+                status < 500 &&
+                status !== 401 &&
+                status !== 408 &&
+                status !== 429;
+              if (!permanent) throw error;
+              notify(
+                "Одно из отложенных сообщений не отправлено: " +
+                  (error as Error).message,
+              );
+            }
             safeStore(
               "tract-outbox:" + uid,
               JSON.stringify(readQueue(uid).filter((x) => x.id !== q.id)),
@@ -524,112 +590,221 @@ export default function Messenger({
       active = false;
       clearInterval(interval);
     };
-  }, [ready, sync]);
-  // Horizontal swipes at the top level move between Contacts, Calls, Chats
-  // and Settings, like paging through a native app.
+  }, [ready, sync, notify]);
+  // Horizontal swipes at the top level are interactive: the list follows the
+  // finger and the next/previous tab slides in with an iOS-like snap.
   useEffect(() => {
     if (mobileChat || mobileSettings || modal || person) return;
     const element = sidebarRef.current;
     if (!element) return;
-    let x = 0,
-      y = 0,
+    const order: MobileTab[] = ["contacts", "calls", "chats", "settings"];
+    const current = section === "contacts" ? 0 : section === "calls" ? 1 : 2;
+    const width = () => element.getBoundingClientRect().width || 360;
+    let startX = 0,
+      startY = 0,
+      dx = 0,
+      lastX = 0,
+      lastAt = 0,
+      velocity = 0,
       direction: "none" | "h" | "v" = "none",
       active = false;
+    const blockClick = () => {
+      const stop = (event: Event) => {
+        event.preventDefault();
+        event.stopPropagation();
+      };
+      document.addEventListener("click", stop, { capture: true, once: true });
+      window.setTimeout(
+        () => document.removeEventListener("click", stop, true),
+        350,
+      );
+    };
     const began = (event: TouchEvent) => {
       if (!event.touches || event.touches.length !== 1) return;
       const touch = event.touches[0];
-      x = touch.clientX;
-      y = touch.clientY;
+      startX = lastX = touch.clientX;
+      startY = touch.clientY;
+      lastAt = performance.now();
+      dx = 0;
+      velocity = 0;
       direction = "none";
       active = true;
+      gsap.killTweensOf(element);
     };
     const moved = (event: TouchEvent) => {
       if (!active) return;
       const touch = event.touches[0];
-      const dx = (touch?.clientX ?? x) - x,
-        dy = (touch?.clientY ?? y) - y;
-      if (direction === "none" && (Math.abs(dx) > 10 || Math.abs(dy) > 10))
-        direction = Math.abs(dx) > Math.abs(dy) ? "h" : "v";
+      dx = (touch?.clientX ?? startX) - startX;
+      const dy = (touch?.clientY ?? startY) - startY;
+      const now = performance.now();
+      velocity = ((touch?.clientX ?? lastX) - lastX) / Math.max(1, now - lastAt);
+      lastX = touch?.clientX ?? lastX;
+      lastAt = now;
+      if (direction === "none") {
+        if (Math.abs(dx) > 14 && Math.abs(dx) > Math.abs(dy) * 1.4)
+          direction = "h";
+        else if (Math.abs(dy) > 14) direction = "v";
+      }
       if (direction !== "h") return;
       event.preventDefault();
-      if (Math.abs(dx) < 70) return;
-      active = false;
-      const delta = dx < 0 ? 1 : -1;
-      const order: MobileTab[] = [
-        "contacts",
-        "calls",
-        "chats",
-        "settings",
-      ];
-      const current = section === "contacts" ? 0 : section === "calls" ? 1 : 2;
-      const next = order[(current + delta + order.length) % order.length];
-      if (next === "settings") {
-        setMobileSettings(true);
-        setMobileChat(false);
-      } else {
-        setSection(next);
-        setSearch("");
-        setMobileChat(false);
-      }
+      const atStart = current === 0 && dx > 0;
+      const shift = atStart ? dx * 0.24 : dx;
+      gsap.set(element, {
+        x: Math.max(-width(), Math.min(width(), shift)),
+      });
     };
     const ended = () => {
+      if (!active) return;
       active = false;
+      if (direction !== "h") return;
+      if (Math.abs(dx) > 10) blockClick();
+      const max = width();
+      const flick = Math.abs(velocity) > 0.55 && Math.abs(dx) > 46;
+      const atStart = current === 0 && dx > 0;
+      const commit =
+        (Math.abs(dx) > max * 0.32 || flick) && !atStart && Math.abs(dx) > 0;
+      if (!commit) {
+        gsap.to(element, { x: 0, duration: 0.3, ease: "power3.out" });
+        return;
+      }
+      const directionSign = dx < 0 ? 1 : -1;
+      const next = dx < 0 ? order[current + 1] : order[current - 1];
+      gsap.to(element, {
+        x: directionSign * max,
+        duration: 0.2,
+        ease: "power2.in",
+        onComplete: () => {
+          gsap.set(element, { x: 0 });
+          if (next === "settings") {
+            setMobileSettings(true);
+            setMobileChat(false);
+          } else if (next) {
+            setSection(next);
+            setSearch("");
+            setMobileChat(false);
+          }
+          window.requestAnimationFrame(() => {
+            gsap.fromTo(
+              element,
+              { x: directionSign * max * 0.3 },
+              { x: 0, duration: 0.28, ease: "power3.out" },
+            );
+          });
+        },
+      });
+    };
+    const cancelled = () => {
+      active = false;
+      gsap.to(element, { x: 0, duration: 0.24, ease: "power3.out" });
     };
     element.addEventListener("touchstart", began, { passive: true });
     element.addEventListener("touchmove", moved, { passive: false });
     element.addEventListener("touchend", ended);
-    element.addEventListener("touchcancel", ended);
+    element.addEventListener("touchcancel", cancelled);
     return () => {
       element.removeEventListener("touchstart", began);
       element.removeEventListener("touchmove", moved);
       element.removeEventListener("touchend", ended);
-      element.removeEventListener("touchcancel", ended);
+      element.removeEventListener("touchcancel", cancelled);
     };
   }, [mobileChat, mobileSettings, modal, person, section]);
-  // Edge-swipe right in a chat returns to the list, like a native app.
+  // Opening a chat slides it over the list; the edge-swipe follows the finger
+  // and reveals the list underneath before committing the back transition.
+  useEffect(() => {
+    const element = conversationRef.current;
+    if (
+      !element ||
+      !window.matchMedia("(max-width: 760px)").matches ||
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches
+    )
+      return;
+    gsap.killTweensOf(element);
+    if (mobileChat)
+      gsap.fromTo(
+        element,
+        { x: "100%" },
+        { x: 0, duration: 0.3, ease: "power3.out" },
+      );
+    else gsap.set(element, { x: 0 });
+  }, [mobileChat]);
   useEffect(() => {
     if (!mobileChat) return;
     const element = conversationRef.current;
     if (!element) return;
-    let x = 0,
-      y = 0,
+    const width = () => element.getBoundingClientRect().width || 360;
+    let startX = 0,
+      startY = 0,
+      dx = 0,
+      lastX = 0,
+      lastAt = 0,
+      velocity = 0,
       direction: "none" | "h" | "v" = "none",
       active = false;
     const began = (event: TouchEvent) => {
       if (!event.touches || event.touches.length !== 1) return;
       const touch = event.touches[0];
-      x = touch.clientX;
-      y = touch.clientY;
+      startX = lastX = touch.clientX;
+      startY = touch.clientY;
+      lastAt = performance.now();
+      dx = 0;
+      velocity = 0;
       direction = "none";
-      active = x < 56;
+      active = touch.clientX < 46;
+      gsap.killTweensOf(element);
     };
     const moved = (event: TouchEvent) => {
       if (!active) return;
       const touch = event.touches[0];
-      const dx = (touch?.clientX ?? x) - x,
-        dy = (touch?.clientY ?? y) - y;
-      if (direction === "none" && (Math.abs(dx) > 8 || Math.abs(dy) > 8))
-        direction = Math.abs(dx) > Math.abs(dy) ? "h" : "v";
-      if (direction !== "h") return;
-      if (dx > 0) event.preventDefault();
-      if (dx > 90) {
-        active = false;
-        setMobileChat(false);
-        setChatSearch(null);
+      dx = (touch?.clientX ?? startX) - startX;
+      const dy = (touch?.clientY ?? startY) - startY;
+      const now = performance.now();
+      velocity = ((touch?.clientX ?? lastX) - lastX) / Math.max(1, now - lastAt);
+      lastX = touch?.clientX ?? lastX;
+      lastAt = now;
+      if (direction === "none") {
+        if (Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(dy) * 1.4)
+          direction = "h";
+        else if (Math.abs(dy) > 12) direction = "v";
       }
+      if (direction !== "h") return;
+      if (dx < 0) dx = 0;
+      event.preventDefault();
+      gsap.set(element, { x: Math.min(width(), dx) });
     };
     const ended = () => {
+      if (!active) return;
       active = false;
+      if (direction !== "h") return;
+      const max = width();
+      const commit = dx > max * 0.3 || (velocity > 0.55 && dx > 48);
+      if (!commit) {
+        gsap.to(element, { x: 0, duration: 0.3, ease: "power3.out" });
+        return;
+      }
+      gsap.to(element, {
+        x: max,
+        duration: 0.22,
+        ease: "power2.in",
+        onComplete: () => {
+          setMobileChat(false);
+          setChatSearch(null);
+          gsap.set(element, { x: 0 });
+        },
+      });
+    };
+    const cancelled = () => {
+      active = false;
+      gsap.to(element, { x: 0, duration: 0.24, ease: "power3.out" });
     };
     element.addEventListener("touchstart", began, { passive: true });
     element.addEventListener("touchmove", moved, { passive: false });
     element.addEventListener("touchend", ended);
-    element.addEventListener("touchcancel", ended);
+    element.addEventListener("touchcancel", cancelled);
     return () => {
       element.removeEventListener("touchstart", began);
       element.removeEventListener("touchmove", moved);
       element.removeEventListener("touchend", ended);
-      element.removeEventListener("touchcancel", ended);
+      element.removeEventListener("touchcancel", cancelled);
     };
   }, [mobileChat]);
   // Push updates from the server. The 3.2 s poll above stays as a fallback,
@@ -678,6 +853,12 @@ export default function Messenger({
       active = false;
     };
   }, [data.me.id, data.me.publicKey, ready]);
+  // Every device that already allowed notifications registers its own push
+  // endpoint, so a message reaches all of them and not just one.
+  useEffect(() => {
+    if (!ready || data.me.preferences.notifications === false) return;
+    void ensurePush().catch(() => {});
+  }, [ready, data.me.preferences.notifications]);
   const chat = data.chats.find((c) => c.id === activeId);
   const activeChatId = chat?.id;
   const activeChatKind = chat?.kind;
@@ -693,20 +874,22 @@ export default function Messenger({
     () => data.messages.filter((m) => m.chatId === activeId),
     [data.messages, activeId],
   );
-  const latestDate = allMessages.at(-1)?.createdAt || new Date().toISOString();
-  const currentDay = new Date(latestDate).toDateString();
+  const latestDate = allMessages[0]?.createdAt || new Date().toISOString();
+  // Keep the whole history visible; date dividers still separate days.
   const visible = allMessages.filter(
     (m) =>
-      (showEarlier ||
-        chatSearch !== null ||
-        new Date(m.createdAt).toDateString() === currentDay) &&
-      (chatSearch === null ||
-        !chatSearch.trim() ||
-        (!m.encrypted &&
-          (m.text + " " + (m.fileName || ""))
-            .toLowerCase()
-            .includes(chatSearch.toLowerCase()))),
+      chatSearch === null ||
+      !chatSearch.trim() ||
+      (!m.encrypted &&
+        (m.text + " " + (m.fileName || ""))
+          .toLowerCase()
+          .includes(chatSearch.toLowerCase())),
   );
+  useEffect(() => {
+    const element = threadRef.current;
+    if (!element || !nearBottom.current) return;
+    element.scrollTop = element.scrollHeight;
+  }, [activeChatId, allMessages.length]);
   useEffect(() => {
     if (!activeChatId || !ready) return;
     const timer = window.setTimeout(() => {
@@ -722,8 +905,11 @@ export default function Messenger({
       setShowEarlier(false);
       setChatSearch(null);
       setShowDown(false);
+      setSelecting(false);
+      setSelected(new Set());
       nearBottom.current = true;
-      if (threadRef.current) threadRef.current.scrollTop = 0;
+      if (threadRef.current)
+        threadRef.current.scrollTop = threadRef.current.scrollHeight;
     }, 0);
     return () => window.clearTimeout(timer);
   }, [activeChatId, activeChatKind, ready]);
@@ -1296,20 +1482,21 @@ export default function Messenger({
         notify("Сообщение удалено");
         return;
       }
-      ask({
-        title: m.type === "text" ? "Удалить сообщение?" : "Удалить файл?",
-        description:
-          m.type === "text"
-            ? "Сообщение будет удалено у всех участников чата. Это действие нельзя отменить."
-            : "Файл будет удалён у всех участников. Копий на сервере нет — он останется только у тех, кто уже успел его скачать.",
-        label: m.type === "text" ? "Удалить сообщение" : "Удалить файл",
-        run: async () => {
-          await act("delete-message", { id: m.id });
-          notify("Сообщение удалено");
-        },
-      });
+      setDeleteTarget({ ids: [m.id] });
     },
-    save: (m) => doAct("save-message", { id: m.id }, "Сообщение в избранном"),
+    save: (m) => {
+      void (async () => {
+        try {
+          await act("save-message", {
+            id: m.id,
+            ...(await refreshedMedia(m)),
+          });
+          notify("Сообщение в избранном");
+        } catch (e) {
+          notify((e as Error).message);
+        }
+      })();
+    },
     pin: (m) => {
       setHiddenPins((x) => x.filter((id) => id !== activeId));
       doAct("pin-message", { id: m.id }, "Сообщение закреплено");
@@ -1366,6 +1553,28 @@ export default function Messenger({
     }
     window.location.replace("/");
   };
+  const clearSelection = () => {
+    setSelecting(false);
+    setSelected(new Set());
+  };
+  const toggleSelected = (id: string) =>
+    setSelected((current) => {
+      const next = new Set(current);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  const deleteMessages = async (scope: "everyone" | "me") => {
+    if (!chat || !deleteTarget) return;
+    await act("delete-messages", {
+      chatId: chat.id,
+      scope,
+      ...(deleteTarget.ids ? { ids: deleteTarget.ids } : {}),
+    });
+    setDeleteTarget(null);
+    clearSelection();
+    notify(scope === "me" ? "Сообщения удалены у вас" : "Сообщения удалены");
+  };
   const deleteChat = () => {
     if (!chat) return;
     if (chat.kind === "secret") {
@@ -1390,13 +1599,15 @@ export default function Messenger({
       });
       return;
     }
+    // A direct chat has no second participant to stay in, so it is always
+    // removed for both sides.
+    const removesEveryone = chat.kind === "direct" || chat.owner === data.me.id;
     ask({
-      title: chat.owner === data.me.id ? "Удалить чат?" : "Покинуть чат?",
-      description:
-        chat.owner === data.me.id
-          ? `«${chat.name}» и вся переписка будут удалены для всех участников.`
-          : `Вы покинете «${chat.name}» и больше не будете получать сообщения.`,
-      label: chat.owner === data.me.id ? "Удалить чат" : "Покинуть чат",
+      title: removesEveryone ? "Удалить чат?" : "Покинуть чат?",
+      description: removesEveryone
+        ? `«${chat.name}» и вся переписка будут удалены для всех участников.`
+        : `Вы покинете «${chat.name}» и больше не будете получать сообщения.`,
+      label: removesEveryone ? "Удалить чат" : "Покинуть чат",
       run: async () => {
         await act("chat-delete", { chatId: chat.id });
         notify("Чат удалён из списка");
@@ -1567,6 +1778,30 @@ export default function Messenger({
                             </button>
                           </>
                         )}
+                        {chat.kind !== "secret" && (
+                          <>
+                            <button
+                              onClick={() => {
+                                setMenu(false);
+                                setSelected(new Set());
+                                setSelecting(true);
+                              }}
+                            >
+                              <CheckCheck />
+                              Выбрать сообщения
+                            </button>
+                            <button
+                              className="danger"
+                              onClick={() => {
+                                setMenu(false);
+                                setDeleteTarget({ ids: null });
+                              }}
+                            >
+                              <Trash2 />
+                              Очистить историю
+                            </button>
+                          </>
+                        )}
                         {hiddenPins.includes(chat.id) && (
                           <button
                             onClick={() => {
@@ -1715,8 +1950,7 @@ export default function Messenger({
                       </div>
                       {visible.map((m, i) => (
                         <div className="message-group" key={m.id}>
-                          {showEarlier &&
-                            i > 0 &&
+                          {i > 0 &&
                             new Date(
                               visible[i - 1].createdAt,
                             ).toDateString() !==
@@ -1749,6 +1983,9 @@ export default function Messenger({
                                 new Date(chat.readAt).getTime()
                             }
                             actions={actions}
+                            selecting={selecting}
+                            selected={selected.has(m.id)}
+                            onSelect={() => toggleSelected(m.id)}
                           />
                         </div>
                       ))}
@@ -1794,6 +2031,39 @@ export default function Messenger({
                 >
                   <ArrowDown size={18} />
                 </button>
+              )}
+              {selecting && (
+                <div className="selection-bar">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setSelected(
+                        new Set(
+                          visible
+                            .filter((m) => !m.encrypted && !m.local)
+                            .map((m) => m.id),
+                        ),
+                      )
+                    }
+                  >
+                    Все
+                  </button>
+                  <span>
+                    {selected.size
+                      ? `Выбрано: ${selected.size}`
+                      : "Выберите сообщения"}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setDeleteTarget({ ids: [...selected] })}
+                    disabled={!selected.size}
+                  >
+                    Удалить
+                  </button>
+                  <button type="button" onClick={clearSelection}>
+                    Отмена
+                  </button>
+                </div>
               )}
               <div className="composer-area">
                 {(link || attachment) && (
@@ -2264,6 +2534,7 @@ export default function Messenger({
                       await act("forward-message", {
                         id: forward.id,
                         chatId: c.id,
+                        ...(await refreshedMedia(forward)),
                       });
                       setForward(null);
                       notify("Переслано в «" + c.name + "»");
@@ -2312,6 +2583,49 @@ export default function Messenger({
             >
               <Download size={19} />
             </a>
+          </div>
+        </Dialog>
+      )}
+      {deleteTarget && (
+        <Dialog
+          title={deleteTarget.ids ? "Удалить сообщения" : "Очистить историю"}
+          kicker="УДАЛЕНИЕ"
+          onClose={() => setDeleteTarget(null)}
+        >
+          <div className="dialog-body">
+            <p className="confirm-description">
+              {deleteTarget.ids
+                ? `Выбрано сообщений: ${deleteTarget.ids.length}. Удалить их у всех участников или только у себя?`
+                : "Вся переписка в этом чате будет удалена. Удалить её у всех участников или только у себя?"}
+            </p>
+            <div className="dialog-actions">
+              <button
+                className="secondary-btn"
+                onClick={() => setDeleteTarget(null)}
+              >
+                Отмена
+              </button>
+              <button
+                className="secondary-btn"
+                onClick={() =>
+                  void deleteMessages("me").catch((e) =>
+                    notify((e as Error).message),
+                  )
+                }
+              >
+                Только у меня
+              </button>
+              <button
+                className="danger-btn"
+                onClick={() =>
+                  void deleteMessages("everyone").catch((e) =>
+                    notify((e as Error).message),
+                  )
+                }
+              >
+                Удалить у всех
+              </button>
+            </div>
           </div>
         </Dialog>
       )}

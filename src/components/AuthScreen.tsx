@@ -14,11 +14,9 @@ import { Brand, FormError } from "./ui";
 import { PhoneInput } from "./PhoneInput";
 
 export function AuthScreen({
-  registrationEnabled = true,
   sessionExpired = false,
   build = "",
 }: {
-  registrationEnabled?: boolean;
   sessionExpired?: boolean;
   build?: string;
 }) {
@@ -155,7 +153,7 @@ export function AuthScreen({
             <ArrowRight size={17} />
           </button>
         </form>
-        {registrationEnabled || invite ? (
+        {invite ? (
           <button
             className="auth-switch"
             onClick={() => {
