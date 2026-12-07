@@ -228,7 +228,8 @@ export default function Messenger({
     linkHandled = useRef(false),
     syncSeq = useRef(0),
     deliveredIds = useRef(new Set<string>()),
-    dismissedCalls = useRef(new Set<string>());
+    dismissedCalls = useRef(new Set<string>()),
+    pendingCall = useRef("");
   useScreenHistory(Boolean(mobileChat), () => setMobileChat(false));
   useScreenHistory(Boolean(mobileSettings), () => setMobileSettings(false));
   useScreenHistory(Boolean(callTarget), () => setCallTarget(null));
@@ -601,20 +602,14 @@ export default function Messenger({
     const current = section === "contacts" ? 0 : section === "calls" ? 1 : 2;
     const width = () => element.getBoundingClientRect().width || 360;
     // Touchmove fires faster than the display refreshes: batch the drag into
-    // one compositor-only transform per frame instead of one write per event.
-    let max = 360,
-      frame = 0,
-      pending = 0;
-    const paint = (x: number) => {
-      pending = x;
-      if (frame) return;
-      frame = window.requestAnimationFrame(() => {
-        frame = 0;
-        element.style.transform = `translate3d(${pending}px, 0, 0)`;
-      });
-    };
+    // one compositor-only transform per frame. Everything goes through GSAP so
+    // the tween always starts exactly where the finger left the list.
+    let max = 360;
+    const setX = gsap.quickSetter(element, "x", "px") as (v: number) => void;
+    const paint = (x: number) => setX(x);
     const settle = () => {
       element.style.willChange = "";
+      delete element.dataset.swiping;
     };
     let startX = 0,
       startY = 0,
@@ -637,6 +632,8 @@ export default function Messenger({
     };
     const began = (event: TouchEvent) => {
       if (!event.touches || event.touches.length !== 1) return;
+      // One swipe = one transition: ignore touches until it has finished.
+      if (element.dataset.swiping) return;
       const touch = event.touches[0];
       startX = lastX = touch.clientX;
       startY = touch.clientY;
@@ -690,34 +687,44 @@ export default function Messenger({
         });
         return;
       }
-      const directionSign = dx < 0 ? 1 : -1;
       const next = dx < 0 ? order[current + 1] : order[current - 1];
+      if (!next) {
+        gsap.to(element, { x: 0, duration: 0.3, ease: "power3.out", onComplete: settle });
+        return;
+      }
+      element.dataset.swiping = "1";
+      // Continue the finger's motion off-screen (list goes the way it was
+      // dragged), duration scaled by remaining distance and flick speed.
+      const target = dx < 0 ? -max : max;
+      const remaining = Math.abs(target - Math.max(-max, Math.min(max, dx)));
+      const speed = Math.max(Math.abs(velocity), 1.4); // px/ms
+      const outDuration = Math.min(0.22, Math.max(0.1, remaining / speed / 1000));
       gsap.to(element, {
-        x: directionSign * max,
-        duration: 0.19,
-        ease: "power2.in",
+        x: target,
+        duration: outDuration,
+        ease: "power1.out",
         onComplete: () => {
-          gsap.set(element, { x: 0 });
           if (next === "settings") {
             setMobileSettings(true);
             setMobileChat(false);
-          } else if (next) {
+          } else {
             setSection(next);
             setSearch("");
             setMobileChat(false);
           }
-          window.requestAnimationFrame(() => {
-            gsap.fromTo(
-              element,
-              { x: directionSign * max * 0.3 },
-              {
-                x: 0,
-                duration: 0.32,
-                ease: "power3.out",
-                onComplete: settle,
-              },
-            );
-          });
+          // New tab enters from the opposite edge in a single motion.
+          gsap.fromTo(
+            element,
+            { x: -target * 0.35, opacity: 0.6 },
+            {
+              x: 0,
+              opacity: 1,
+              duration: 0.28,
+              ease: "power3.out",
+              clearProps: "opacity",
+              onComplete: settle,
+            },
+          );
         },
       });
     };
@@ -774,18 +781,11 @@ export default function Messenger({
     const element = conversationRef.current;
     if (!element) return;
     const width = () => element.getBoundingClientRect().width || 360;
-    // The edge swipe follows the finger with one transform per frame.
-    let max = 360,
-      frame = 0,
-      pending = 0;
-    const paint = (x: number) => {
-      pending = x;
-      if (frame) return;
-      frame = window.requestAnimationFrame(() => {
-        frame = 0;
-        element.style.transform = `translate3d(${pending}px, 0, 0)`;
-      });
-    };
+    // The edge swipe follows the finger; GSAP owns the transform so the
+    // release tween continues from the finger position without a jump.
+    let max = 360;
+    const setX = gsap.quickSetter(element, "x", "px") as (v: number) => void;
+    const paint = (x: number) => setX(x);
     const settle = () => {
       element.style.willChange = "";
     };
@@ -849,8 +849,11 @@ export default function Messenger({
       }
       gsap.to(element, {
         x: max,
-        duration: 0.21,
-        ease: "power2.in",
+        duration: Math.min(
+          0.24,
+          Math.max(0.12, (max - dx) / Math.max(velocity, 1.4) / 1000),
+        ),
+        ease: "power1.out",
         onComplete: () => {
           setMobileChat(false);
           setChatSearch(null);
@@ -1004,19 +1007,35 @@ export default function Messenger({
     }
   }, [activeChatId, activeChatKind, unreadCount, ready, connected, data.me.id]);
   useEffect(() => {
-    if (!callTarget && ready) {
-      const c = data.calls.find(
-        (c) =>
+    if (callTarget || !ready) return;
+    const wanted = pendingCall.current;
+    // A call reopened from its notification may have rung for longer than the
+    // usual window, up to the server's one-minute cutoff.
+    const c =
+      data.calls.find((c) => {
+        const age = Date.now() - new Date(c.createdAt).getTime();
+        return (
+          c.id === wanted &&
           c.callee === data.me.id &&
           c.status === "ringing" &&
-          Date.now() - new Date(c.createdAt).getTime() < 55000 &&
-          !dismissedCalls.current.has(c.id),
-      );
-      const p = c && persons.get(c.caller);
-      if (c && p) {
-        dismissedCalls.current.add(c.id);
-        setCallTarget({ person: p, video: c.video, incomingId: c.id });
-      }
+          age < 60000 &&
+          !dismissedCalls.current.has(c.id)
+        );
+      }) ||
+      data.calls.find((c) => {
+        const age = Date.now() - new Date(c.createdAt).getTime();
+        return (
+          c.callee === data.me.id &&
+          c.status === "ringing" &&
+          age < 55000 &&
+          !dismissedCalls.current.has(c.id)
+        );
+      });
+    const p = c && persons.get(c.caller);
+    if (c && p) {
+      dismissedCalls.current.add(c.id);
+      pendingCall.current = "";
+      setCallTarget({ person: p, video: c.video, incomingId: c.id });
     }
   }, [data.calls, callTarget, ready, persons, data.me.id]);
   useEffect(() => {
@@ -1049,11 +1068,21 @@ export default function Messenger({
         if (view === "saved") setSection("saved");
       }, 0);
     }
+    const call = params.get("call");
+    if (call) {
+      pendingCall.current = call;
+      void sync().catch(() => {});
+    }
     if (params.size) history.replaceState(null, "", location.pathname);
-  }, [ready, data.chats]);
+  }, [ready, data, sync]);
   useEffect(() => {
     if (!("serviceWorker" in navigator)) return;
     const handler = (e: MessageEvent) => {
+      if (e.data?.type === "open-call" && e.data.callId) {
+        pendingCall.current = e.data.callId;
+        void sync().catch(() => {});
+        return;
+      }
       if (
         e.data?.type === "open-chat" &&
         dataRef.current.chats.some((c) => c.id === e.data.chatId)
@@ -1067,7 +1096,21 @@ export default function Messenger({
     navigator.serviceWorker.addEventListener("message", handler);
     return () =>
       navigator.serviceWorker.removeEventListener("message", handler);
-  }, []);
+  }, [sync]);
+  // A suspended tab stops its poll; coming back must ring at once, not after
+  // the next tick. Same for a phone that just regained a network.
+  useEffect(() => {
+    if (!ready) return;
+    const resume = () => {
+      if (document.visibilityState === "visible") void sync().catch(() => {});
+    };
+    document.addEventListener("visibilitychange", resume);
+    window.addEventListener("online", resume);
+    return () => {
+      document.removeEventListener("visibilitychange", resume);
+      window.removeEventListener("online", resume);
+    };
+  }, [ready, sync]);
   const act = useCallback(
     async (action: string, payload: Record<string, unknown> = {}) => {
       if (!ready)

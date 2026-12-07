@@ -130,24 +130,60 @@ self.addEventListener("push", (event) => {
   try {
     message = { ...message, ...event.data.json() };
   } catch {}
+  const isCall = message.kind === "call";
   event.waitUntil(
     (async () => {
       const clientsList = await clients.matchAll({ type: "window" });
       if (clientsList.some((client) => client.visibilityState === "visible"))
         return;
-      await self.registration.showNotification(message.title, {
+      const options = {
         body: message.body,
         icon: "/icon-192-v2.png",
         badge: "/icon-192-v2.png",
-        tag: message.chatId || "tract",
-        data: { chatId: message.chatId },
-      });
+        tag: isCall ? "tract-call" : message.chatId || "tract",
+        renotify: true,
+        data: {
+          chatId: message.chatId || "",
+          callId: isCall ? message.callId || "" : "",
+        },
+      };
+      if (isCall) {
+        // Android and desktop keep the alert on screen and offer buttons;
+        // iOS shows a plain notification and opens the app on tap.
+        options.requireInteraction = true;
+        options.vibrate = [300, 120, 300, 120, 600];
+        options.actions = [
+          { action: "accept", title: "Ответить" },
+          { action: "decline", title: "Отклонить" },
+        ];
+      }
+      await self.registration.showNotification(message.title, options);
     })(),
   );
 });
 
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
+  const data = event.notification.data || {};
+  const callId = data.callId || "";
+  // Declining is the only call action a browser can do without the page:
+  // WebRTC, the microphone and the answer all live in a window.
+  if (event.action === "decline" && callId) {
+    event.waitUntil(
+      fetch("/api/tract", {
+        method: "POST",
+        credentials: "include",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ action: "call-end", id: callId, decline: true }),
+      }).catch(() => {}),
+    );
+    return;
+  }
+  const path = callId
+    ? "/?call=" + encodeURIComponent(callId)
+    : data.chatId
+      ? "/?chat=" + encodeURIComponent(data.chatId)
+      : "/";
   event.waitUntil(
     clients
       .matchAll({ type: "window", includeUncontrolled: true })
@@ -155,15 +191,15 @@ self.addEventListener("notificationclick", (event) => {
         const current = open.find(
           (client) => new URL(client.url).origin === location.origin,
         );
-        const chatId =
-          event.notification.data && event.notification.data.chatId
-            ? event.notification.data.chatId
-            : "";
         if (current) {
           await current.focus();
-          current.postMessage({ type: "open-chat", chatId: chatId });
+          current.postMessage(
+            callId
+              ? { type: "open-call", callId: callId }
+              : { type: "open-chat", chatId: data.chatId || "" },
+          );
         } else {
-          await clients.openWindow("/?chat=" + encodeURIComponent(chatId));
+          await clients.openWindow(path);
         }
       }),
   );

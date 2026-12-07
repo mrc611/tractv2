@@ -76,6 +76,7 @@ export async function notifyCall(
   callerName: string,
   video: boolean,
   origin: string,
+  callId: string,
 ) {
   const recipients = await db
     .select({ sub: pushSubscriptions, preferences: users.preferences })
@@ -91,6 +92,8 @@ export async function notifyCall(
         await webpush.sendNotification(
           { endpoint: sub.endpoint, keys: sub.keys },
           JSON.stringify({
+            kind: "call",
+            callId,
             title: callerName,
             body: video ? "Видеозвонок" : "Входящий звонок",
           }),

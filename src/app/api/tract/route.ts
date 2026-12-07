@@ -1017,7 +1017,7 @@ async function handlePost(
         video: !!b.video,
         offer: { type: "offer", sdp: sessionDescription(b.sdp) },
       });
-      after(() => notifyCall(callee, me.name, !!b.video, originUrl));
+      after(() => notifyCall(callee, me.name, !!b.video, originUrl, id));
       return json({ id });
     }
     if (action === "ice-config") {
