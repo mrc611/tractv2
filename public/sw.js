@@ -1,5 +1,5 @@
 // Cache static assets only: never persist authenticated HTML, private APIs or message attachments.
-const CACHE = "tract-shell-v7";
+const CACHE = "tract-shell-v8";
 const PUBLIC_ASSETS = [
   "/offline.html",
   "/icon.svg",
