@@ -486,9 +486,8 @@ export default function ChatMessage({
                   Редактировать
                 </button>
               )}
-              {/* In a direct chat either side may remove a message; in a
-                  group only the author (and the owner) can. */}
-              {(own || (!group && !m.local)) && (
+              {/* Any member may remove any message; secret chats stay local. */}
+              {!m.local && (
                 <button
                   className="danger"
                   onClick={() => select(() => actions.remove(m))}

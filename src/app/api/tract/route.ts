@@ -828,8 +828,7 @@ async function handlePost(
     if (action === "edit-message" || action === "delete-message") {
       const { message: m, chat } = await getMessage();
       if (action === "delete-message") {
-        if (m.senderId !== uid && chat.kind === "group" && chat.owner !== uid)
-          fail("Удалить сообщение может автор или создатель группы", 403);
+        // Any chat member may delete a message for everyone.
         await db.delete(messages).where(eq(messages.id, m.id));
         if (chat.pinId === m.id)
           await db
@@ -886,12 +885,8 @@ async function handlePost(
             .onConflictDoNothing();
         return json({ ok: true, removed: rows.length });
       }
-      // Any member of a direct chat may remove a message for everyone; in a
-      // group that right belongs to the author and the owner.
-      const onlyMine = chat.kind === "group" && chat.owner !== uid;
-      await db
-        .delete(messages)
-        .where(and(where, onlyMine ? eq(messages.senderId, uid) : undefined));
+      // Any member may remove any message for everyone.
+      await db.delete(messages).where(where);
       if (chat.pinId) {
         const [pin] = await db
           .select({ id: messages.id })
