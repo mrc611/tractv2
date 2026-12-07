@@ -1833,6 +1833,36 @@ kbd {
   resize: vertical;
   min-height: 61px;
 }
+.handle-input {
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  background: #141d27;
+  border: 1px solid #364352;
+  border-radius: 8px;
+  min-height: 40px;
+  padding-left: 12px;
+}
+.handle-input > span {
+  color: #8fa3b8;
+  font-size: 13px;
+}
+.field .handle-input input {
+  padding: 10px 12px 10px 1px;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  min-height: 38px;
+}
+.handle-input:focus-within {
+  border-color: #6a96ca;
+  box-shadow: 0 0 0 2px #76b1f512;
+}
+.handle-tag {
+  color: #86b6e8;
+  font-size: 12px;
+  font-weight: 500;
+}
 .primary-btn,
 .secondary-btn,
 .danger-btn {
@@ -2154,6 +2184,9 @@ kbd {
 .info-profile > span:last-child {
   color: #91a5b7;
   font-size: 12px;
+}
+.info-profile .handle-tag {
+  margin-top: -3px;
 }
 .info-actions {
   display: flex;

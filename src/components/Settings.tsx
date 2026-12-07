@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useState } from "react";
 import {
+  AtSign,
   Bell,
   Volume2,
   Wallpaper,
@@ -41,6 +42,10 @@ export function Settings({
   const [tab, setTab] = useState("profile"),
     [name, setName] = useState(data.me.name),
     [bio, setBio] = useState(data.me.bio),
+    [handle, setHandle] = useState(data.me.handle || ""),
+    [discoverable, setDiscoverable] = useState(
+      data.me.discoverable !== false,
+    ),
     [busy, setBusy] = useState(false),
     [error, setError] = useState(""),
     [installHelp, setInstallHelp] = useState(false),
@@ -53,6 +58,27 @@ export function Settings({
     );
     return () => window.clearTimeout(timer);
   }, []);
+  // Keep the form in sync when the profile is edited on another device.
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setName(data.me.name);
+      setBio(data.me.bio);
+      setHandle(data.me.handle || "");
+      setDiscoverable(data.me.discoverable !== false);
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [data.me.name, data.me.bio, data.me.handle, data.me.discoverable]);
+  async function toggleDiscoverable(next: boolean) {
+    setDiscoverable(next);
+    setError("");
+    try {
+      await action("profile", { discoverable: next });
+      notify(next ? "Вас можно найти по @ID" : "Поиск по @ID выключен");
+    } catch (e) {
+      setDiscoverable(!next);
+      setError((e as Error).message);
+    }
+  }
   const pref = data.me.preferences;
   async function setPref(key: string, enabled: boolean) {
     setError("");
@@ -106,7 +132,7 @@ export function Settings({
     setBusy(true);
     setError("");
     try {
-      await action("profile", { name, bio });
+      await action("profile", { name, bio, handle, discoverable });
       notify("Профиль сохранён");
       onClose();
     } catch (e) {
@@ -142,6 +168,7 @@ export function Settings({
                 <Avatar src={data.me.avatar} name={name} size={64} />
                 <div>
                   <h3>{name}</h3>
+                  <p>{handle ? "@" + handle : "ID не задан"}</p>
                   <p>{data.me.phone || "Номер не указан"}</p>
                   <span className="role-badge">
                     {data.me.role === "admin" ? "Администратор" : "Участник"}
@@ -167,6 +194,43 @@ export function Settings({
                   rows={2}
                 />
               </label>
+              <label className="field">
+                ID для поиска
+                <span className="handle-input">
+                  <span>@</span>
+                  <input
+                    value={handle}
+                    onChange={(e) =>
+                      setHandle(
+                        e.target.value
+                          .replace(/^@+/, "")
+                          .toLowerCase()
+                          .replace(/[^a-z0-9_]/g, ""),
+                      )
+                    }
+                    placeholder="username"
+                    maxLength={32}
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                    spellCheck={false}
+                  />
+                </span>
+              </label>
+              <div className="setting-row discoverable-row">
+                <AtSign />
+                <span>
+                  Можно найти по @ID
+                  <small>
+                    Если выключить, вас не найдут через поиск, но текущие чаты
+                    останутся
+                  </small>
+                </span>
+                <Toggle
+                  on={discoverable}
+                  label="Можно найти по ID"
+                  onClick={() => void toggleDiscoverable(!discoverable)}
+                />
+              </div>
               <button className="primary-btn" disabled={busy}>
                 {busy ? (
                   <LoaderCircle size={16} className="spin" />

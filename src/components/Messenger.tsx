@@ -350,6 +350,37 @@ export default function Messenger({
       clearInterval(interval);
     };
   }, [ready, sync]);
+  // Push updates from the server. The 3.2 s poll above stays as a fallback,
+  // but normally a change on one device reaches the others immediately.
+  useEffect(() => {
+    if (!ready) return;
+    let source: EventSource | null = null,
+      reload: number | undefined;
+    const connect = () => {
+      source?.close();
+      source = new EventSource("/api/events");
+      source.addEventListener("sync", () => {
+        window.clearTimeout(reload);
+        reload = window.setTimeout(() => {
+          void sync().catch(() => setConnected(false));
+        }, 80);
+      });
+    };
+    connect();
+    const wake = () => {
+      if (document.visibilityState !== "visible") return;
+      if (!source || source.readyState === EventSource.CLOSED) connect();
+      void sync().catch(() => setConnected(false));
+    };
+    document.addEventListener("visibilitychange", wake);
+    window.addEventListener("online", wake);
+    return () => {
+      source?.close();
+      window.clearTimeout(reload);
+      document.removeEventListener("visibilitychange", wake);
+      window.removeEventListener("online", wake);
+    };
+  }, [ready, sync]);
   useEffect(() => {
     if (!ready) return;
     let active = true;
@@ -1673,6 +1704,9 @@ export default function Messenger({
                 online={person.online}
               />
               <h3>{person.name}</h3>
+              {person.handle && (
+                <span className="handle-tag">@{person.handle}</span>
+              )}
               <span>{person.online ? "в сети" : "был(а) недавно"}</span>
             </div>
             <p className="person-bio">{person.bio || "Пользователь Tract"}</p>

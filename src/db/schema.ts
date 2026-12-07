@@ -1,3 +1,4 @@
+import { sql } from "drizzle-orm";
 import {
   pgTable,
   text,
@@ -7,6 +8,7 @@ import {
   timestamp,
   primaryKey,
   index,
+  uniqueIndex,
 } from "drizzle-orm/pg-core";
 
 export const users = pgTable(
@@ -16,6 +18,8 @@ export const users = pgTable(
     workspace: text("workspace").notNull(),
     name: text("name").notNull(),
     phone: text("phone").unique(),
+    handle: text("handle"),
+    discoverable: boolean("discoverable").notNull().default(true),
     password: text("password"),
     avatar: text("avatar").notNull().default(""),
     bio: text("bio").notNull().default(""),
@@ -30,7 +34,12 @@ export const users = pgTable(
       .notNull()
       .default({}),
   },
-  (t) => [index("tract_users_workspace").on(t.workspace)],
+  (t) => [
+    index("tract_users_workspace").on(t.workspace),
+    uniqueIndex("tract_users_handle_unique")
+      .on(t.handle)
+      .where(sql`${t.handle} is not null`),
+  ],
 );
 export const sessions = pgTable("tract_sessions", {
   token: text("token").primaryKey(),

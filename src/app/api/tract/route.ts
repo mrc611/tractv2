@@ -1,5 +1,6 @@
 import { NextRequest, after } from "next/server";
 import { vapid, subscribe, notifyChat } from "@/lib/push";
+import { publish } from "@/lib/events";
 import { randomUUID } from "node:crypto";
 import { db } from "@/db";
 import {
@@ -43,8 +44,17 @@ const json = (data: unknown, status = 200) =>
   });
 function error(e: unknown) {
   if (e instanceof ApiError) return json({ error: e.message }, e.status);
-  if ((e as { cause?: { code?: string } })?.cause?.code === "23505")
-    return json({ error: "Этот номер уже используется" }, 409);
+  const cause = (e as { cause?: { code?: string; constraint?: string } })
+    ?.cause;
+  if (cause?.code === "23505")
+    return json(
+      {
+        error: String(cause.constraint || "").includes("handle")
+          ? "Этот ID уже занят"
+          : "Этот номер уже используется",
+      },
+      409,
+    );
   console.error(
     "Tract request failed",
     e instanceof Error ? e.message : "Unknown error",
@@ -63,7 +73,47 @@ export async function GET() {
     return error(e);
   }
 }
+// Actions that change visible state. Every successful one wakes the other
+// devices of the workspace through /api/events.
+const MUTATING = new Set([
+  "profile",
+  "preferences",
+  "device-key",
+  "create-chat",
+  "chat-edit",
+  "chat-delete",
+  "chat-pin",
+  "chat-mute",
+  "chat-timer",
+  "send",
+  "edit-message",
+  "delete-message",
+  "react",
+  "pin-message",
+  "forward-message",
+  "save-message",
+  "read",
+  "typing",
+  "call-start",
+  "call-answer",
+  "call-end",
+  "push-subscribe",
+  "push-unsubscribe",
+  "admin-create",
+  "admin-edit",
+  "admin-delete",
+]);
 export async function POST(req: NextRequest) {
+  const info: { workspace?: string; action?: string } = {};
+  const response = await handlePost(req, info);
+  if (response.ok && info.workspace && MUTATING.has(info.action || ""))
+    publish(info.workspace);
+  return response;
+}
+async function handlePost(
+  req: NextRequest,
+  info: { workspace?: string; action?: string },
+) {
   try {
     const origin = req.headers.get("origin");
     if (origin) {
@@ -171,6 +221,8 @@ export async function POST(req: NextRequest) {
     if (!u) throw new ApiError("Сессия завершена. Войдите ещё раз.", 401);
     const me = u;
     const uid = me.id;
+    info.workspace = me.workspace;
+    info.action = action;
     const allowAdmin = () => {
       if (me.role !== "admin") fail("Нужны права администратора", 403);
     };
@@ -229,19 +281,37 @@ export async function POST(req: NextRequest) {
     }
     const getMessage = () => messageAccess(uid, b.id);
     if (action === "profile") {
-      await db
-        .update(users)
-        .set({
-          name: value(b.name, 60, 2),
-          bio: value(b.bio ?? "", 180, 0),
-          ...(typeof b.avatar === "string" &&
-          /^\/media\/(max|artem|sofia|anna|denis|lena|ivan|masha)\.jpg$/.test(
-            b.avatar,
-          )
-            ? { avatar: b.avatar }
-            : {}),
-        })
-        .where(eq(users.id, uid));
+      const changes: Partial<typeof users.$inferInsert> = {};
+      if (typeof b.name === "string") changes.name = value(b.name, 60, 2);
+      if (typeof b.bio === "string") changes.bio = value(b.bio, 180, 0);
+      if (typeof b.handle === "string") {
+        const handle = b.handle
+          .trim()
+          .replace(/^@+/, "")
+          .toLowerCase();
+        if (handle && !/^[a-z0-9_]{3,32}$/.test(handle))
+          fail("ID: 3–32 символа, латиница, цифры и подчёркивание");
+        if (handle) {
+          const [clash] = await db
+            .select({ id: users.id })
+            .from(users)
+            .where(and(eq(users.handle, handle), ne(users.id, uid)))
+            .limit(1);
+          if (clash) fail("Этот ID уже занят", 409);
+        }
+        changes.handle = handle || null;
+      }
+      if (typeof b.discoverable === "boolean")
+        changes.discoverable = b.discoverable;
+      if (
+        typeof b.avatar === "string" &&
+        /^\/media\/(max|artem|sofia|anna|denis|lena|ivan|masha)\.jpg$/.test(
+          b.avatar,
+        )
+      )
+        changes.avatar = b.avatar;
+      if (!Object.keys(changes).length) fail("Нет изменений профиля");
+      await db.update(users).set(changes).where(eq(users.id, uid));
       return json({ ok: true });
     }
     if (action === "preferences") {
@@ -275,12 +345,52 @@ export async function POST(req: NextRequest) {
     }
     if (action === "lookup") {
       await limit("lookup:" + uid, 120);
-      const [p] = await db
-        .select()
-        .from(users)
-        .where(eq(users.phone, phone(b.phone)));
-      if (!p || p.id === uid)
-        throw new ApiError("Контакт с таким номером не найден", 404);
+      const raw = String(
+        typeof b.query === "string"
+          ? b.query
+          : typeof b.handle === "string"
+            ? b.handle
+            : typeof b.phone === "string"
+              ? b.phone
+              : "",
+      ).trim();
+      let p: typeof users.$inferSelect | undefined;
+      if (/^[+\d][\d\s()-]{7,}$/.test(raw)) {
+        [p] = await db
+          .select()
+          .from(users)
+          .where(
+            and(
+              eq(users.phone, phone(raw)),
+              eq(users.workspace, me.workspace),
+            ),
+          )
+          .limit(1);
+        if (!p) throw new ApiError("Контакт с таким номером не найден", 404);
+      } else {
+        const handle = raw.replace(/^@+/, "").toLowerCase();
+        if (!/^[a-z0-9_]{3,32}$/.test(handle))
+          throw new ApiError("Введите @ID или номер телефона", 400);
+        [p] = await db
+          .select()
+          .from(users)
+          .where(
+            and(
+              eq(users.handle, handle),
+              eq(users.workspace, me.workspace),
+              eq(users.discoverable, true),
+            ),
+          )
+          .limit(1);
+        if (!p)
+          throw new ApiError(
+            "Пользователь с таким ID не найден или скрыт из поиска",
+            404,
+          );
+      }
+      if (p.id === uid) throw new ApiError("Это ваш собственный ID", 400);
+      if (me.role !== "admin" && p.role === "admin")
+        throw new ApiError("Пользователь не найден", 404);
       return json({ person: publicUser(p) });
     }
     if (action === "create-chat") {

@@ -1,6 +1,7 @@
 export type Person = {
   id: string;
   name: string;
+  handle?: string | null;
   avatar: string;
   bio: string;
   online: boolean;
@@ -12,6 +13,7 @@ export type Person = {
 export type Me = Person & {
   preferences: Record<string, string | boolean>;
   workspace: string;
+  discoverable: boolean;
 };
 export type Chat = {
   timerSeconds?: number;

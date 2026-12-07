@@ -465,7 +465,11 @@ export function Sidebar({
                   <span className="row-copy">
                     <strong>{p.name}</strong>
                     <small className={p.online ? "online-text" : ""}>
-                      {p.online ? "в сети" : "был(а) недавно"}
+                      {p.handle
+                        ? "@" + p.handle
+                        : p.online
+                          ? "в сети"
+                          : "был(а) недавно"}
                     </small>
                   </span>
                   <ChevronRight size={14} />

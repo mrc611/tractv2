@@ -153,6 +153,7 @@ export function publicUser(u: DbUser, showPhone = false): Person {
   return {
     id: u.id,
     name: u.name,
+    handle: u.handle,
     avatar: u.avatar,
     bio: u.bio,
     online: u.lastSeen.getTime() > Date.now() - 180000,
@@ -293,6 +294,7 @@ export async function snapshot(u: DbUser): Promise<Snapshot> {
       ...publicUser(u, true),
       workspace: u.workspace,
       preferences: u.preferences,
+      discoverable: u.discoverable,
     },
     people,
     chats: mine.map(({ chat: c, member: m }) => {

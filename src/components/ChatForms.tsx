@@ -59,6 +59,9 @@ export function ChatForm({
     (p) =>
       p.id !== data.me.id &&
       (p.name.toLowerCase().includes(search.toLowerCase()) ||
+        (p.handle || "")
+          .toLowerCase()
+          .includes(search.trim().replace(/^@/, "").toLowerCase()) ||
         p.phone?.includes(search.replace(/\s/g, "")) ||
         extra.some((e) => e.id === p.id)),
   );
@@ -86,7 +89,7 @@ export function ChatForm({
     setError("");
     setBusy(true);
     try {
-      const r = await api("lookup", { phone: search });
+      const r = await api("lookup", { query: search });
       setExtra((x) => [...x, r.person]);
       setChosen((x) =>
         kind === "group" ? [...new Set([...x, r.person.id])] : [r.person.id],
@@ -186,7 +189,7 @@ export function ChatForm({
         <SearchBox
           value={search}
           onChange={setSearch}
-          placeholder="Имя или номер телефона"
+          placeholder="Имя, @ID или номер телефона"
         />
         <div className="people-list pick-list">
           {people.map((p) => (
@@ -214,7 +217,10 @@ export function ChatForm({
               />
               <span className="row-copy">
                 <strong>{p.name}</strong>
-                <small>{p.online ? "в сети" : p.bio || "Контакт Tract"}</small>
+                <small>
+                  {p.handle ? "@" + p.handle + " · " : ""}
+                  {p.online ? "в сети" : p.bio || "Контакт Tract"}
+                </small>
               </span>
               <span
                 className={
@@ -229,11 +235,12 @@ export function ChatForm({
             <Empty
               icon={Search}
               title="Контакт не найден"
-              text="Попробуйте другое имя или найдите пользователя по полному номеру телефона."
+              text="Введите имя, @ID или полный номер телефона. Пользователи могут скрыть себя из поиска по @ID."
             />
           )}
         </div>
-        {/^[+\d][\d\s()-]{7,}$/.test(search) && (
+        {(/^@?[a-z0-9_]{3,32}$/i.test(search.trim()) ||
+          /^[+\d][\d\s()-]{7,}$/.test(search)) && (
           <button
             type="button"
             className="secondary-btn"
@@ -241,7 +248,7 @@ export function ChatForm({
             onClick={lookup}
           >
             <Phone size={15} />
-            Найти по номеру
+            Найти по @ID или номеру
           </button>
         )}
         <FormError error={error} />
