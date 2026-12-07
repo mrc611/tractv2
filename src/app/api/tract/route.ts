@@ -1062,7 +1062,7 @@ async function handlePost(
           })
           .where(eq(calls.id, id));
       } else if (action === "call-end") {
-        if (["ended", "declined", "missed"].includes(c.status))
+        if (["ended", "declined", "missed", "cancelled"].includes(c.status))
           return json({ ok: true });
         await db
           .update(calls)
