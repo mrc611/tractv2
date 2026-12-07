@@ -1,0 +1,321 @@
+import { db } from "@/db";
+import {
+  users,
+  sessions,
+  chats,
+  members,
+  messages,
+  calls,
+  rateLimits,
+} from "@/db/schema";
+import {
+  and,
+  eq,
+  gt,
+  inArray,
+  or,
+  desc,
+  sql,
+  lte,
+  isNotNull,
+} from "drizzle-orm";
+import { randomBytes, createHash } from "node:crypto";
+import { cookies } from "next/headers";
+import { ApiError } from "./server-errors";
+import { checkPassword, hashPassword } from "./password";
+import type { Person, Snapshot } from "./types";
+export { ApiError } from "./server-errors";
+export { checkPassword, hashPassword } from "./password";
+export type DbUser = typeof users.$inferSelect;
+export const fail = (message: string, status = 400): never => {
+  throw new ApiError(message, status);
+};
+export function value(v: unknown, max = 500, min = 1) {
+  if (typeof v !== "string" || v.trim().length < min || v.length > max)
+    throw new ApiError("Проверьте введённые данные");
+  return v.trim();
+}
+export function phone(v: unknown) {
+  const p = value(v, 30)
+    .replace(/[\s()\-]/g, "")
+    .replace(/^8(?=\d{10}$)/, "+7");
+  if (!/^\+?\d{8,15}$/.test(p))
+    throw new ApiError(
+      "Введите номер с кодом страны, например +7 999 123-45-67",
+    );
+  return p.startsWith("+") ? p : "+" + p;
+}
+const digest = (s: string) => createHash("sha256").update(s).digest("hex");
+export async function currentUser() {
+  const token = (await cookies()).get("tract_session")?.value;
+  if (!token) return null;
+  const [row] = await db
+    .select({ user: users })
+    .from(sessions)
+    .innerJoin(users, eq(users.id, sessions.userId))
+    .where(
+      and(eq(sessions.token, digest(token)), gt(sessions.expires, new Date())),
+    )
+    .limit(1);
+  return row?.user ?? null;
+}
+export type SessionCookiePolicy = {
+  secure: boolean;
+  sameSite: "lax" | "none";
+  partitioned: boolean;
+};
+
+export function sessionCookiePolicy(request: Request): SessionCookiePolicy {
+  const forwardedProto = request.headers
+    .get("x-forwarded-proto")
+    ?.split(",")[0]
+    .trim()
+    .toLowerCase();
+  const origin = request.headers.get("origin");
+  const originIsSecure = origin ? new URL(origin).protocol === "https:" : false;
+  const secure =
+    new URL(request.url).protocol === "https:" ||
+    forwardedProto === "https" ||
+    originIsSecure;
+
+  const forwardedHost = request.headers
+    .get("x-forwarded-host")
+    ?.split(",")[0]
+    .trim();
+  const hostname = (
+    forwardedHost ||
+    request.headers.get("host") ||
+    new URL(request.url).host
+  )
+    .split(":")[0]
+    .toLowerCase();
+  const embeddedPreview =
+    hostname === "arena.site" || hostname.endsWith(".arena.site");
+  const partitioned =
+    secure &&
+    (embeddedPreview || process.env.SESSION_COOKIE_PARTITIONED === "true");
+  const requestNone =
+    process.env.SESSION_COOKIE_SAMESITE?.toLowerCase() === "none";
+
+  return {
+    secure,
+    sameSite: secure && (partitioned || requestNone) ? "none" : "lax",
+    partitioned,
+  };
+}
+
+export async function session(userId: string, policy: SessionCookiePolicy) {
+  const token = randomBytes(36).toString("base64url");
+  await db.insert(sessions).values({
+    token: digest(token),
+    userId,
+    expires: new Date(Date.now() + 30 * 86400000),
+  });
+  (await cookies()).set("tract_session", token, {
+    httpOnly: true,
+    sameSite: policy.sameSite,
+    secure: policy.secure,
+    partitioned: policy.partitioned,
+    maxAge: 30 * 86400,
+    path: "/",
+  });
+}
+export async function logout(policy: SessionCookiePolicy) {
+  const jar = await cookies(),
+    token = jar.get("tract_session")?.value;
+  if (token) await db.delete(sessions).where(eq(sessions.token, digest(token)));
+  jar.set("tract_session", "", {
+    httpOnly: true,
+    sameSite: policy.sameSite,
+    secure: policy.secure,
+    partitioned: policy.partitioned,
+    maxAge: 0,
+    path: "/",
+  });
+}
+export async function limit(key: string, max: number) {
+  const since = new Date(Date.now() - 15 * 60000);
+  const [row] = await db
+    .insert(rateLimits)
+    .values({ key: digest(key) })
+    .onConflictDoUpdate({
+      target: rateLimits.key,
+      set: {
+        count: sql`case when ${rateLimits.starts} < ${since.toISOString()} then 1 else ${rateLimits.count} + 1 end`,
+        starts: sql`case when ${rateLimits.starts} < ${since.toISOString()} then now() else ${rateLimits.starts} end`,
+      },
+    })
+    .returning();
+  if (row.count > max)
+    fail("Слишком много попыток. Повторите через 15 минут.", 429);
+}
+export function publicUser(u: DbUser, showPhone = false): Person {
+  return {
+    id: u.id,
+    name: u.name,
+    avatar: u.avatar,
+    bio: u.bio,
+    online: u.lastSeen.getTime() > Date.now() - 180000,
+    publicKey: u.publicKey,
+    role: u.role,
+    ...(showPhone ? { phone: u.phone } : {}),
+  };
+}
+export async function access(userId: string, chatId: unknown) {
+  const id = value(chatId, 160);
+  const [row] = await db
+    .select({ chat: chats, member: members })
+    .from(members)
+    .innerJoin(chats, eq(chats.id, members.chatId))
+    .where(and(eq(members.userId, userId), eq(members.chatId, id)))
+    .limit(1);
+  if (!row) throw new ApiError("Чат недоступен", 403);
+  return row;
+}
+export async function messageAccess(userId: string, id: unknown) {
+  const [m] = await db
+    .select()
+    .from(messages)
+    .where(eq(messages.id, value(id, 160)))
+    .limit(1);
+  if (!m || (m.expiresAt && m.expiresAt.getTime() <= Date.now()))
+    throw new ApiError("Сообщение удалено", 404);
+  return { message: m, ...(await access(userId, m.chatId)) };
+}
+export async function snapshot(u: DbUser): Promise<Snapshot> {
+  if (u.lastSeen.getTime() < Date.now() - 30000)
+    await db
+      .update(users)
+      .set({ lastSeen: new Date() })
+      .where(eq(users.id, u.id));
+  const mine = await db
+    .select({ chat: chats, member: members })
+    .from(members)
+    .innerJoin(chats, eq(chats.id, members.chatId))
+    .where(eq(members.userId, u.id));
+  const ids = mine.map((r) => r.chat.id);
+  if (ids.length)
+    await db
+      .delete(messages)
+      .where(
+        and(
+          inArray(messages.chatId, ids),
+          isNotNull(messages.expiresAt),
+          lte(messages.expiresAt, new Date()),
+        ),
+      );
+  const [allMembers, allMessages, log] = await Promise.all([
+    ids.length
+      ? db.select().from(members).where(inArray(members.chatId, ids))
+      : [],
+    ids.length
+      ? db
+          .select({
+            id: messages.id,
+            chatId: messages.chatId,
+            senderId: messages.senderId,
+            text: messages.text,
+            type: messages.type,
+            fileName: messages.fileName,
+            duration: messages.duration,
+            replyTo: messages.replyTo,
+            forwardedFrom: messages.forwardedFrom,
+            encrypted: messages.encrypted,
+            edited: messages.edited,
+            reactions: messages.reactions,
+            createdAt: messages.createdAt,
+            media: sql<
+              string | null
+            >`case when ${messages.media} like 'data:%' then '/api/media/' || ${messages.id} else ${messages.media} end`,
+          })
+          .from(messages)
+          .where(inArray(messages.chatId, ids))
+          .orderBy(desc(messages.createdAt))
+          .limit(600)
+      : [],
+    db
+      .select({
+        id: calls.id,
+        caller: calls.caller,
+        callee: calls.callee,
+        status: calls.status,
+        video: calls.video,
+        duration: calls.duration,
+        createdAt: calls.createdAt,
+      })
+      .from(calls)
+      .where(or(eq(calls.caller, u.id), eq(calls.callee, u.id)))
+      .orderBy(desc(calls.createdAt))
+      .limit(70),
+  ]);
+  const people = (
+    await db
+      .select()
+      .from(users)
+      .where(
+        or(
+          eq(users.workspace, u.workspace),
+          inArray(users.id, [
+            u.id,
+            ...new Set(allMembers.map((m) => m.userId)),
+          ]),
+        ),
+      )
+  ).map((p) => ({
+    ...publicUser(
+      p,
+      p.id === u.id || (u.role === "admin" && p.workspace === u.workspace),
+    ),
+    workspaceMember: p.workspace === u.workspace,
+  }));
+  return {
+    me: {
+      ...publicUser(u, true),
+      workspace: u.workspace,
+      preferences: u.preferences,
+    },
+    people,
+    chats: mine.map(({ chat: c, member: m }) => {
+      const memberIds = allMembers
+        .filter((x) => x.chatId === c.id)
+        .map((x) => x.userId);
+      const peer =
+        c.kind === "direct" || c.kind === "secret"
+          ? people.find((p) => p.id !== u.id && memberIds.includes(p.id))
+          : null;
+      const others = allMembers.filter(
+        (m) => m.chatId === c.id && m.userId !== u.id,
+      );
+      return {
+        ...c,
+        readAt: new Date(
+          Math.max(0, ...others.map((m) => m.readAt.getTime())),
+        ).toISOString(),
+        typingIds: others
+          .filter((m) => m.typingAt && m.typingAt.getTime() > Date.now() - 5900)
+          .map((m) => m.userId),
+        kind: c.kind as Snapshot["chats"][0]["kind"],
+        name: peer?.name ?? c.name,
+        avatar: peer?.avatar ?? c.avatar,
+        memberIds,
+        pinned: m.pinned,
+        muted: m.muted,
+        unread: m.unread,
+        createdAt: c.createdAt.toISOString(),
+      };
+    }),
+    messages: allMessages.reverse().map((m) => ({
+      ...m,
+      type: m.type as Snapshot["messages"][0]["type"],
+      createdAt: m.createdAt.toISOString(),
+    })),
+    calls: log.map((c) => ({
+      ...c,
+      status:
+        c.status === "ringing" && c.createdAt.getTime() < Date.now() - 60000
+          ? "missed"
+          : c.status,
+      createdAt: c.createdAt.toISOString(),
+    })),
+  };
+}

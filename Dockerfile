@@ -1,0 +1,48 @@
+# syntax=docker/dockerfile:1
+FROM node:22-bookworm-slim AS dependencies
+WORKDIR /app
+COPY package.json package-lock.json ./
+RUN npm ci
+
+FROM dependencies AS builder
+WORKDIR /app
+COPY . .
+ENV NEXT_TELEMETRY_DISABLED=1
+RUN npm run build
+
+FROM dependencies AS production-dependencies
+WORKDIR /app
+RUN npm prune --omit=dev && npm cache clean --force
+
+FROM node:22-bookworm-slim AS migration-cli
+RUN npm install --global --no-audit --no-fund drizzle-kit@0.31.11 \
+ && npm cache clean --force
+
+FROM node:22-bookworm-slim AS runner
+ENV NODE_ENV=production \
+    NEXT_TELEMETRY_DISABLED=1 \
+    HOSTNAME=0.0.0.0 \
+    PORT=3000
+WORKDIR /app
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates \
+ && rm -rf /var/lib/apt/lists/* \
+ && groupadd --system --gid 1001 tract \
+ && useradd --system --uid 1001 --gid tract --create-home tract
+
+COPY --from=builder --chown=tract:tract /app/.next/standalone ./
+COPY --from=builder --chown=tract:tract /app/.next/static ./.next/static
+COPY --from=builder --chown=tract:tract /app/public ./public
+COPY --from=production-dependencies --chown=tract:tract /app/node_modules ./node_modules
+COPY --from=migration-cli /usr/local/lib/node_modules/drizzle-kit /usr/local/lib/node_modules/drizzle-kit
+COPY --from=migration-cli /usr/local/bin/drizzle-kit /usr/local/bin/drizzle-kit
+COPY --chown=tract:tract package.json drizzle.config.ts ./
+COPY --chown=tract:tract tsconfig.json ./tsconfig.json
+COPY --chown=tract:tract src/db ./src/db
+COPY --chown=tract:tract src/lib/password.ts src/lib/server-errors.ts ./src/lib/
+COPY --chown=tract:tract scripts/initialize.ts ./scripts/initialize.ts
+COPY --chown=tract:tract scripts/container-start.sh ./scripts/container-start.sh
+RUN chmod 0555 ./scripts/container-start.sh
+USER tract
+EXPOSE 3000
+STOPSIGNAL SIGTERM
+ENTRYPOINT ["/app/scripts/container-start.sh"]

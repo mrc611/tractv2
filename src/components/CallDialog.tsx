@@ -1,0 +1,387 @@
+"use client";
+import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  Phone,
+  PhoneOff,
+  Video,
+  VideoOff,
+  Mic,
+  MicOff,
+  LoaderCircle,
+  ShieldCheck,
+  RotateCcw,
+  AlertCircle,
+} from "lucide-react";
+import { api, type Person } from "@/lib/types";
+import { Dialog, Avatar, formatDuration } from "./ui";
+export type CallTarget = {
+  person: Person;
+  video: boolean;
+  chatId?: string;
+  incomingId?: string;
+};
+export function CallDialog({
+  target,
+  meId,
+  onClose,
+}: {
+  target: CallTarget;
+  meId: string;
+  onClose: () => void;
+}) {
+  const [phase, setPhase] = useState<
+      | "ready"
+      | "incoming"
+      | "preparing"
+      | "ringing"
+      | "connecting"
+      | "active"
+      | "error"
+      | "ended"
+    >(target.incomingId ? "incoming" : "ready"),
+    [error, setError] = useState(""),
+    [muted, setMuted] = useState(false),
+    [camera, setCamera] = useState(target.video),
+    [seconds, setSeconds] = useState(0);
+  const pc = useRef<RTCPeerConnection | null>(null),
+    local = useRef<MediaStream | null>(null),
+    id = useRef(target.incomingId || ""),
+    queue = useRef<RTCIceCandidateInit[]>([]),
+    remoteRef = useRef<HTMLVideoElement>(null),
+    localRef = useRef<HTMLVideoElement>(null),
+    seen = useRef(new Set<string>()),
+    started = useRef(0),
+    ended = useRef(false),
+    alive = useRef(true),
+    pollBusy = useRef(false),
+    ringStart = useRef(0);
+  const stop = useCallback(() => {
+    local.current?.getTracks().forEach((t) => t.stop());
+    local.current = null;
+    pc.current?.close();
+    pc.current = null;
+  }, []);
+  const finish = useCallback(
+    async (decline = false) => {
+      if (ended.current) return;
+      ended.current = true;
+      stop();
+      if (id.current)
+        await api("call-end", {
+          id: id.current,
+          decline,
+          duration: started.current
+            ? Math.floor((Date.now() - started.current) / 1000)
+            : 0,
+        }).catch(() => {});
+    },
+    [stop],
+  );
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+      stop();
+      if (id.current && !ended.current) void finish();
+    };
+  }, [finish, stop]);
+  async function start() {
+    setError("");
+    setPhase("preparing");
+    if (!target.incomingId) {
+      if (id.current && !ended.current) await finish();
+      id.current = "";
+    }
+    queue.current = [];
+    seen.current.clear();
+    ringStart.current = Date.now();
+    started.current = 0;
+    ended.current = false;
+    try {
+      if (
+        !navigator.mediaDevices?.getUserMedia ||
+        typeof RTCPeerConnection === "undefined"
+      )
+        throw new Error(
+          "Для звонков нужен современный браузер и соединение HTTPS.",
+        );
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true },
+        video: target.video
+          ? { facingMode: "user", width: 640, height: 480 }
+          : false,
+      });
+      if (!alive.current) {
+        stream.getTracks().forEach((t) => t.stop());
+        return;
+      }
+      local.current = stream;
+      if (localRef.current) localRef.current.srcObject = stream;
+      const config = await api("ice-config");
+      const conn = new RTCPeerConnection({ iceServers: config.iceServers });
+      pc.current = conn;
+      stream.getTracks().forEach((t) => conn.addTrack(t, stream));
+      conn.ontrack = (e) => {
+        if (remoteRef.current)
+          remoteRef.current.srcObject =
+            e.streams[0] || new MediaStream([e.track]);
+      };
+      conn.onicecandidate = (e) => {
+        if (!e.candidate) return;
+        const candidate = e.candidate.toJSON();
+        if (id.current)
+          void api("call-ice", { id: id.current, candidate }).catch(() => {});
+        else queue.current.push(candidate);
+      };
+      conn.onconnectionstatechange = () => {
+        if (!alive.current) return;
+        if (conn.connectionState === "connected") {
+          started.current = Date.now();
+          setPhase("active");
+        } else if (conn.connectionState === "failed") {
+          setError(
+            "Не удалось установить соединение. Проверьте сеть. Для некоторых сетей требуется TURN-сервер.",
+          );
+          setPhase("error");
+          void finish();
+        }
+      };
+      if (target.incomingId) {
+        const c = await api("call-status", { id: id.current });
+        await conn.setRemoteDescription(c.offer);
+        const answer = await conn.createAnswer();
+        await conn.setLocalDescription(answer);
+        await api("call-answer", { id: id.current, sdp: answer.sdp });
+        setPhase("connecting");
+      } else {
+        const offer = await conn.createOffer();
+        await conn.setLocalDescription(offer);
+        const r = await api("call-start", {
+          chatId: target.chatId,
+          callee: target.person.id,
+          video: target.video,
+          sdp: offer.sdp,
+        });
+        id.current = r.id;
+        await Promise.all(
+          queue.current
+            .splice(0)
+            .map((candidate) => api("call-ice", { id: id.current, candidate })),
+        );
+        ringStart.current = Date.now();
+        setPhase("ringing");
+      }
+    } catch (e) {
+      stop();
+      const err = e as Error;
+      setError(
+        err.name === "NotAllowedError"
+          ? "Доступ к микрофону или камере не разрешён. Включите разрешения для этого сайта и повторите звонок."
+          : err.name === "NotFoundError"
+            ? "Микрофон или камера не найдены. Подключите устройство и попробуйте снова."
+            : [
+                  "InvalidAccessError",
+                  "OperationError",
+                  "InvalidModificationError",
+                ].includes(err.name)
+              ? "Не удалось согласовать параметры звонка. Завершите вызов и попробуйте снова."
+              : err.message,
+      );
+      setPhase("error");
+    }
+  }
+  useEffect(() => {
+    const timer = setInterval(async () => {
+      if (!id.current || ended.current || pollBusy.current) return;
+      pollBusy.current = true;
+      try {
+        const c = await api("call-status", { id: id.current });
+        if (!alive.current) return;
+        if (["ended", "missed", "declined"].includes(c.status)) {
+          ended.current = true;
+          stop();
+          setError(
+            c.status === "declined"
+              ? "Собеседник отклонил звонок"
+              : c.status === "missed"
+                ? "Нет ответа"
+                : "Разговор завершён",
+          );
+          setPhase("ended");
+          return;
+        }
+        if (
+          (phase === "ringing" || phase === "incoming") &&
+          Date.now() - new Date(c.createdAt).getTime() > 55000
+        ) {
+          await finish();
+          setError("Собеседник пока не ответил");
+          setPhase("ended");
+          return;
+        }
+        const conn = pc.current;
+        if (!conn) return;
+        if (c.answer && !conn.remoteDescription) {
+          await conn.setRemoteDescription(c.answer);
+          setPhase("connecting");
+        }
+        if (conn.remoteDescription)
+          for (const candidate of c.candidates as {
+            from: string;
+            data: RTCIceCandidateInit;
+          }[]) {
+            const key = JSON.stringify(candidate);
+            if (candidate.from !== meId && !seen.current.has(key)) {
+              seen.current.add(key);
+              await conn.addIceCandidate(candidate.data).catch(() => {});
+            }
+          }
+        if (phase === "connecting" && Date.now() - ringStart.current > 90000) {
+          await finish();
+          setError(
+            "Истекло время подключения. Проверьте сеть и настройки TURN.",
+          );
+          setPhase("error");
+        }
+        if (started.current)
+          setSeconds(Math.floor((Date.now() - started.current) / 1000));
+      } catch {
+        /* A temporary signaling interruption must not stop an established call. */
+      } finally {
+        pollBusy.current = false;
+      }
+    }, 950);
+    return () => clearInterval(timer);
+  }, [phase, finish, meId, stop]);
+  const close = () => {
+    void finish(phase === "incoming");
+    onClose();
+  };
+  const active = ["preparing", "ringing", "connecting", "active"].includes(
+    phase,
+  );
+  return (
+    <Dialog
+      title={target.video ? "Видеозвонок" : "Аудиозвонок"}
+      kicker="TRAct CALLS"
+      onClose={close}
+      className="call-dialog"
+    >
+      <div className="call-surface">
+        <div
+          className={
+            "call-avatar " +
+            (phase === "ringing" || phase === "incoming" ? "ringing" : "")
+          }
+        >
+          <Avatar
+            src={target.person.avatar}
+            name={target.person.name}
+            size={94}
+          />
+        </div>
+        <h3>{target.person.name}</h3>
+        <p className="call-status">
+          {phase === "incoming"
+            ? "Входящий вызов…"
+            : phase === "preparing"
+              ? "Подключаем устройства…"
+              : phase === "ringing"
+                ? "Идёт вызов…"
+                : phase === "connecting"
+                  ? "Устанавливаем соединение…"
+                  : phase === "active"
+                    ? formatDuration(seconds)
+                    : phase === "ready"
+                      ? "Всё готово к звонку"
+                      : phase === "ended"
+                        ? error
+                        : "Не удалось начать звонок"}
+        </p>
+        <div
+          className={"video-area " + (target.video && active ? "shown" : "")}
+        >
+          <video
+            ref={remoteRef}
+            autoPlay
+            playsInline
+            className="remote-video"
+          />
+          <video
+            ref={localRef}
+            autoPlay
+            muted
+            playsInline
+            className="local-video"
+          />
+        </div>
+        {phase === "error" && (
+          <div className="call-error">
+            <AlertCircle size={18} />
+            <p>{error}</p>
+          </div>
+        )}
+        <div className="call-controls">
+          {(phase === "ready" || phase === "incoming" || phase === "error") && (
+            <button className="call-accept" onClick={start}>
+              {phase === "error" ? (
+                <RotateCcw />
+              ) : target.video ? (
+                <Video />
+              ) : (
+                <Phone />
+              )}
+              <span>
+                {phase === "incoming"
+                  ? "Принять"
+                  : phase === "error"
+                    ? "Повторить"
+                    : "Позвонить"}
+              </span>
+            </button>
+          )}
+          {active && (
+            <>
+              <button
+                className={muted ? "control-off" : ""}
+                aria-label={muted ? "Включить микрофон" : "Выключить микрофон"}
+                onClick={() => {
+                  local.current
+                    ?.getAudioTracks()
+                    .forEach((t) => (t.enabled = muted));
+                  setMuted(!muted);
+                }}
+              >
+                {muted ? <MicOff /> : <Mic />}
+              </button>
+              {target.video && (
+                <button
+                  className={!camera ? "control-off" : ""}
+                  aria-label="Переключить камеру"
+                  onClick={() => {
+                    local.current
+                      ?.getVideoTracks()
+                      .forEach((t) => (t.enabled = !camera));
+                    setCamera(!camera);
+                  }}
+                >
+                  {camera ? <Video /> : <VideoOff />}
+                </button>
+              )}
+            </>
+          )}
+          <button
+            className="hangup"
+            aria-label="Завершить звонок"
+            onClick={close}
+          >
+            <PhoneOff />
+          </button>
+        </div>
+        <div className="call-security">
+          <ShieldCheck size={13} /> Прямое соединение WebRTC
+        </div>
+      </div>
+    </Dialog>
+  );
+}

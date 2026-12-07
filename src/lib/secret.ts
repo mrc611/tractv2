@@ -1,0 +1,140 @@
+import { api } from "./types";
+const b64 = (a: ArrayBuffer) => btoa(String.fromCharCode(...new Uint8Array(a)));
+const bytes = (s: string) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+const ids = new Map<string, Promise<CryptoKeyPair>>();
+function identity(id: string): Promise<CryptoKeyPair> {
+  if (!ids.has(id))
+    ids.set(
+      id,
+      (async () => {
+        if (!crypto.subtle || !window.indexedDB)
+          throw new Error("Секретным чатам нужен HTTPS и современный браузер");
+        const store = await new Promise<IDBDatabase>((res, rej) => {
+          const r = indexedDB.open("tract-device-keys", 1);
+          r.onupgradeneeded = () => r.result.createObjectStore("identities");
+          r.onsuccess = () => res(r.result);
+          r.onerror = () => rej(r.error);
+        });
+        const pair = await new Promise<CryptoKeyPair | undefined>(
+          (res, rej) => {
+            const r = store
+              .transaction("identities")
+              .objectStore("identities")
+              .get(id);
+            r.onsuccess = () => res(r.result);
+            r.onerror = () => rej(r.error);
+          },
+        );
+        if (pair) {
+          store.close();
+          return pair;
+        }
+        const generated = (await crypto.subtle.generateKey(
+          { name: "X25519" },
+          false,
+          ["deriveBits"],
+        )) as CryptoKeyPair;
+        await new Promise<void>((res, rej) => {
+          const tx = store.transaction("identities", "readwrite");
+          tx.objectStore("identities").put(generated, id);
+          tx.oncomplete = () => res();
+          tx.onerror = () => rej(tx.error);
+        });
+        store.close();
+        return generated;
+      })(),
+    );
+  return ids.get(id)!;
+}
+export async function publishKey(id: string, existing: string | null) {
+  const pair = await identity(id),
+    key = b64(await crypto.subtle.exportKey("raw", pair.publicKey));
+  if (existing && existing !== key)
+    throw new Error(
+      "Ключ этого профиля хранится на другом устройстве. Откройте секретный чат там.",
+    );
+  if (!existing) await api("device-key", { publicKey: key });
+  return key;
+}
+async function shared(id: string, peer: string | null, chat: string) {
+  if (!peer)
+    throw new Error(
+      "Подождите, пока собеседник войдёт в Tract: для шифрования нужен ключ его устройства.",
+    );
+  const pinned = localStorage.getItem("tract-trust:" + id + ":" + chat);
+  if (pinned && pinned !== peer)
+    throw new Error(
+      "Ключ собеседника изменился. Создайте новый секретный чат после проверки.",
+    );
+  const pair = await identity(id),
+    pub = await crypto.subtle.importKey(
+      "raw",
+      bytes(peer),
+      { name: "X25519" },
+      false,
+      [],
+    ),
+    bits = await crypto.subtle.deriveBits(
+      { name: "X25519", public: pub },
+      pair.privateKey,
+      256,
+    ),
+    key = await crypto.subtle.importKey("raw", bits, "HKDF", false, [
+      "deriveKey",
+    ]);
+  const derived = await crypto.subtle.deriveKey(
+    {
+      name: "HKDF",
+      hash: "SHA-256",
+      salt: new TextEncoder().encode(chat),
+      info: new TextEncoder().encode("Tract Web Secret Chat v1"),
+    },
+    key,
+    { name: "AES-GCM", length: 256 },
+    false,
+    ["encrypt", "decrypt"],
+  );
+  localStorage.setItem("tract-trust:" + id + ":" + chat, peer);
+  return derived;
+}
+export async function encrypt(
+  id: string,
+  peer: string | null,
+  chat: string,
+  text: string,
+) {
+  const key = await shared(id, peer, chat),
+    iv = crypto.getRandomValues(new Uint8Array(12)),
+    sealed = await crypto.subtle.encrypt(
+      { name: "AES-GCM", iv },
+      key,
+      new TextEncoder().encode(text),
+    );
+  return `enc1.${b64(iv.buffer)}.${b64(sealed)}`;
+}
+export async function decrypt(
+  id: string,
+  peer: string | null,
+  chat: string,
+  cipher: string,
+) {
+  const [, iv, body] = cipher.split(".");
+  const key = await shared(id, peer, chat);
+  return new TextDecoder().decode(
+    await crypto.subtle.decrypt(
+      { name: "AES-GCM", iv: bytes(iv) },
+      key,
+      bytes(body),
+    ),
+  );
+}
+export async function fingerprint(key: string) {
+  const hash = await crypto.subtle.digest("SHA-256", bytes(key));
+  return Array.from(new Uint8Array(hash))
+    .slice(0, 16)
+    .map((x) => x.toString(16).padStart(2, "0"))
+    .join("")
+    .toUpperCase()
+    .match(/.{4}/g)
+    ?.join(" ");
+}

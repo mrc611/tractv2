@@ -1,0 +1,11 @@
+node_modules
+.next
+.env
+.env.*
+!.env.example
+.git
+.gitignore
+.DS_Store
+*.tar.gz
+*.tgz
+npm-debug.log*

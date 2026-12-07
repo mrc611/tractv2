@@ -1,0 +1,142 @@
+import {
+  pgTable,
+  text,
+  boolean,
+  integer,
+  jsonb,
+  timestamp,
+  primaryKey,
+  index,
+} from "drizzle-orm/pg-core";
+
+export const users = pgTable(
+  "tract_users",
+  {
+    id: text("id").primaryKey(),
+    workspace: text("workspace").notNull(),
+    name: text("name").notNull(),
+    phone: text("phone").unique(),
+    password: text("password"),
+    avatar: text("avatar").notNull().default(""),
+    bio: text("bio").notNull().default(""),
+    role: text("role").notNull().default("user"),
+    demo: boolean("demo").notNull().default(false),
+    publicKey: text("public_key"),
+    lastSeen: timestamp("last_seen", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    preferences: jsonb("preferences")
+      .$type<Record<string, string | boolean>>()
+      .notNull()
+      .default({}),
+  },
+  (t) => [index("tract_users_workspace").on(t.workspace)],
+);
+export const sessions = pgTable("tract_sessions", {
+  token: text("token").primaryKey(),
+  userId: text("user_id")
+    .notNull()
+    .references(() => users.id, { onDelete: "cascade" }),
+  expires: timestamp("expires", { withTimezone: true }).notNull(),
+});
+export const chats = pgTable("tract_chats", {
+  id: text("id").primaryKey(),
+  name: text("name").notNull(),
+  kind: text("kind").notNull(),
+  avatar: text("avatar").notNull(),
+  description: text("description").notNull().default(""),
+  owner: text("owner").notNull(),
+  timerSeconds: integer("timer_seconds").notNull().default(0),
+  pinText: text("pin_text").notNull().default(""),
+  pinId: text("pin_id"),
+  createdAt: timestamp("created_at", { withTimezone: true })
+    .notNull()
+    .defaultNow(),
+});
+export const members = pgTable(
+  "tract_members",
+  {
+    chatId: text("chat_id")
+      .notNull()
+      .references(() => chats.id, { onDelete: "cascade" }),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    pinned: boolean("pinned").notNull().default(false),
+    muted: boolean("muted").notNull().default(false),
+    unread: integer("unread").notNull().default(0),
+    readAt: timestamp("read_at", { withTimezone: true }).notNull().defaultNow(),
+    typingAt: timestamp("typing_at", { withTimezone: true }),
+  },
+  (t) => [
+    primaryKey({ columns: [t.chatId, t.userId] }),
+    index("tract_members_user").on(t.userId),
+  ],
+);
+export const messages = pgTable(
+  "tract_messages",
+  {
+    id: text("id").primaryKey(),
+    chatId: text("chat_id")
+      .notNull()
+      .references(() => chats.id, { onDelete: "cascade" }),
+    senderId: text("sender_id").notNull(),
+    text: text("text").notNull().default(""),
+    type: text("type").notNull().default("text"),
+    media: text("media"),
+    fileName: text("file_name"),
+    duration: integer("duration").notNull().default(0),
+    replyTo: text("reply_to"),
+    expiresAt: timestamp("expires_at", { withTimezone: true }),
+    forwardedFrom: text("forwarded_from"),
+    encrypted: boolean("encrypted").notNull().default(false),
+    edited: boolean("edited").notNull().default(false),
+    reactions: jsonb("reactions")
+      .$type<Record<string, string[]>>()
+      .notNull()
+      .default({}),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [index("tract_messages_chat_date").on(t.chatId, t.createdAt)],
+);
+export const calls = pgTable("tract_calls", {
+  id: text("id").primaryKey(),
+  caller: text("caller")
+    .notNull()
+    .references(() => users.id, { onDelete: "cascade" }),
+  callee: text("callee")
+    .notNull()
+    .references(() => users.id, { onDelete: "cascade" }),
+  video: boolean("video").notNull(),
+  status: text("status").notNull().default("ringing"),
+  offer: jsonb("offer").$type<{ type: string; sdp: string }>(),
+  answer: jsonb("answer").$type<{ type: string; sdp: string }>(),
+  candidates: jsonb("candidates")
+    .$type<{ from: string; data: RTCIceCandidateInit }[]>()
+    .notNull()
+    .default([]),
+  createdAt: timestamp("created_at", { withTimezone: true })
+    .notNull()
+    .defaultNow(),
+  duration: integer("duration").notNull().default(0),
+});
+export const rateLimits = pgTable("tract_rate_limits", {
+  key: text("key").primaryKey(),
+  count: integer("count").notNull().default(1),
+  starts: timestamp("starts", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const pushSubscriptions = pgTable("tract_push_subscriptions", {
+  endpoint: text("endpoint").primaryKey(),
+  userId: text("user_id")
+    .notNull()
+    .references(() => users.id, { onDelete: "cascade" }),
+  keys: jsonb("keys").$type<{ auth: string; p256dh: string }>().notNull(),
+});
+export const appKeys = pgTable("tract_app_keys", {
+  id: text("id").primaryKey(),
+  publicKey: text("public_key").notNull(),
+  privateKey: text("private_key").notNull(),
+});

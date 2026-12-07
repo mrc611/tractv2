@@ -1,0 +1,108 @@
+export type Person = {
+  id: string;
+  name: string;
+  avatar: string;
+  bio: string;
+  online: boolean;
+  publicKey: string | null;
+  role: string;
+  workspaceMember?: boolean;
+  phone?: string | null;
+};
+export type Me = Person & {
+  preferences: Record<string, string | boolean>;
+  workspace: string;
+};
+export type Chat = {
+  timerSeconds?: number;
+  readAt?: string;
+  typingIds?: string[];
+  id: string;
+  name: string;
+  kind: "group" | "direct" | "secret" | "saved";
+  avatar: string;
+  description: string;
+  owner: string;
+  pinText: string;
+  pinId: string | null;
+  pinned: boolean;
+  muted: boolean;
+  unread: number;
+  memberIds: string[];
+  createdAt: string;
+};
+export type Message = {
+  forwardedFrom?: string | null;
+  id: string;
+  chatId: string;
+  senderId: string;
+  text: string;
+  type: "text" | "photo" | "voice" | "file";
+  media: string | null;
+  fileName: string | null;
+  duration: number;
+  replyTo: string | null;
+  encrypted: boolean;
+  edited: boolean;
+  reactions: Record<string, string[]>;
+  createdAt: string;
+  pending?: boolean;
+};
+export type Call = {
+  id: string;
+  caller: string;
+  callee: string;
+  video: boolean;
+  status: string;
+  createdAt: string;
+  duration: number;
+};
+export type Snapshot = {
+  me: Me;
+  people: Person[];
+  chats: Chat[];
+  messages: Message[];
+  calls: Call[];
+};
+export type Action = (
+  action: string,
+  payload?: Record<string, unknown>,
+) => Promise<Record<string, unknown>>;
+export function time(value: string) {
+  return new Date(value).toLocaleTimeString("ru-RU", {
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+export function dayLabel(value: string) {
+  const date = new Date(value);
+  return date.toDateString() === new Date().toDateString()
+    ? "Сегодня"
+    : date.toLocaleDateString("ru-RU", { day: "numeric", month: "long" });
+}
+export function preview(m?: Message) {
+  return !m
+    ? "Пока нет сообщений"
+    : m.encrypted
+      ? "Секретное сообщение"
+      : m.type === "voice"
+        ? "Голосовое сообщение"
+        : m.type === "file"
+          ? m.fileName || "Документ"
+          : m.text || "Фотография";
+}
+export async function api(
+  action: string,
+  payload: Record<string, unknown> = {},
+) {
+  const response = await fetch("/api/tract", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ action, ...payload }),
+    cache: "no-store",
+  });
+  const data = await response.json();
+  if (!response.ok)
+    throw new Error(data.error || "Не удалось выполнить действие");
+  return data;
+}

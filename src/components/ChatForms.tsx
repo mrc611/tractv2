@@ -1,0 +1,450 @@
+"use client";
+import { useState } from "react";
+import {
+  UserRound,
+  UsersRound,
+  LockKeyhole,
+  Check,
+  Search,
+  ArrowRight,
+  LoaderCircle,
+  ShieldCheck,
+  Image as ImageIcon,
+  MapPin,
+  Bell,
+  BellOff,
+  Pencil,
+  Phone,
+  KeyRound,
+  ChevronRight,
+  UserRoundPlus,
+  MessageCircle,
+  Mountain,
+} from "lucide-react";
+import type { Snapshot, Chat, Person, Action, Message } from "@/lib/types";
+import { api } from "@/lib/types";
+import { Avatar, Dialog, SearchBox, FormError, Empty, IconButton } from "./ui";
+import { fingerprint } from "@/lib/secret";
+
+export function ChatForm({
+  data,
+  edit,
+  onClose,
+  onDone,
+  action,
+  initialKind = "direct",
+}: {
+  data: Snapshot;
+  edit?: Chat;
+  onClose: () => void;
+  onDone: (id: string) => void;
+  action: Action;
+  initialKind?: Chat["kind"];
+}) {
+  const [kind, setKind] = useState<Chat["kind"]>(edit ? "group" : initialKind),
+    [name, setName] = useState(edit?.name || ""),
+    [description, setDescription] = useState(edit?.description || ""),
+    [search, setSearch] = useState(""),
+    [chosen, setChosen] = useState<string[]>(
+      edit?.memberIds.filter((x) => x !== data.me.id) || [],
+    ),
+    [extra, setExtra] = useState<Person[]>([]),
+    [error, setError] = useState(""),
+    [busy, setBusy] = useState(false),
+    [style, setStyle] = useState(edit?.avatar.split(":")[1] || "alpine");
+  const people = [
+    ...data.people,
+    ...extra.filter((x) => !data.people.some((y) => y.id === x.id)),
+  ].filter(
+    (p) =>
+      p.id !== data.me.id &&
+      (p.name.toLowerCase().includes(search.toLowerCase()) ||
+        p.phone?.includes(search.replace(/\s/g, "")) ||
+        extra.some((e) => e.id === p.id)),
+  );
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError("");
+    setBusy(true);
+    try {
+      const r = await action(edit ? "chat-edit" : "create-chat", {
+        chatId: edit?.id,
+        kind,
+        name,
+        description,
+        people: chosen,
+        style,
+      });
+      onDone(edit?.id || String(r.id));
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const lookup = async () => {
+    setError("");
+    setBusy(true);
+    try {
+      const r = await api("lookup", { phone: search });
+      setExtra((x) => [...x, r.person]);
+      setChosen((x) =>
+        kind === "group" ? [...new Set([...x, r.person.id])] : [r.person.id],
+      );
+      setSearch("");
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Dialog
+      title={edit ? "Настройки группы" : "Новый чат"}
+      kicker={edit ? "УПРАВЛЕНИЕ ЧАТОМ" : "НАЧАТЬ ОБЩЕНИЕ"}
+      onClose={onClose}
+    >
+      <form onSubmit={submit} className="dialog-body form-stack">
+        {!edit && (
+          <div className="segmented-tabs">
+            {(
+              [
+                ["direct", "Личный", UserRound],
+                ["group", "Группа", UsersRound],
+                ["secret", "Секретный", LockKeyhole],
+              ] as const
+            ).map(([v, l, Icon]) => (
+              <button
+                type="button"
+                key={v}
+                className={kind === v ? "selected" : ""}
+                onClick={() => {
+                  setKind(v);
+                  setChosen([]);
+                  setError("");
+                }}
+              >
+                <Icon size={15} />
+                {l}
+              </button>
+            ))}
+          </div>
+        )}
+        {kind === "group" && (
+          <>
+            <div className="group-identity">
+              <div className="avatar-options">
+                {["alpine", "design", "weekend"].map((v) => (
+                  <button
+                    type="button"
+                    className={style === v ? "picked" : ""}
+                    key={v}
+                    onClick={() => setStyle(v)}
+                  >
+                    <Avatar name="Значок группы" src={"group:" + v} size={39} />
+                  </button>
+                ))}
+              </div>
+              <span>Значок группы</span>
+            </div>
+            <label className="field">
+              Название группы
+              <input
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="Например, Клуб путешествий"
+                maxLength={70}
+                minLength={2}
+                required
+              />
+            </label>
+            {edit && (
+              <label className="field">
+                Описание
+                <textarea
+                  value={description}
+                  onChange={(e) => setDescription(e.target.value)}
+                  maxLength={350}
+                />
+              </label>
+            )}
+          </>
+        )}
+        {kind === "secret" && (
+          <div className="info-note green">
+            <ShieldCheck size={21} />
+            <p>
+              <strong>Только между вами</strong>Сообщения шифруются на
+              устройствах участников. История доступна только в этом браузере.
+            </p>
+          </div>
+        )}
+        <div className="form-section-heading">
+          {kind === "group" ? "Участники" : "Собеседник"}
+          {chosen.length > 0 && <span>{chosen.length}</span>}
+        </div>
+        <SearchBox
+          value={search}
+          onChange={setSearch}
+          placeholder="Имя или номер телефона"
+        />
+        <div className="people-list pick-list">
+          {people.map((p) => (
+            <button
+              type="button"
+              className={
+                "person-row " + (chosen.includes(p.id) ? "chosen" : "")
+              }
+              key={p.id}
+              onClick={() =>
+                setChosen((x) =>
+                  kind === "group"
+                    ? x.includes(p.id)
+                      ? x.filter((i) => i !== p.id)
+                      : [...x, p.id]
+                    : [p.id],
+                )
+              }
+            >
+              <Avatar
+                name={p.name}
+                src={p.avatar}
+                size={39}
+                online={p.online}
+              />
+              <span className="row-copy">
+                <strong>{p.name}</strong>
+                <small>{p.online ? "в сети" : p.bio || "Контакт Tract"}</small>
+              </span>
+              <span
+                className={
+                  "check-circle " + (chosen.includes(p.id) ? "checked" : "")
+                }
+              >
+                {chosen.includes(p.id) && <Check size={13} />}
+              </span>
+            </button>
+          ))}
+          {!people.length && (
+            <Empty
+              icon={Search}
+              title="Контакт не найден"
+              text="Попробуйте другое имя или найдите пользователя по полному номеру телефона."
+            />
+          )}
+        </div>
+        {/^[+\d][\d\s()-]{7,}$/.test(search) && (
+          <button
+            type="button"
+            className="secondary-btn"
+            disabled={busy}
+            onClick={lookup}
+          >
+            <Phone size={15} />
+            Найти по номеру
+          </button>
+        )}
+        <FormError error={error} />
+        <button
+          className="primary-btn"
+          disabled={
+            busy ||
+            !chosen.length ||
+            (kind === "group" && name.trim().length < 2)
+          }
+        >
+          {busy ? (
+            <LoaderCircle className="spin" size={17} />
+          ) : kind === "secret" ? (
+            <LockKeyhole size={16} />
+          ) : (
+            <MessageCircle size={16} />
+          )}{" "}
+          {edit
+            ? "Сохранить изменения"
+            : kind === "group"
+              ? "Создать группу"
+              : kind === "secret"
+                ? "Создать секретный чат"
+                : "Открыть чат"}
+        </button>
+      </form>
+    </Dialog>
+  );
+}
+
+export function ChatInfo({
+  chat,
+  data,
+  onClose,
+  onEdit,
+  onMute,
+  onPhoto,
+  onPerson,
+  onTimer,
+}: {
+  onTimer: (seconds: number) => void;
+  chat: Chat;
+  data: Snapshot;
+  onClose: () => void;
+  onEdit: () => void;
+  onMute: () => void;
+  onPhoto: (m: Message) => void;
+  onPerson: (p: Person) => void;
+}) {
+  const [tab, setTab] = useState("about"),
+    [code, setCode] = useState("");
+  const members = data.people.filter((p) => chat.memberIds.includes(p.id)),
+    photos = data.messages.filter(
+      (m) => m.chatId === chat.id && m.type === "photo",
+    );
+  const peer = members.find((p) => p.id !== data.me.id);
+  return (
+    <Dialog
+      title={
+        chat.kind === "group" ? "Информация о группе" : "Информация о чате"
+      }
+      kicker="TRAct MESSENGER"
+      onClose={onClose}
+    >
+      <div className="dialog-body">
+        <div className="info-profile">
+          <Avatar src={chat.avatar} name={chat.name} size={80} />
+          <h3>{chat.name}</h3>
+          <span>
+            {chat.kind === "group"
+              ? `${members.length} участников`
+              : chat.kind === "secret"
+                ? "Секретный чат"
+                : peer?.online
+                  ? "в сети"
+                  : "Личная переписка"}
+          </span>
+        </div>
+        <div className="info-actions">
+          <button onClick={onMute}>
+            {chat.muted ? <BellOff /> : <Bell />}
+            {chat.muted ? "Без звука" : "Со звуком"}
+          </button>
+          {chat.owner === data.me.id && chat.kind === "group" && (
+            <button onClick={onEdit}>
+              <Pencil />
+              Изменить
+            </button>
+          )}
+        </div>
+        <div className="tab-line">
+          <button
+            className={tab === "about" ? "active" : ""}
+            onClick={() => setTab("about")}
+          >
+            О чате
+          </button>
+          <button
+            className={tab === "media" ? "active" : ""}
+            onClick={() => setTab("media")}
+          >
+            Медиа <small>{photos.length}</small>
+          </button>
+        </div>
+        {tab === "about" ? (
+          <>
+            <p className="about-description">
+              {chat.description ||
+                peer?.bio ||
+                (chat.kind === "saved"
+                  ? "Личное пространство для заметок и сохранённых сообщений."
+                  : "Начните разговор с первого сообщения.")}
+            </p>
+            {chat.kind === "secret" && (
+              <label className="field secret-timer">
+                Автоудаление после отправки
+                <select
+                  aria-label="Таймер удаления сообщений"
+                  value={chat.timerSeconds || 0}
+                  onChange={(e) => onTimer(Number(e.target.value))}
+                >
+                  <option value={0}>Выключено</option>
+                  <option value={30}>Через 30 секунд</option>
+                  <option value={300}>Через 5 минут</option>
+                  <option value={3600}>Через час</option>
+                  <option value={86400}>Через сутки</option>
+                </select>
+              </label>
+            )}
+            {chat.kind === "secret" && (
+              <div className="info-note green">
+                <KeyRound size={19} />
+                <div>
+                  <strong>Ключ устройства собеседника</strong>
+                  {peer?.publicKey ? (
+                    <button
+                      className="text-button"
+                      onClick={() =>
+                        fingerprint(peer.publicKey!).then((v) =>
+                          setCode(v || ""),
+                        )
+                      }
+                    >
+                      {code || "Показать отпечаток ключа"}
+                    </button>
+                  ) : (
+                    <p>Появится после входа собеседника на своём устройстве.</p>
+                  )}
+                </div>
+              </div>
+            )}
+            <div className="form-section-heading">
+              Участники <span>{members.length}</span>
+            </div>
+            <div className="people-list">
+              {members.map((p) => (
+                <button
+                  key={p.id}
+                  className="person-row"
+                  disabled={p.id === data.me.id}
+                  onClick={() => onPerson(p)}
+                >
+                  <Avatar
+                    name={p.name}
+                    src={p.avatar}
+                    online={p.online}
+                    size={38}
+                  />
+                  <span className="row-copy">
+                    <strong>
+                      {p.name}
+                      {p.id === data.me.id ? " (вы)" : ""}
+                    </strong>
+                    <small>{p.online ? "в сети" : "был(а) недавно"}</small>
+                  </span>
+                  {p.id === chat.owner ? (
+                    <span className="role-badge">создатель</span>
+                  ) : (
+                    <ChevronRight size={14} />
+                  )}
+                </button>
+              ))}
+            </div>
+          </>
+        ) : (
+          <div className="media-grid">
+            {photos.length ? (
+              photos.map((m) => (
+                <button key={m.id} onClick={() => onPhoto(m)}>
+                  <img src={m.media!} alt={m.fileName || "Фото"} />
+                </button>
+              ))
+            ) : (
+              <Empty
+                icon={ImageIcon}
+                title="Пока нет фотографий"
+                text="Отправленные в этот чат фотографии появятся здесь."
+              />
+            )}
+          </div>
+        )}
+      </div>
+    </Dialog>
+  );
+}

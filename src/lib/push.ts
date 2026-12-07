@@ -1,0 +1,127 @@
+import * as webpush from "web-push";
+import { db } from "@/db";
+import { appKeys, pushSubscriptions, members, users } from "@/db/schema";
+import { eq, and, ne } from "drizzle-orm";
+import { ApiError } from "./server";
+export async function vapid() {
+  if (process.env.VAPID_PUBLIC_KEY && process.env.VAPID_PRIVATE_KEY)
+    return {
+      publicKey: process.env.VAPID_PUBLIC_KEY,
+      privateKey: process.env.VAPID_PRIVATE_KEY,
+    };
+  const [stored] = await db
+    .select()
+    .from(appKeys)
+    .where(eq(appKeys.id, "web-push-v1"));
+  if (stored) return stored;
+  const keys = webpush.generateVAPIDKeys();
+  await db
+    .insert(appKeys)
+    .values({ id: "web-push-v1", ...keys })
+    .onConflictDoNothing();
+  const [saved] = await db
+    .select()
+    .from(appKeys)
+    .where(eq(appKeys.id, "web-push-v1"));
+  return saved;
+}
+export async function subscribe(userId: string, sub: unknown) {
+  const s = sub as {
+    endpoint?: string;
+    keys?: { auth?: string; p256dh?: string };
+  } | null;
+  if (
+    !s?.endpoint ||
+    s.endpoint.length > 1800 ||
+    !s.keys?.auth ||
+    !s.keys.p256dh
+  )
+    throw new ApiError("Некорректная push-подписка");
+  const url = new URL(s.endpoint);
+  const allowed = [
+    "fcm.googleapis.com",
+    "android.googleapis.com",
+    "updates.push.services.mozilla.com",
+    "web.push.apple.com",
+  ];
+  if (
+    url.protocol !== "https:" ||
+    url.port ||
+    url.username ||
+    url.password ||
+    (!allowed.includes(url.hostname) &&
+      !url.hostname.endsWith(".push.services.mozilla.com") &&
+      !url.hostname.endsWith(".notify.windows.com") &&
+      !url.hostname.endsWith(".push.apple.com"))
+  )
+    throw new ApiError("Этот сервис push-уведомлений не поддерживается");
+  if (
+    !/^[A-Za-z0-9_-]{20,32}$/.test(s.keys.auth) ||
+    !/^[A-Za-z0-9_-]{85,90}$/.test(s.keys.p256dh)
+  )
+    throw new ApiError("Некорректные ключи подписки");
+  const keys = { auth: s.keys.auth, p256dh: s.keys.p256dh };
+  await db
+    .insert(pushSubscriptions)
+    .values({ endpoint: s.endpoint, userId, keys })
+    .onConflictDoUpdate({
+      target: pushSubscriptions.endpoint,
+      set: { userId, keys },
+    });
+}
+export async function notifyChat(
+  chatId: string,
+  senderId: string,
+  title: string,
+  secret: boolean,
+  origin: string,
+) {
+  const recipients = await db
+    .select({ sub: pushSubscriptions, preferences: users.preferences })
+    .from(pushSubscriptions)
+    .innerJoin(members, eq(members.userId, pushSubscriptions.userId))
+    .innerJoin(users, eq(users.id, members.userId))
+    .where(
+      and(
+        eq(members.chatId, chatId),
+        ne(members.userId, senderId),
+        eq(members.muted, false),
+      ),
+    );
+  const enabled = recipients.filter(
+    (r) => r.preferences.notifications === true,
+  );
+  if (!enabled.length) return;
+  const keys = await vapid();
+  await Promise.allSettled(
+    enabled.map(async ({ sub }) => {
+      try {
+        await webpush.sendNotification(
+          { endpoint: sub.endpoint, keys: sub.keys },
+          JSON.stringify({
+            title: secret ? "Tract · Секретный чат" : title,
+            body: secret
+              ? "Новое защищённое сообщение"
+              : "Вам отправили новое сообщение",
+            chatId,
+          }),
+          {
+            TTL: 3600,
+            timeout: 7000,
+            vapidDetails: {
+              subject: process.env.VAPID_SUBJECT || origin,
+              publicKey: keys.publicKey,
+              privateKey: keys.privateKey,
+            },
+          },
+        );
+      } catch (e) {
+        const code = (e as { statusCode?: number }).statusCode;
+        if (code === 404 || code === 410)
+          await db
+            .delete(pushSubscriptions)
+            .where(eq(pushSubscriptions.endpoint, sub.endpoint));
+      }
+    }),
+  );
+}

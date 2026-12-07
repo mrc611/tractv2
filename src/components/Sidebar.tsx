@@ -1,0 +1,555 @@
+"use client";
+import { useMemo, useRef, useState } from "react";
+import {
+  MessagesSquare,
+  Phone,
+  UsersRound,
+  Bookmark,
+  Settings2,
+  Settings,
+  ShieldCheck,
+  SquarePen,
+  Search,
+  Pin,
+  ChevronDown,
+  ChevronRight,
+  CheckCheck,
+  SlidersHorizontal,
+  LockKeyhole,
+  Mic,
+  BellOff,
+  Radio,
+  Video,
+  ArrowDownLeft,
+  ArrowUpRight,
+  UserRoundPlus,
+  Plus,
+  Menu,
+  Check,
+  MessageCircle,
+  WifiOff,
+  Signal,
+  Image as ImageIcon,
+} from "lucide-react";
+import {
+  Avatar,
+  Brand,
+  IconButton,
+  SearchBox,
+  Empty,
+  formatDuration,
+} from "./ui";
+import type { Snapshot, Chat, Person, Call } from "@/lib/types";
+import { preview, time } from "@/lib/types";
+export type Section = "chats" | "calls" | "contacts" | "saved";
+export function Rail({
+  section,
+  setSection,
+  me,
+  onSettings,
+  onAdmin,
+}: {
+  section: Section;
+  setSection: (s: Section) => void;
+  me: Person;
+  onSettings: () => void;
+  onAdmin: () => void;
+}) {
+  return (
+    <nav className="rail" aria-label="Основная навигация">
+      <button
+        className="brand-link"
+        title="Tract — сообщения"
+        onClick={() => setSection("chats")}
+      >
+        <Brand />
+        <span>Tract</span>
+      </button>
+      <div className="rail-divider" />
+      <div className="rail-links">
+        {(
+          [
+            ["chats", "Чаты", MessageCircle],
+            ["calls", "Звонки", Phone],
+            ["contacts", "Контакты", UsersRound],
+            ["saved", "Избранное", Bookmark],
+          ] as const
+        ).map(([v, l, Icon]) => (
+          <button
+            className={"rail-link " + (section === v ? "active" : "")}
+            key={v}
+            onClick={() => setSection(v)}
+            title={l}
+          >
+            <Icon
+              size={22}
+              strokeWidth={1.65}
+              fill={v === "chats" && section === v ? "currentColor" : "none"}
+            />
+            <span>{l}</span>
+            {v === "chats" && section === v && (
+              <i className="active-rail-line" />
+            )}
+          </button>
+        ))}
+      </div>
+      <div className="rail-bottom">
+        <IconButton
+          icon={ShieldCheck}
+          label="Управление пространством"
+          onClick={onAdmin}
+          size={20}
+        />
+        <IconButton
+          icon={Settings}
+          label="Настройки"
+          onClick={onSettings}
+          size={21}
+        />
+        <div className="rail-divider" />
+        <button
+          className="profile-button"
+          onClick={onSettings}
+          title="Мой профиль"
+        >
+          <Avatar src={me.avatar} name={me.name} size={37} online />
+        </button>
+      </div>
+    </nav>
+  );
+}
+export function Sidebar({
+  data,
+  section,
+  active,
+  onSelect,
+  onNew,
+  onPerson,
+  onCall,
+  connected,
+  search,
+  setSearch,
+  searchRef,
+  onSettings,
+}: {
+  data: Snapshot;
+  section: Section;
+  active: string;
+  onSelect: (id: string) => void;
+  onNew: () => void;
+  onPerson: (p: Person) => void;
+  onCall: (c: Call) => void;
+  connected: boolean;
+  search: string;
+  setSearch: (s: string) => void;
+  searchRef: React.RefObject<HTMLInputElement | null>;
+  onSettings: () => void;
+}) {
+  const [filter, setFilter] = useState("all"),
+    [more, setMore] = useState(false),
+    [pinnedOpen, setPinnedOpen] = useState(true),
+    [callFilter, setCallFilter] = useState("all");
+  const mode = section === "saved" ? "chats" : section;
+  const last = useMemo(() => {
+    const map = new Map<string, Snapshot["messages"][0]>();
+    for (const m of data.messages) map.set(m.chatId, m);
+    return map;
+  }, [data.messages]);
+  const persons = useMemo(
+    () => new Map(data.people.map((p) => [p.id, p])),
+    [data.people],
+  );
+  const q = search.toLowerCase().trim();
+  const filtered = data.chats
+    .filter(
+      (c) =>
+        c.kind !== "saved" &&
+        (!q ||
+          c.name.toLowerCase().includes(q) ||
+          data.messages.some(
+            (m) =>
+              m.chatId === c.id &&
+              !m.encrypted &&
+              m.text.toLowerCase().includes(q),
+          )) &&
+        (filter === "all" ||
+          (filter === "direct" &&
+            (c.kind === "direct" || c.kind === "secret")) ||
+          (filter === "group" && c.kind === "group") ||
+          (filter === "unread" && c.unread > 0) ||
+          (filter === "secret" && c.kind === "secret")),
+    )
+    .sort(
+      (a, b) =>
+        new Date(last.get(b.id)?.createdAt || b.createdAt).getTime() -
+        new Date(last.get(a.id)?.createdAt || a.createdAt).getTime(),
+    );
+  const renderChat = (c: Chat) => {
+    const m = last.get(c.id),
+      p = c.memberIds
+        .map((x) => persons.get(x))
+        .find((x) => x?.id !== data.me.id),
+      sender = m ? persons.get(m.senderId) : null;
+    const outgoing = m?.senderId === data.me.id;
+    const pre = outgoing
+      ? "Вы: "
+      : c.kind === "group" && sender
+        ? sender.name.split(" ")[0] + ": "
+        : "";
+    const d = m ? new Date(m.createdAt) : null;
+    const stamp = d
+      ? d.toDateString() === new Date().toDateString()
+        ? time(m!.createdAt)
+        : d.toLocaleDateString("ru-RU", { day: "numeric", month: "short" })
+      : "";
+    return (
+      <button
+        key={c.id}
+        onClick={() => onSelect(c.id)}
+        className={`chat-row ${active === c.id ? "selected" : ""}`}
+        aria-current={active === c.id ? "page" : undefined}
+      >
+        <Avatar
+          name={c.name}
+          src={c.avatar}
+          size={46}
+          online={c.kind !== "group" && p?.online}
+        />
+        <span className="chat-row-content">
+          <span className="chat-row-head">
+            <strong>
+              {c.kind === "secret" && <LockKeyhole size={12} />} {c.name}
+            </strong>
+            <span className="row-time">
+              {outgoing &&
+                (c.readAt && m && new Date(m.createdAt) > new Date(c.readAt) ? (
+                  <Check size={13} />
+                ) : (
+                  <CheckCheck size={14} />
+                ))}{" "}
+              {stamp}
+            </span>
+          </span>
+          <span className="chat-row-preview">
+            <span className="preview-text">
+              {c.typingIds?.length ? (
+                <span className="typing-label">Печатает…</span>
+              ) : c.kind === "secret" && !m ? (
+                <>
+                  <LockKeyhole size={12} />
+                  Секретный чат
+                </>
+              ) : (
+                <>
+                  {m?.type === "voice" && <Mic size={12} />}
+                  <span className={outgoing ? "you-prefix" : "sender-prefix"}>
+                    {pre}
+                  </span>
+                  {preview(m)}
+                </>
+              )}
+            </span>
+            {c.unread > 0 ? (
+              <span className={"unread-badge " + (c.muted ? "muted" : "")}>
+                {c.unread}
+              </span>
+            ) : c.pinned ? (
+              <Pin size={12} className="row-pin" />
+            ) : null}
+          </span>
+        </span>
+      </button>
+    );
+  };
+  const sectionLabel = (label: string, count?: number) => (
+    <div className="list-label">
+      <span>{label}</span>
+      {count !== undefined && <span className="label-count">{count}</span>}
+    </div>
+  );
+  return (
+    <aside className="sidebar">
+      <div className="sidebar-top">
+        <div className="sidebar-heading">
+          <h1>
+            {mode === "chats"
+              ? "Сообщения"
+              : mode === "contacts"
+                ? "Контакты"
+                : "Звонки"}
+          </h1>
+          <div className="heading-actions">
+            <IconButton
+              icon={
+                mode === "contacts"
+                  ? UserRoundPlus
+                  : mode === "calls"
+                    ? Phone
+                    : SquarePen
+              }
+              label={
+                mode === "contacts"
+                  ? "Добавить контакт"
+                  : mode === "calls"
+                    ? "Новый звонок"
+                    : "Новый чат"
+              }
+              onClick={onNew}
+              className="compose-new"
+              size={18}
+            />
+          </div>
+        </div>
+        <SearchBox
+          value={search}
+          onChange={setSearch}
+          placeholder={
+            mode === "chats"
+              ? "Поиск по чатам"
+              : mode === "contacts"
+                ? "Найти контакт"
+                : "Поиск звонков"
+          }
+          shortcut
+          inputRef={searchRef}
+        />
+        {mode === "chats" ? (
+          <div className="filter-row">
+            {[
+              ["all", "Все чаты"],
+              ["direct", "Личные"],
+              ["group", "Группы"],
+            ].map(([v, l]) => (
+              <button
+                key={v}
+                onClick={() => setFilter(v)}
+                className={filter === v ? "active" : ""}
+              >
+                {l}
+                {v === "all" && (
+                  <span>
+                    {data.chats.filter((c) => c.kind !== "saved").length}
+                  </span>
+                )}
+              </button>
+            ))}
+            <div className="filter-menu-wrap">
+              <button
+                className={
+                  "filter-options " +
+                  (["unread", "secret"].includes(filter) ? "active" : "")
+                }
+                title="Фильтры чатов"
+                aria-label="Фильтры чатов"
+                onClick={() => setMore(!more)}
+              >
+                <SlidersHorizontal size={15} />
+              </button>
+              {more && (
+                <>
+                  <button
+                    className="click-away"
+                    aria-label="Закрыть фильтры"
+                    onClick={() => setMore(false)}
+                  />
+                  <div className="context-menu filter-menu">
+                    {[
+                      ["all", "Все чаты"],
+                      ["unread", "Непрочитанные"],
+                      ["secret", "Секретные чаты"],
+                    ].map(([v, l]) => (
+                      <button
+                        key={v}
+                        onClick={() => {
+                          setFilter(v);
+                          setMore(false);
+                        }}
+                      >
+                        {v === filter ? (
+                          <Check size={15} />
+                        ) : (
+                          <span className="icon-spacer" />
+                        )}
+                        {l}
+                      </button>
+                    ))}
+                  </div>
+                </>
+              )}
+            </div>
+          </div>
+        ) : mode === "calls" ? (
+          <div className="filter-row">
+            <button
+              className={callFilter === "all" ? "active" : ""}
+              onClick={() => setCallFilter("all")}
+            >
+              Все звонки
+            </button>
+            <button
+              className={callFilter === "missed" ? "active" : ""}
+              onClick={() => setCallFilter("missed")}
+            >
+              Пропущенные
+            </button>
+          </div>
+        ) : (
+          <div className="contacts-total">
+            {data.people.length - 1} контактов в Tract
+          </div>
+        )}
+      </div>
+      <div className="sidebar-scroll">
+        {mode === "chats" ? (
+          <>
+            {filtered.some((c) => c.pinned) && (
+              <>
+                <button
+                  className="pinned-label"
+                  onClick={() => setPinnedOpen(!pinnedOpen)}
+                >
+                  <Pin size={11} />
+                  <span>Закреплённые</span>
+                  {pinnedOpen ? (
+                    <ChevronDown size={12} />
+                  ) : (
+                    <ChevronRight size={12} />
+                  )}
+                </button>
+                {pinnedOpen && filtered.filter((c) => c.pinned).map(renderChat)}
+              </>
+            )}
+            {filtered.some((c) => !c.pinned) &&
+              sectionLabel(
+                filter === "unread"
+                  ? "Непрочитанные"
+                  : filter === "secret"
+                    ? "Секретные чаты"
+                    : "Все сообщения",
+              )}
+            {filtered.filter((c) => !c.pinned).map(renderChat)}
+            {!filtered.length && (
+              <Empty
+                icon={Search}
+                title="Чаты не найдены"
+                text="Измените запрос или создайте новый чат."
+              >
+                <button className="text-button" onClick={onNew}>
+                  Создать чат
+                </button>
+              </Empty>
+            )}
+          </>
+        ) : mode === "contacts" ? (
+          <>
+            {sectionLabel("Ваши контакты")}
+            {data.people
+              .filter(
+                (p) => p.id !== data.me.id && p.name.toLowerCase().includes(q),
+              )
+              .sort((a, b) => a.name.localeCompare(b.name, "ru"))
+              .map((p) => (
+                <button
+                  className="person-row contact"
+                  key={p.id}
+                  onClick={() => onPerson(p)}
+                >
+                  <Avatar
+                    name={p.name}
+                    src={p.avatar}
+                    online={p.online}
+                    size={44}
+                  />
+                  <span className="row-copy">
+                    <strong>{p.name}</strong>
+                    <small className={p.online ? "online-text" : ""}>
+                      {p.online ? "в сети" : "был(а) недавно"}
+                    </small>
+                  </span>
+                  <ChevronRight size={14} />
+                </button>
+              ))}
+            {!data.people.filter(
+              (p) => p.id !== data.me.id && p.name.toLowerCase().includes(q),
+            ).length && (
+              <Empty
+                icon={UsersRound}
+                title="Нет контактов"
+                text="Найдите собеседника по номеру телефона."
+              />
+            )}
+          </>
+        ) : (
+          <>
+            {sectionLabel("Недавние звонки")}
+            {data.calls
+              .filter((c) => callFilter === "all" || c.status === "missed")
+              .filter((c) =>
+                persons
+                  .get(c.caller === data.me.id ? c.callee : c.caller)
+                  ?.name.toLowerCase()
+                  .includes(q),
+              )
+              .map((c) => {
+                const p = persons.get(
+                  c.caller === data.me.id ? c.callee : c.caller,
+                );
+                return (
+                  <button
+                    className="person-row call-row"
+                    key={c.id}
+                    onClick={() => onCall(c)}
+                  >
+                    <Avatar
+                      name={p?.name || "Пользователь"}
+                      src={p?.avatar}
+                      size={43}
+                    />
+                    <span className="row-copy">
+                      <strong>{p?.name || "Пользователь"}</strong>
+                      <small className={c.status === "missed" ? "missed" : ""}>
+                        {c.caller === data.me.id ? (
+                          <ArrowUpRight size={12} />
+                        ) : (
+                          <ArrowDownLeft size={12} />
+                        )}{" "}
+                        {c.status === "missed"
+                          ? "Без ответа"
+                          : c.status === "declined"
+                            ? "Отклонён"
+                            : c.duration
+                              ? formatDuration(c.duration)
+                              : "Вызов"}{" "}
+                        · {time(c.createdAt)}
+                      </small>
+                    </span>
+                    {c.video ? <Video size={17} /> : <Phone size={16} />}
+                  </button>
+                );
+              })}
+            {!data.calls.length && (
+              <Empty
+                icon={Phone}
+                title="Пока нет звонков"
+                text="Позвоните контакту — история появится здесь."
+              />
+            )}
+          </>
+        )}
+      </div>
+      <div className="sidebar-footer">
+        <span
+          className={
+            connected ? "connection-status" : "connection-status offline"
+          }
+        >
+          <i />
+          {connected ? "Подключено" : "Без сети"}
+        </span>
+        <span className="web-version">
+          Tract Web <b>1.0</b>
+        </span>
+      </div>
+    </aside>
+  );
+}
