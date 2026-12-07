@@ -8,7 +8,9 @@ FROM dependencies AS builder
 WORKDIR /app
 COPY . .
 ENV NEXT_TELEMETRY_DISABLED=1
-RUN npm run build
+# Next.js imports route modules during the build, so the DATABASE_URL check in
+# src/db/index.ts must pass. The real URL is injected by compose at runtime.
+RUN DATABASE_URL="postgresql://build:build@127.0.0.1:5432/build" npm run build
 
 FROM dependencies AS production-dependencies
 WORKDIR /app
