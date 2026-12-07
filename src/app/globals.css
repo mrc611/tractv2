@@ -6511,3 +6511,89 @@ a:focus-visible {
     radial-gradient(120% 70% at 50% -10%, #10332c 0%, transparent 62%),
     #050807;
 }
+
+/* ---------- fixes: voice notes, mobile chat menu, selection ---------- */
+
+/* The card is pinned with left/right, so the legacy transform must go or the
+   preview is pulled half its width off screen. */
+.message-preview {
+  transform: none;
+}
+
+/* Voice controls follow the mint accent instead of the old blue. */
+.voice-play {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+.voice-play:hover {
+  background: #bdfaf0;
+}
+.voice-track > span {
+  color: #8fa09a;
+}
+.waveform i {
+  background: #47635c;
+}
+.waveform i:nth-child(3n) {
+  background: #3d5751;
+}
+.waveform i.played {
+  background: var(--accent);
+}
+.transcript-button {
+  border-color: #2b3a36;
+  color: #9fb0aa;
+}
+.transcript {
+  color: #c4d3ce;
+  border-top-color: #1f2b28;
+}
+.outgoing .voice-play {
+  background: #06201b;
+  color: var(--accent);
+}
+.outgoing .voice-track > span {
+  color: #04120f99;
+}
+.outgoing .waveform i {
+  background: #0b7d69;
+}
+.outgoing .waveform i:nth-child(3n) {
+  background: #0a6f5e;
+}
+.outgoing .waveform i.played {
+  background: #053c33;
+}
+.outgoing .transcript {
+  color: #06251e;
+  border-top-color: #06251e33;
+}
+.outgoing .transcript-button {
+  border-color: #06251e33;
+  color: #06251e;
+}
+
+/* Mobile: keep a way into chat actions ("Выбрать сообщения", поиск, звонки).
+   The profile avatar duplicated the identity button, so it gives up its slot. */
+@media (max-width: 760px) {
+  .header-avatar {
+    display: none;
+  }
+  .conversation-tools {
+    display: flex;
+  }
+  .conversation-tools > .icon-button,
+  .conversation-tools > .tool-divider {
+    display: none;
+  }
+  .conversation-tools .header-menu-wrap {
+    display: block;
+  }
+  .conversation-tools .header-menu-wrap > .icon-button {
+    display: inline-flex;
+  }
+  .conversation-tools .header-menu {
+    max-height: min(70vh, 520px);
+    overflow-y: auto;
+  }
+}

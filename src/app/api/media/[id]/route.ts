@@ -8,7 +8,7 @@ export const dynamic = "force-dynamic";
 // Server copies are temporary: once every chat member has fetched the file,
 // only the devices keep it.
 async function markDelivered(
-  message: { id: string; chatId: string },
+  message: { id: string; chatId: string; type: string },
   userId: string,
 ) {
   await db
@@ -23,7 +23,10 @@ async function markDelivered(
     .select({ value: sql<number>`count(*)::int` })
     .from(mediaDeliveries)
     .where(eq(mediaDeliveries.messageId, message.id));
-  if (done.value >= total.value)
+  // Voice notes stay on the server: they are small, and a device that has not
+  // cached one yet must still be able to play it later. Photos and files keep
+  // the temporary-relay behaviour.
+  if (message.type !== "voice" && done.value >= total.value)
     await db
       .update(messages)
       .set({ media: "/api/media/" + message.id })

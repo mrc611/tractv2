@@ -43,6 +43,18 @@ function Voice({
     [elapsed, setElapsed] = useState(0),
     [progress, setProgress] = useState(0),
     [transcript, setTranscript] = useState(false);
+  const fail = () => {
+    setPlaying(false);
+    // Playback can fail because the relay expired or the browser cannot decode
+    // the recording. Never pretend a transcript opened: voice messages carry
+    // no transcription, only an optional caption.
+    if (m.text) setTranscript(true);
+    onError(
+      m.text
+        ? "Не удалось воспроизвести запись. Ниже текст сообщения."
+        : "Не удалось воспроизвести запись. Попробуйте открыть сообщение позже.",
+    );
+  };
   useEffect(
     () => () => {
       audio.current?.pause();
@@ -63,11 +75,7 @@ function Voice({
             const a = audio.current;
             if (!a) return;
             if (playing) a.pause();
-            else
-              a.play().catch(() => {
-                setTranscript(true);
-                onError("Аудио недоступно. Открыта расшифровка.");
-              });
+            else a.play().catch(fail);
           }}
         >
           {playing ? (
@@ -91,8 +99,8 @@ function Voice({
         {m.text && (
           <button
             className="transcript-button"
-            title="Расшифровка"
-            aria-label="Показать расшифровку"
+            title="Текст сообщения"
+            aria-label="Показать текст сообщения"
             onClick={() => setTranscript(!transcript)}
           >
             <AlignLeft size={13} />
@@ -103,7 +111,9 @@ function Voice({
         ref={audio}
         src={m.media || undefined}
         preload="none"
+        playsInline
         onPlay={() => setPlaying(true)}
+        onError={fail}
         onPause={() => setPlaying(false)}
         onTimeUpdate={() => {
           const current = audio.current?.currentTime || 0;
@@ -174,6 +184,7 @@ export default function ChatMessage({
     actionsRef = useRef<HTMLDivElement>(null),
     press = useRef<number | undefined>(undefined);
   const beginPress = () => {
+    if (selecting) return;
     window.clearTimeout(press.current);
     press.current = window.setTimeout(() => {
       setMenu(true);
@@ -285,6 +296,7 @@ export default function ChatMessage({
         className={`bubble ${m.type} ${m.pending ? "pending" : ""}`}
         onContextMenu={(e) => {
           e.preventDefault();
+          if (selecting) return;
           setMenu(!menu);
         }}
         onTouchStart={beginPress}

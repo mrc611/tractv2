@@ -22,6 +22,7 @@ import {
   like,
   isNotNull,
   notExists,
+  ne,
 } from "drizzle-orm";
 import { randomBytes, createHash } from "node:crypto";
 import { cookies, headers } from "next/headers";
@@ -228,6 +229,7 @@ export async function snapshot(u: DbUser): Promise<Snapshot> {
           inArray(messages.chatId, ids),
           isNotNull(messages.media),
           like(messages.media, "data:%"),
+          ne(messages.type, "voice"),
           lt(messages.createdAt, new Date(sweepAt - 60 * 60000)),
         ),
       );
