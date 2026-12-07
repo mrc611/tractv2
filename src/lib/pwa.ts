@@ -3,11 +3,32 @@ const CHECK_INTERVAL = 30 * 60 * 1000;
 type PwaWindow = Window & { __tractPwaStarted?: boolean };
 type VersionResponse = { build?: string };
 
+function hardenTouch() {
+  // The interface behaves like a native messenger: long-press and double-tap
+  // never select text or open the browser's copy/callout menu. Text fields
+  // keep the native behaviour so typing, selecting and pasting still work.
+  const editable = (target: EventTarget | null) =>
+    target instanceof Element &&
+    Boolean(
+      target.closest("input, textarea, select, [contenteditable='true']"),
+    );
+  for (const type of ["contextmenu", "selectstart", "dragstart"] as const)
+    document.addEventListener(
+      type,
+      (event) => {
+        if (!editable(event.target)) event.preventDefault();
+      },
+      { passive: false },
+    );
+}
+
 export function startPwa(build: string) {
-  if (typeof window === "undefined" || !("serviceWorker" in navigator)) return;
+  if (typeof window === "undefined") return;
   const root = window as PwaWindow;
   if (root.__tractPwaStarted) return;
   root.__tractPwaStarted = true;
+  hardenTouch();
+  if (!("serviceWorker" in navigator)) return;
 
   let knownBuild = build,
     registration: ServiceWorkerRegistration | undefined,

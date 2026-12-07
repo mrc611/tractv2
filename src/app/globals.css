@@ -63,6 +63,12 @@ body {
   font-size: 14px;
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
+  /* Taps and long-presses must never start a text selection or the native
+     copy/callout menu. Inputs opt back in below. */
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  touch-action: manipulation;
   /* Android Chrome/MIUI browsers inflate text in wide blocks ("font
      boosting"), which makes the whole interface look oversized. Keep the
      layout at the authored scale; pinch zoom still works. */
@@ -105,11 +111,19 @@ a:focus-visible {
 }
 input,
 textarea,
-select {
+select,
+[contenteditable="true"] {
   border: 0;
   outline: none;
   color: var(--text);
   min-width: 0;
+  -webkit-user-select: text;
+  user-select: text;
+  -webkit-touch-callout: default;
+}
+img,
+a {
+  -webkit-user-drag: none;
 }
 input::placeholder,
 textarea::placeholder {
