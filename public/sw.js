@@ -1,5 +1,5 @@
 // Cache static assets only: never persist authenticated HTML, private APIs or message attachments.
-const CACHE = "tract-shell-v6";
+const CACHE = "tract-shell-v7";
 const PUBLIC_ASSETS = [
   "/offline.html",
   "/icon.svg",
@@ -8,19 +8,24 @@ const PUBLIC_ASSETS = [
   "/icon-maskable.png",
   "/apple-touch-icon.png",
   "/topography.svg",
-  "/fonts/inter-regular.ttf",
-  "/fonts/inter-medium.ttf",
-  "/fonts/inter-semibold.ttf",
-  "/fonts/inter-bold.ttf",
+  "/fonts/inter-regular.woff2",
+  "/fonts/inter-medium.woff2",
+  "/fonts/inter-semibold.woff2",
+  "/fonts/inter-bold.woff2",
 ];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
     (async () => {
       const cache = await caches.open(CACHE);
-      await Promise.allSettled(
+      // Keep the worker compatible with older Android Chrome versions: no
+      // Promise.allSettled and no optional chaining in this file, because it
+      // is served as-is and a syntax error would make the app uninstallable.
+      await Promise.all(
         PUBLIC_ASSETS.map((asset) =>
-          cache.add(new Request(asset, { cache: "reload" })),
+          cache
+            .add(new Request(asset, { cache: "reload" }))
+            .catch(() => null),
         ),
       );
       await self.skipWaiting();
@@ -130,17 +135,15 @@ self.addEventListener("notificationclick", (event) => {
         const current = open.find(
           (client) => new URL(client.url).origin === location.origin,
         );
+        const chatId =
+          event.notification.data && event.notification.data.chatId
+            ? event.notification.data.chatId
+            : "";
         if (current) {
           await current.focus();
-          current.postMessage({
-            type: "open-chat",
-            chatId: event.notification.data?.chatId,
-          });
+          current.postMessage({ type: "open-chat", chatId: chatId });
         } else {
-          await clients.openWindow(
-            "/?chat=" +
-              encodeURIComponent(event.notification.data?.chatId || ""),
-          );
+          await clients.openWindow("/?chat=" + encodeURIComponent(chatId));
         }
       }),
   );
