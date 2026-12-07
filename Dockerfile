@@ -36,7 +36,10 @@ COPY --from=builder --chown=tract:tract /app/.next/static ./.next/static
 COPY --from=builder --chown=tract:tract /app/public ./public
 COPY --from=production-dependencies --chown=tract:tract /app/node_modules ./node_modules
 COPY --from=migration-cli /usr/local/lib/node_modules /usr/local/lib/node_modules
-COPY --from=migration-cli /usr/local/bin/drizzle-kit /usr/local/bin/drizzle-kit
+# npm links /usr/local/bin/drizzle-kit into lib/node_modules. COPY dereferences
+# that symlink into a regular file, so Node resolves drizzle-kit's dependencies
+# from /usr/local/bin and cannot find its nested esbuild. Recreate the symlink.
+RUN ln -sfn ../lib/node_modules/drizzle-kit/bin.cjs /usr/local/bin/drizzle-kit
 COPY --chown=tract:tract package.json drizzle.config.ts ./
 COPY --chown=tract:tract tsconfig.json ./tsconfig.json
 COPY --chown=tract:tract src/db ./src/db
