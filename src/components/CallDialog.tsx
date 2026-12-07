@@ -11,9 +11,12 @@ import {
   ShieldCheck,
   RotateCcw,
   AlertCircle,
+  Volume2,
+  VolumeX,
+  Minimize2,
 } from "lucide-react";
 import { api, type Person } from "@/lib/types";
-import { Dialog, Avatar, formatDuration } from "./ui";
+import { Avatar, formatDuration } from "./ui";
 export type CallTarget = {
   person: Person;
   video: boolean;
@@ -42,6 +45,8 @@ export function CallDialog({
     [error, setError] = useState(""),
     [muted, setMuted] = useState(false),
     [camera, setCamera] = useState(target.video),
+    [speaker, setSpeaker] = useState(true),
+    [minimized, setMinimized] = useState(false),
     [seconds, setSeconds] = useState(0);
   const pc = useRef<RTCPeerConnection | null>(null),
     local = useRef<MediaStream | null>(null),
@@ -55,6 +60,67 @@ export function CallDialog({
     alive = useRef(true),
     pollBusy = useRef(false),
     ringStart = useRef(0);
+  useEffect(() => {
+    const ringing = phase === "ringing" || phase === "incoming";
+    if (!ringing) return;
+    let context: AudioContext | null = null;
+    try {
+      const shared = (window as Window & { __tractAudio?: AudioContext })
+        .__tractAudio;
+      context = shared || new AudioContext();
+      (window as Window & { __tractAudio?: AudioContext }).__tractAudio =
+        context;
+      void context.resume().catch(() => {});
+    } catch {
+      context = null;
+    }
+    const tone = (frequency: number, at: number, duration: number) => {
+      if (!context) return;
+      const oscillator = context.createOscillator(),
+        gain = context.createGain();
+      oscillator.type = "sine";
+      oscillator.frequency.value = frequency;
+      gain.gain.setValueAtTime(0.0001, at);
+      gain.gain.exponentialRampToValueAtTime(0.07, at + 0.02);
+      gain.gain.setValueAtTime(0.07, at + duration - 0.06);
+      gain.gain.exponentialRampToValueAtTime(0.0001, at + duration);
+      oscillator.connect(gain);
+      gain.connect(context.destination);
+      oscillator.start(at);
+      oscillator.stop(at + duration);
+    };
+    const beep = () => {
+      if (!context) return;
+      const at = context.currentTime;
+      if (phase === "incoming") {
+        tone(740, at, 0.28);
+        tone(560, at + 0.36, 0.28);
+      } else {
+        tone(425, at, 0.9);
+      }
+    };
+    const vibrate = () => {
+      navigator.vibrate?.(
+        phase === "incoming" ? [420, 260, 420] : [70],
+      );
+    };
+    beep();
+    vibrate();
+    const audioTimer = window.setInterval(
+      beep,
+      phase === "incoming" ? 2400 : 4000,
+    );
+    const vibeTimer = window.setInterval(
+      vibrate,
+      phase === "incoming" ? 1600 : 4000,
+    );
+    return () => {
+      window.clearInterval(audioTimer);
+      window.clearInterval(vibeTimer);
+      navigator.vibrate?.(0);
+      void context?.close().catch(() => {});
+    };
+  }, [phase]);
   const stop = useCallback(() => {
     local.current?.getTracks().forEach((t) => t.stop());
     local.current = null;
@@ -260,12 +326,19 @@ export function CallDialog({
   const active = ["preparing", "ringing", "connecting", "active"].includes(
     phase,
   );
+  const videoLive =
+    target.video && ["connecting", "active"].includes(phase);
   return (
-    <Dialog
-      title={target.video ? "Видеозвонок" : "Аудиозвонок"}
-      kicker="TRAct CALLS"
-      onClose={close}
-      className="call-dialog"
+    <>
+    <section
+      className={
+        "call-screen " +
+        (videoLive ? "video-live " : "") +
+        (minimized ? "minimized" : "")
+      }
+      role="dialog"
+      aria-modal="true"
+      aria-label={target.video ? "Видеозвонок" : "Аудиозвонок"}
     >
       <div className="call-surface">
         <div
@@ -299,7 +372,12 @@ export function CallDialog({
                         : "Не удалось начать звонок"}
         </p>
         <div
-          className={"video-area " + (target.video && active ? "shown" : "")}
+          className={
+            "video-area " +
+            (target.video && ["connecting", "active"].includes(phase)
+              ? "shown"
+              : "")
+          }
         >
           <video
             ref={remoteRef}
@@ -343,6 +421,23 @@ export function CallDialog({
           {active && (
             <>
               <button
+                className={speaker ? "" : "control-off"}
+                aria-label={speaker ? "Выключить громкую связь" : "Включить громкую связь"}
+                onClick={() => {
+                  const next = !speaker;
+                  setSpeaker(next);
+                  if (remoteRef.current) remoteRef.current.volume = next ? 1 : 0.35;
+                }}
+              >
+                {speaker ? <Volume2 /> : <VolumeX />}
+              </button>
+              <button
+                aria-label="Свернуть звонок"
+                onClick={() => setMinimized(true)}
+              >
+                <Minimize2 />
+              </button>
+              <button
                 className={muted ? "control-off" : ""}
                 aria-label={muted ? "Включить микрофон" : "Выключить микрофон"}
                 onClick={() => {
@@ -382,6 +477,31 @@ export function CallDialog({
           <ShieldCheck size={13} /> Прямое соединение WebRTC
         </div>
       </div>
-    </Dialog>
+    </section>
+    {minimized && (
+      <button
+        className="call-mini"
+        onClick={() => setMinimized(false)}
+        aria-label="Развернуть звонок"
+      >
+        <Avatar
+          src={target.person.avatar}
+          name={target.person.name}
+          size={32}
+        />
+        <span>
+          <strong>{target.person.name}</strong>
+          <small>
+            {phase === "active"
+              ? formatDuration(seconds)
+              : phase === "connecting"
+                ? "Соединение…"
+                : "Звонок"}
+          </small>
+        </span>
+        <i>Развернуть</i>
+      </button>
+    )}
+    </>
   );
 }

@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import type { Snapshot, Person, Action } from "@/lib/types";
 import { Avatar, Dialog, SearchBox, IconButton, FormError, Empty } from "./ui";
+import { PhoneInput } from "./PhoneInput";
 export function Admin({
   data,
   action,
@@ -224,12 +225,10 @@ export function Admin({
                 </label>
                 <label className="field">
                   Номер телефона
-                  <input
-                    type="tel"
+                  <PhoneInput
                     required={mode === "add"}
                     value={phone}
-                    onChange={(e) => setPhone(e.target.value)}
-                    placeholder="+7 999 123-45-67"
+                    onChange={setPhone}
                   />
                 </label>
                 <label className="field">
@@ -249,16 +248,25 @@ export function Admin({
                     }
                   />
                 </label>
-                <label className="field">
+                <div className="field">
                   Роль
-                  <select
-                    value={role}
-                    onChange={(e) => setRole(e.target.value)}
-                  >
-                    <option value="user">Участник</option>
-                    <option value="admin">Администратор</option>
-                  </select>
-                </label>
+                  <div className="segmented-tabs">
+                    <button
+                      type="button"
+                      className={role === "user" ? "selected" : ""}
+                      onClick={() => setRole("user")}
+                    >
+                      Участник
+                    </button>
+                    <button
+                      type="button"
+                      className={role === "admin" ? "selected" : ""}
+                      onClick={() => setRole("admin")}
+                    >
+                      Администратор
+                    </button>
+                  </div>
+                </div>
               </>
             )}
             <FormError error={error} />

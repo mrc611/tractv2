@@ -41,12 +41,32 @@ export const users = pgTable(
       .where(sql`${t.handle} is not null`),
   ],
 );
+export const invites = pgTable(
+  "tract_invites",
+  {
+    token: text("token").primaryKey(),
+    workspace: text("workspace").notNull(),
+    createdBy: text("created_by").notNull(),
+    role: text("role").notNull().default("user"),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    usedAt: timestamp("used_at", { withTimezone: true }),
+    usedBy: text("used_by"),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [index("tract_invites_workspace").on(t.workspace)],
+);
 export const sessions = pgTable("tract_sessions", {
   token: text("token").primaryKey(),
   userId: text("user_id")
     .notNull()
     .references(() => users.id, { onDelete: "cascade" }),
   expires: timestamp("expires", { withTimezone: true }).notNull(),
+  agent: text("agent").notNull().default(""),
+  createdAt: timestamp("created_at", { withTimezone: true })
+    .notNull()
+    .defaultNow(),
 });
 export const chats = pgTable("tract_chats", {
   id: text("id").primaryKey(),
@@ -109,6 +129,41 @@ export const messages = pgTable(
       .defaultNow(),
   },
   (t) => [index("tract_messages_chat_date").on(t.chatId, t.createdAt)],
+);
+export const mediaDeliveries = pgTable(
+  "tract_media_deliveries",
+  {
+    messageId: text("message_id")
+      .notNull()
+      .references(() => messages.id, { onDelete: "cascade" }),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.messageId, t.userId] }),
+    index("tract_media_deliveries_message").on(t.messageId),
+  ],
+);
+export const secretRelay = pgTable(
+  "tract_secret_relay",
+  {
+    id: text("id").primaryKey(),
+    fromUser: text("from_user").notNull(),
+    toUser: text("to_user").notNull(),
+    kind: text("kind").notNull(),
+    chatId: text("chat_id").notNull(),
+    messageId: text("message_id"),
+    text: text("text").notNull().default(""),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  },
+  (t) => [index("tract_secret_relay_to").on(t.toUser, t.createdAt)],
 );
 export const calls = pgTable("tract_calls", {
   id: text("id").primaryKey(),

@@ -114,7 +114,6 @@ export function ChatForm({
               [
                 ["direct", "Личный", UserRound],
                 ["group", "Группа", UsersRound],
-                ["secret", "Секретный", LockKeyhole],
               ] as const
             ).map(([v, l, Icon]) => (
               <button
@@ -172,15 +171,6 @@ export function ChatForm({
               </label>
             )}
           </>
-        )}
-        {kind === "secret" && (
-          <div className="info-note green">
-            <ShieldCheck size={21} />
-            <p>
-              <strong>Только между вами</strong>Сообщения шифруются на
-              устройствах участников. История доступна только в этом браузере.
-            </p>
-          </div>
         )}
         <div className="form-section-heading">
           {kind === "group" ? "Участники" : "Собеседник"}
@@ -262,8 +252,6 @@ export function ChatForm({
         >
           {busy ? (
             <LoaderCircle className="spin" size={17} />
-          ) : kind === "secret" ? (
-            <LockKeyhole size={16} />
           ) : (
             <MessageCircle size={16} />
           )}{" "}
@@ -271,9 +259,7 @@ export function ChatForm({
             ? "Сохранить изменения"
             : kind === "group"
               ? "Создать группу"
-              : kind === "secret"
-                ? "Создать секретный чат"
-                : "Открыть чат"}
+              : "Открыть чат"}
         </button>
       </form>
     </Dialog>
@@ -364,20 +350,29 @@ export function ChatInfo({
                   : "Начните разговор с первого сообщения.")}
             </p>
             {chat.kind === "secret" && (
-              <label className="field secret-timer">
+              <div className="field secret-timer">
                 Автоудаление после отправки
-                <select
-                  aria-label="Таймер удаления сообщений"
-                  value={chat.timerSeconds || 0}
-                  onChange={(e) => onTimer(Number(e.target.value))}
-                >
-                  <option value={0}>Выключено</option>
-                  <option value={30}>Через 30 секунд</option>
-                  <option value={300}>Через 5 минут</option>
-                  <option value={3600}>Через час</option>
-                  <option value={86400}>Через сутки</option>
-                </select>
-              </label>
+                <div className="segmented-tabs wrap">
+                  {[
+                    [0, "Выкл"],
+                    [30, "30 сек"],
+                    [300, "5 мин"],
+                    [3600, "1 час"],
+                    [86400, "Сутки"],
+                  ].map(([seconds, label]) => (
+                    <button
+                      type="button"
+                      key={seconds}
+                      className={
+                        (chat.timerSeconds || 0) === seconds ? "selected" : ""
+                      }
+                      onClick={() => onTimer(Number(seconds))}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
             )}
             {chat.kind === "secret" && (
               <div className="info-note green">

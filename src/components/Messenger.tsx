@@ -59,8 +59,21 @@ import {
   type Message,
   type Call,
 } from "@/lib/types";
-import { publishKey, encrypt } from "@/lib/secret";
+import { publishKey, encrypt, decrypt, localPublicKey } from "@/lib/secret";
+import {
+  addLocalChat,
+  addLocalMessage,
+  mergeSecretStore,
+  readSecretStore,
+  removeLocalChat,
+  removeLocalMessage,
+  updateLocalMessage,
+  writeSecretStore,
+} from "@/lib/secret-store";
 import { startPwa } from "@/lib/pwa";
+import { MobileTabs, type MobileTab } from "./MobileTabs";
+import { MobileSettings } from "./MobileSettings";
+import { useScreenHistory } from "@/lib/nav";
 import {
   Avatar,
   Dialog,
@@ -72,7 +85,6 @@ import {
 import { Sidebar, Rail, type Section } from "./Sidebar";
 import ChatMessage, { type MessageActions } from "./ChatMessage";
 import { ChatForm, ChatInfo } from "./ChatForms";
-import { Settings } from "./Settings";
 import { Admin } from "./Admin";
 import { CallDialog, type CallTarget } from "./CallDialog";
 
@@ -85,6 +97,15 @@ type Attachment = {
 type InstallPrompt = Event & {
   prompt: () => Promise<void>;
   userChoice: Promise<{ outcome: string }>;
+};
+type SecretRelayItem = {
+  id: string;
+  from: string;
+  kind: string;
+  chatId: string;
+  messageId: string | null;
+  text: string;
+  createdAt: string;
 };
 type Confirmation = {
   title: string;
@@ -120,9 +141,21 @@ export default function Messenger({
   initial: Snapshot;
   build: string;
 }) {
-  const [data, setData] = useState(initial),
+  const [data, setData] = useState(() => {
+      // Server-rendered and first client render must match: local secret chats
+      // are merged after hydration by the first sync.
+      const chats = initial.chats.filter((chat) => chat.kind !== "secret");
+      const ids = new Set(chats.map((chat) => chat.id));
+      return {
+        ...initial,
+        chats,
+        messages: initial.messages.filter((message) => ids.has(message.chatId)),
+      };
+    }),
     [activeId, setActiveId] = useState(
-      initial.chats.find((chat) => chat.kind !== "saved")?.id || "",
+      initial.chats.find(
+        (chat) => chat.kind !== "saved" && chat.kind !== "secret",
+      )?.id || "",
     ),
     [section, setSection] = useState<Section>("chats"),
     [ready, setReady] = useState(true),
@@ -153,6 +186,8 @@ export default function Messenger({
     [confirmBusy, setConfirmBusy] = useState(false),
     [confirmError, setConfirmError] = useState(""),
     [install, setInstall] = useState<InstallPrompt | null>(null),
+    [mobileSettings, setMobileSettings] = useState(false),
+    [secretPrimary, setSecretPrimary] = useState(false),
     [recording, setRecording] = useState(false),
     [recordSecs, setRecordSecs] = useState(0);
   const [hiddenPins, setHiddenPins] = useState<string[]>([]);
@@ -160,6 +195,8 @@ export default function Messenger({
     inputRef = useRef<HTMLTextAreaElement>(null),
     uploadRef = useRef<HTMLInputElement>(null),
     threadRef = useRef<HTMLDivElement>(null),
+    conversationRef = useRef<HTMLElement>(null),
+    sidebarRef = useRef<HTMLElement>(null),
     rec = useRef<MediaRecorder | null>(null),
     recordStream = useRef<MediaStream | null>(null),
     recordStartedAt = useRef(0),
@@ -174,6 +211,9 @@ export default function Messenger({
     syncSeq = useRef(0),
     deliveredIds = useRef(new Set<string>()),
     dismissedCalls = useRef(new Set<string>());
+  useScreenHistory(Boolean(mobileChat), () => setMobileChat(false));
+  useScreenHistory(Boolean(mobileSettings), () => setMobileSettings(false));
+  useScreenHistory(Boolean(callTarget), () => setCallTarget(null));
   useEffect(() => {
     dataRef.current = data;
   }, [data]);
@@ -190,7 +230,9 @@ export default function Messenger({
     clearTimeout(toastTimer.current);
     toastTimer.current = setTimeout(() => setToast(""), 3700);
   }, []);
-  const receive = useCallback((s: Snapshot) => {
+  const receive = useCallback((snapshot: Snapshot) => {
+    // Server secret chats no longer exist; the local device store is merged in.
+    const s = mergeSecretStore(snapshot, snapshot.me.id);
     const queue = readQueue(s.me.id);
     const optimistic = queue
       .filter((q) => !s.messages.some((m) => m.id === q.id))
@@ -257,7 +299,7 @@ export default function Messenger({
               body: last.encrypted
                 ? "Новое секретное сообщение"
                 : preview(last).slice(0, 100),
-              icon: "/icon-192.png",
+              icon: "/icon-192-v2.png",
               tag: last.chatId,
               data: { chatId: last.chatId },
             }),
@@ -265,6 +307,7 @@ export default function Messenger({
           .catch(() => {});
       }
       if (s.me.preferences.sounds) {
+        navigator.vibrate?.(70);
         try {
           const a = new AudioContext(),
             osc = a.createOscillator(),
@@ -286,6 +329,138 @@ export default function Messenger({
     receive(s);
     return s;
   }, [receive]);
+  useEffect(() => {
+    if (!ready) return;
+    let alive = true;
+    void localPublicKey(data.me.id).then((key) => {
+      if (!alive) return;
+      setSecretPrimary(
+        Boolean(key && data.me.publicKey && key === data.me.publicKey),
+      );
+    });
+    return () => {
+      alive = false;
+    };
+  }, [ready, data.me.id, data.me.publicKey]);
+  const pullSecret = useCallback(async () => {
+    if (!secretPrimary || !ready) return;
+    try {
+      const response = await api("secret-fetch");
+      const items = ((response as { items?: SecretRelayItem[] }).items || []);
+      if (!items.length) return;
+      const me = dataRef.current.me;
+      const people = new Map(
+        dataRef.current.people.map((person) => [person.id, person]),
+      );
+      const store = readSecretStore(me.id);
+      const ack: string[] = [];
+      for (const item of items) {
+        const person = people.get(item.from);
+        if (!person) continue;
+        let chat = store.chats.find((entry) => entry.id === item.chatId);
+        if (item.kind === "chat-delete") {
+          store.chats = store.chats.filter((entry) => entry.id !== item.chatId);
+          store.messages = store.messages.filter(
+            (message) => message.chatId !== item.chatId,
+          );
+          ack.push(item.id);
+          continue;
+        }
+        if (!chat) {
+          chat = {
+            id: item.chatId,
+            name: person.name,
+            kind: "secret",
+            avatar: person.avatar,
+            description: "",
+            owner: item.from,
+            timerSeconds: 0,
+            pinText: "",
+            pinId: null,
+            pinned: false,
+            muted: false,
+            unread: 1,
+            memberIds: [me.id, item.from],
+            createdAt: item.createdAt,
+            readAt: item.createdAt,
+          };
+          store.chats.push(chat);
+        }
+        if (item.kind === "invite") {
+          ack.push(item.id);
+          continue;
+        }
+        if (item.kind === "message" && item.messageId) {
+          if (!store.messages.some((message) => message.id === item.messageId)) {
+            const text = await decrypt(
+              me.id,
+              person.publicKey,
+              item.chatId,
+              item.text,
+            ).catch(() => null);
+            if (text === null) continue;
+            store.messages.push({
+              id: item.messageId,
+              chatId: item.chatId,
+              senderId: item.from,
+              text,
+              type: "text",
+              media: null,
+              fileName: null,
+              duration: 0,
+              replyTo: null,
+              encrypted: false,
+              edited: false,
+              reactions: {},
+              createdAt: item.createdAt,
+              local: true,
+            });
+            chat.unread = 1;
+          }
+          ack.push(item.id);
+        } else if (item.kind === "edit" && item.messageId) {
+          const text = await decrypt(
+            me.id,
+            person.publicKey,
+            item.chatId,
+            item.text,
+          ).catch(() => null);
+          if (text === null) continue;
+          store.messages = store.messages.map((message) =>
+            message.id === item.messageId
+              ? { ...message, text, edited: true }
+              : message,
+          );
+          ack.push(item.id);
+        } else if (item.kind === "delete" && item.messageId) {
+          store.messages = store.messages.filter(
+            (message) => message.id !== item.messageId,
+          );
+          ack.push(item.id);
+        }
+      }
+      writeSecretStore(me.id, store);
+      if (ack.length) await api("secret-ack", { ids: ack }).catch(() => {});
+      setData((current) => mergeSecretStore(current, me.id));
+    } catch {
+      /* The next poll retries. */
+    }
+  }, [secretPrimary, ready]);
+  useEffect(() => {
+    if (!secretPrimary) return;
+    void pullSecret();
+    const timer = window.setInterval(() => {
+      if (!document.hidden) void pullSecret();
+    }, 5000);
+    const wake = () => void pullSecret();
+    window.addEventListener("online", wake);
+    document.addEventListener("visibilitychange", wake);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("online", wake);
+      document.removeEventListener("visibilitychange", wake);
+    };
+  }, [secretPrimary, pullSecret]);
   useEffect(() => {
     const offline = () => setConnected(false);
     const online = () => void sync().catch(() => setConnected(false));
@@ -350,6 +525,113 @@ export default function Messenger({
       clearInterval(interval);
     };
   }, [ready, sync]);
+  // Horizontal swipes at the top level move between Contacts, Calls, Chats
+  // and Settings, like paging through a native app.
+  useEffect(() => {
+    if (mobileChat || mobileSettings || modal || person) return;
+    const element = sidebarRef.current;
+    if (!element) return;
+    let x = 0,
+      y = 0,
+      direction: "none" | "h" | "v" = "none",
+      active = false;
+    const began = (event: TouchEvent) => {
+      if (!event.touches || event.touches.length !== 1) return;
+      const touch = event.touches[0];
+      x = touch.clientX;
+      y = touch.clientY;
+      direction = "none";
+      active = true;
+    };
+    const moved = (event: TouchEvent) => {
+      if (!active) return;
+      const touch = event.touches[0];
+      const dx = (touch?.clientX ?? x) - x,
+        dy = (touch?.clientY ?? y) - y;
+      if (direction === "none" && (Math.abs(dx) > 10 || Math.abs(dy) > 10))
+        direction = Math.abs(dx) > Math.abs(dy) ? "h" : "v";
+      if (direction !== "h") return;
+      event.preventDefault();
+      if (Math.abs(dx) < 70) return;
+      active = false;
+      const delta = dx < 0 ? 1 : -1;
+      const order: MobileTab[] = [
+        "contacts",
+        "calls",
+        "chats",
+        "settings",
+      ];
+      const current = section === "contacts" ? 0 : section === "calls" ? 1 : 2;
+      const next = order[(current + delta + order.length) % order.length];
+      if (next === "settings") {
+        setMobileSettings(true);
+        setMobileChat(false);
+      } else {
+        setSection(next);
+        setSearch("");
+        setMobileChat(false);
+      }
+    };
+    const ended = () => {
+      active = false;
+    };
+    element.addEventListener("touchstart", began, { passive: true });
+    element.addEventListener("touchmove", moved, { passive: false });
+    element.addEventListener("touchend", ended);
+    element.addEventListener("touchcancel", ended);
+    return () => {
+      element.removeEventListener("touchstart", began);
+      element.removeEventListener("touchmove", moved);
+      element.removeEventListener("touchend", ended);
+      element.removeEventListener("touchcancel", ended);
+    };
+  }, [mobileChat, mobileSettings, modal, person, section]);
+  // Edge-swipe right in a chat returns to the list, like a native app.
+  useEffect(() => {
+    if (!mobileChat) return;
+    const element = conversationRef.current;
+    if (!element) return;
+    let x = 0,
+      y = 0,
+      direction: "none" | "h" | "v" = "none",
+      active = false;
+    const began = (event: TouchEvent) => {
+      if (!event.touches || event.touches.length !== 1) return;
+      const touch = event.touches[0];
+      x = touch.clientX;
+      y = touch.clientY;
+      direction = "none";
+      active = x < 56;
+    };
+    const moved = (event: TouchEvent) => {
+      if (!active) return;
+      const touch = event.touches[0];
+      const dx = (touch?.clientX ?? x) - x,
+        dy = (touch?.clientY ?? y) - y;
+      if (direction === "none" && (Math.abs(dx) > 8 || Math.abs(dy) > 8))
+        direction = Math.abs(dx) > Math.abs(dy) ? "h" : "v";
+      if (direction !== "h") return;
+      if (dx > 0) event.preventDefault();
+      if (dx > 90) {
+        active = false;
+        setMobileChat(false);
+        setChatSearch(null);
+      }
+    };
+    const ended = () => {
+      active = false;
+    };
+    element.addEventListener("touchstart", began, { passive: true });
+    element.addEventListener("touchmove", moved, { passive: false });
+    element.addEventListener("touchend", ended);
+    element.addEventListener("touchcancel", ended);
+    return () => {
+      element.removeEventListener("touchstart", began);
+      element.removeEventListener("touchmove", moved);
+      element.removeEventListener("touchend", ended);
+      element.removeEventListener("touchcancel", ended);
+    };
+  }, [mobileChat]);
   // Push updates from the server. The 3.2 s poll above stays as a fallback,
   // but normally a change on one device reaches the others immediately.
   useEffect(() => {
@@ -462,7 +744,7 @@ export default function Messenger({
         )
         .catch(() => {});
     }
-  }, [activeChatId, unreadCount, ready, connected]);
+  }, [activeChatId, activeChatKind, unreadCount, ready, connected, data.me.id]);
   useEffect(() => {
     if (!callTarget && ready) {
       const c = data.calls.find(
@@ -565,7 +847,18 @@ export default function Messenger({
   const selectChat = (id: string) => {
     stopRecord(true);
     setActiveId(id);
-    setMobileChat(true);
+    const target = data.chats.find((item) => item.id === id);
+    if (target?.kind === "secret" && target.unread) {
+      const store = readSecretStore(data.me.id);
+      const local = store.chats.find((item) => item.id === id);
+      if (local) {
+        local.unread = 0;
+        writeSecretStore(data.me.id, store);
+        setData((current) => mergeSecretStore(current, data.me.id));
+      }
+    }
+    if (window.matchMedia("(max-width: 760px)").matches) setMobileChat(true);
+    setMobileSettings(false);
     setModal(null);
     setPerson(null);
     setMenu(false);
@@ -575,20 +868,85 @@ export default function Messenger({
     setSection(next);
     setSearch("");
     setModal(null);
+    setMobileSettings(false);
     if (next === "saved") {
       const saved = data.chats.find((c) => c.kind === "saved");
       if (saved) selectChat(saved.id);
     } else setMobileChat(false);
   }
+  const switchTab = (tab: MobileTab) => {
+    setModal(null);
+    setPerson(null);
+    setMenu(false);
+    setMobileChat(false);
+    setChatSearch(null);
+    if (tab === "settings") {
+      setMobileSettings(true);
+      return;
+    }
+    setMobileSettings(false);
+    setSection(tab);
+    setSearch("");
+  };
+  const goTab = (delta: number) => {
+    const order: MobileTab[] = ["contacts", "calls", "chats", "settings"];
+    const current = mobileSettings
+      ? 3
+      : section === "contacts"
+        ? 0
+        : section === "calls"
+          ? 1
+          : 2;
+    switchTab(order[(current + delta + order.length) % order.length]);
+  };
+  const openSettings = () => {
+    setModal(null);
+    setPerson(null);
+    setMobileChat(false);
+    setMobileSettings(true);
+  };
   const openDirect = async (p: Person, secret = false) => {
-    const kind = secret ? "secret" : "direct";
+    if (secret) {
+      const existing = readSecretStore(data.me.id).chats.find(
+        (chat) => chat.kind === "secret" && chat.memberIds.includes(p.id),
+      );
+      if (existing) return existing.id;
+      const chatId = crypto.randomUUID(),
+        createdAt = new Date().toISOString();
+      addLocalChat(data.me.id, {
+        id: chatId,
+        name: p.name,
+        kind: "secret",
+        avatar: p.avatar,
+        description: "",
+        owner: data.me.id,
+        timerSeconds: 0,
+        pinText: "",
+        pinId: null,
+        pinned: false,
+        muted: false,
+        unread: 0,
+        memberIds: [data.me.id, p.id],
+        createdAt,
+        readAt: createdAt,
+      });
+      setData((current) => mergeSecretStore(current, data.me.id));
+      await api("secret-send", {
+        toUser: p.id,
+        kind: "invite",
+        chatId,
+      }).catch(() =>
+        notify("Не удалось отправить приглашение в секретный чат"),
+      );
+      return chatId;
+    }
     const existing = data.chats.find(
-      (c) => c.kind === kind && c.memberIds.includes(p.id),
+      (c) => c.kind === "direct" && c.memberIds.includes(p.id),
     );
-    const id =
+    return (
       existing?.id ||
-      String((await act("create-chat", { kind, people: [p.id] })).id);
-    return id;
+      String((await act("create-chat", { kind: "direct", people: [p.id] })).id)
+    );
   };
   const direct = (p: Person, secret = false) => {
     void openDirect(p, secret)
@@ -647,16 +1005,79 @@ export default function Messenger({
         );
       if (!connected && a)
         throw new Error("Для отправки файла нужно подключение к сети");
-      let text = voice ? "" : original;
       if (chat.kind === "secret") {
+        if (!peer?.publicKey)
+          throw new Error(
+            "Подождите, пока собеседник войдёт в Tract: нужен ключ его устройства.",
+          );
         await publishKey(data.me.id, data.me.publicKey);
-        text = await encrypt(
-          data.me.id,
-          peer?.publicKey || null,
-          chat.id,
-          text,
-        );
+        const plain = voice ? "" : original;
+        if (!plain) throw new Error("Введите сообщение");
+        if (oldLink?.kind === "edit") {
+          const cipher = await encrypt(
+            data.me.id,
+            peer.publicKey,
+            chat.id,
+            plain,
+          );
+          updateLocalMessage(data.me.id, oldLink.m.id, {
+            text: plain,
+            edited: true,
+          });
+          setData((current) => mergeSecretStore(current, data.me.id));
+          setLink(null);
+          setDraft("");
+          setSending(false);
+          await api("secret-send", {
+            toUser: peer.id,
+            kind: "edit",
+            chatId: chat.id,
+            messageId: oldLink.m.id,
+            text: cipher,
+          }).catch(() => notify("Изменение не доставлено"));
+          notify("Сообщение изменено");
+          return;
+        }
+        const secretId = crypto.randomUUID(),
+          secretAt = new Date().toISOString(),
+          cipher = await encrypt(
+            data.me.id,
+            peer.publicKey,
+            chat.id,
+            plain,
+          );
+        addLocalMessage(data.me.id, {
+          id: secretId,
+          chatId: chat.id,
+          senderId: data.me.id,
+          text: plain,
+          type: "text",
+          media: null,
+          fileName: null,
+          duration: 0,
+          replyTo: oldLink?.m.id || null,
+          encrypted: false,
+          edited: false,
+          reactions: {},
+          createdAt: secretAt,
+          local: true,
+        });
+        setData((current) => mergeSecretStore(current, data.me.id));
+        setDraft("");
+        setLink(null);
+        setAttachment(null);
+        setChatSearch(null);
+        scrollDown();
+        await api("secret-send", {
+          toUser: peer.id,
+          kind: "message",
+          chatId: chat.id,
+          messageId: secretId,
+          text: cipher,
+        }).catch(() => notify("Сообщение не доставлено — попробуйте ещё раз"));
+        return;
       }
+      let text = voice ? "" : original;
       if (oldLink?.kind === "edit") {
         await act("edit-message", { id: oldLink.m.id, text });
         setLink(null);
@@ -687,7 +1108,7 @@ export default function Messenger({
         fileName: a?.fileName || null,
         duration: a?.duration || 0,
         replyTo: oldLink?.m.id || null,
-        encrypted: chat.kind === "secret",
+        encrypted: false,
         edited: false,
         reactions: {},
         createdAt,
@@ -861,17 +1282,33 @@ export default function Messenger({
       setDraft(text);
       inputRef.current?.focus();
     },
-    remove: (m) =>
+    remove: (m) => {
+      if (m.local) {
+        removeLocalMessage(data.me.id, m.id);
+        setData((current) => mergeSecretStore(current, data.me.id));
+        if (peer)
+          void api("secret-send", {
+            toUser: peer.id,
+            kind: "delete",
+            chatId: m.chatId,
+            messageId: m.id,
+          }).catch(() => {});
+        notify("Сообщение удалено");
+        return;
+      }
       ask({
-        title: "Удалить сообщение?",
+        title: m.type === "text" ? "Удалить сообщение?" : "Удалить файл?",
         description:
-          "Сообщение будет удалено у всех участников чата. Это действие нельзя отменить.",
-        label: "Удалить сообщение",
+          m.type === "text"
+            ? "Сообщение будет удалено у всех участников чата. Это действие нельзя отменить."
+            : "Файл будет удалён у всех участников. Копий на сервере нет — он останется только у тех, кто уже успел его скачать.",
+        label: m.type === "text" ? "Удалить сообщение" : "Удалить файл",
         run: async () => {
           await act("delete-message", { id: m.id });
           notify("Сообщение удалено");
         },
-      }),
+      });
+    },
     save: (m) => doAct("save-message", { id: m.id }, "Сообщение в избранном"),
     pin: (m) => {
       setHiddenPins((x) => x.filter((id) => id !== activeId));
@@ -887,6 +1324,16 @@ export default function Messenger({
             ? ids.filter((x) => x !== data.me.id)
             : [...ids, data.me.id],
         };
+      if (m.local) {
+        updateLocalMessage(data.me.id, m.id, { reactions });
+        setData((d) => ({
+          ...d,
+          messages: d.messages.map((x) =>
+            x.id === m.id ? { ...x, reactions } : x,
+          ),
+        }));
+        return;
+      }
       setData((d) => ({
         ...d,
         messages: d.messages.map((x) =>
@@ -921,6 +1368,28 @@ export default function Messenger({
   };
   const deleteChat = () => {
     if (!chat) return;
+    if (chat.kind === "secret") {
+      ask({
+        title: "Удалить секретный чат?",
+        description:
+          "Он исчезнет на этом устройстве и у собеседника. Копий на сервере нет.",
+        label: "Удалить чат",
+        run: async () => {
+          const peerId = chat.memberIds.find((id) => id !== data.me.id);
+          if (peerId)
+            void api("secret-send", {
+              toUser: peerId,
+              kind: "chat-delete",
+              chatId: chat.id,
+            }).catch(() => {});
+          removeLocalChat(data.me.id, chat.id);
+          setData((current) => mergeSecretStore(current, data.me.id));
+          setMobileChat(false);
+          notify("Секретный чат удалён");
+        },
+      });
+      return;
+    }
     ask({
       title: chat.owner === data.me.id ? "Удалить чат?" : "Покинуть чат?",
       description:
@@ -948,13 +1417,15 @@ export default function Messenger({
             : "был(а) недавно";
   return (
     <main
-      className={`messenger ${mobileChat ? "mobile-conversation" : ""} ${data.me.preferences.compact ? "compact" : ""}`}
+      className={`messenger ${mobileChat ? "mobile-conversation" : ""} ${
+        data.me.preferences.animations === false ? "no-motion" : ""
+      }`}
     >
       <Rail
         me={data.me}
         section={section}
         setSection={navigate}
-        onSettings={() => setModal("settings")}
+        onSettings={openSettings}
         onAdmin={() => setModal("admin")}
       />
       <Sidebar
@@ -969,14 +1440,20 @@ export default function Messenger({
           } else setModal("new");
         }}
         onPerson={setPerson}
+        onContact={direct}
         onCall={callFromLog}
         connected={connected}
         search={search}
         setSearch={setSearch}
         searchRef={searchRef}
-        onSettings={() => setModal("settings")}
+        onSettings={openSettings}
+        rootRef={sidebarRef}
       />
-      <section className="conversation" aria-label="Переписка">
+      <section
+        className="conversation"
+        aria-label="Переписка"
+        ref={conversationRef}
+      >
         {chat ? (
           <>
             <header className="conversation-header">
@@ -988,7 +1465,11 @@ export default function Messenger({
               />
               <button
                 className="chat-identity"
-                onClick={() => setModal("info")}
+                onClick={() => {
+                  if (peer && (chat.kind === "direct" || chat.kind === "secret"))
+                    setPerson(peer);
+                  else setModal("info");
+                }}
               >
                 <Avatar src={chat.avatar} name={chat.name} size={43} />
                 <span>
@@ -1064,22 +1545,28 @@ export default function Messenger({
                           <Info />
                           Информация о чате
                         </button>
-                        <button
-                          onClick={() => doAct("chat-pin", { chatId: chat.id })}
-                        >
-                          <Pin />
-                          {chat.pinned ? "Открепить чат" : "Закрепить чат"}
-                        </button>
-                        <button
-                          onClick={() =>
-                            doAct("chat-mute", { chatId: chat.id })
-                          }
-                        >
-                          {chat.muted ? <Bell /> : <BellOff />}
-                          {chat.muted
-                            ? "Включить уведомления"
-                            : "Отключить уведомления"}
-                        </button>
+                        {chat.kind !== "secret" && (
+                          <>
+                            <button
+                              onClick={() =>
+                                doAct("chat-pin", { chatId: chat.id })
+                              }
+                            >
+                              <Pin />
+                              {chat.pinned ? "Открепить чат" : "Закрепить чат"}
+                            </button>
+                            <button
+                              onClick={() =>
+                                doAct("chat-mute", { chatId: chat.id })
+                              }
+                            >
+                              {chat.muted ? <Bell /> : <BellOff />}
+                              {chat.muted
+                                ? "Включить уведомления"
+                                : "Отключить уведомления"}
+                            </button>
+                          </>
+                        )}
                         {hiddenPins.includes(chat.id) && (
                           <button
                             onClick={() => {
@@ -1117,6 +1604,26 @@ export default function Messenger({
                   )}
                 </div>
               </div>
+              {chat.kind !== "saved" && (
+                <button
+                  className="header-avatar"
+                  aria-label="Профиль"
+                  onClick={() => {
+                    if (
+                      peer &&
+                      (chat.kind === "direct" || chat.kind === "secret")
+                    )
+                      setPerson(peer);
+                    else setModal("info");
+                  }}
+                >
+                  <Avatar
+                    src={peer?.avatar || chat.avatar}
+                    name={chat.name}
+                    size={36}
+                  />
+                </button>
+              )}
             </header>
             {chatSearch !== null ? (
               <div className="in-chat-search">
@@ -1168,12 +1675,7 @@ export default function Messenger({
                 </button>
               </div>
             )}
-            <div
-              className={
-                "chat-canvas " +
-                (data.me.preferences.wallpaper === false ? "plain" : "")
-              }
-            >
+            <div className="chat-canvas">
               <div
                 className="thread-scroll"
                 ref={threadRef}
@@ -1417,9 +1919,7 @@ export default function Messenger({
                           if (
                             e.key === "Enter" &&
                             !e.shiftKey &&
-                            !e.nativeEvent.isComposing &&
-                            (data.me.preferences.enterSend !== false ||
-                              e.ctrlKey)
+                            !e.nativeEvent.isComposing
                           ) {
                             e.preventDefault();
                             void send();
@@ -1588,26 +2088,6 @@ export default function Messenger({
           }}
         />
       )}
-      {modal === "settings" && (
-        <Settings
-          data={data}
-          action={act}
-          onClose={() => setModal(null)}
-          onAdmin={() => setModal("admin")}
-          notify={notify}
-          install={install}
-          onLogout={() => {
-            setModal(null);
-            ask({
-              title: "Выйти из аккаунта?",
-              description:
-                "Вы выйдете из аккаунта на этом устройстве. Чтобы продолжить общение, войдите по номеру телефона и паролю.",
-              label: "Выйти",
-              run: logoutNow,
-            });
-          }}
-        />
-      )}
       {modal === "admin" && data.me.role === "admin" && (
         <Admin
           data={data}
@@ -1695,48 +2175,71 @@ export default function Messenger({
           kicker="КОНТАКТЫ"
           onClose={() => setPerson(null)}
         >
-          <div className="dialog-body">
-            <div className="info-profile">
+          <div className="dialog-body tg-profile">
+            <div className="tg-profile-head">
               <Avatar
                 name={person.name}
                 src={person.avatar}
-                size={82}
+                size={112}
                 online={person.online}
               />
-              <h3>{person.name}</h3>
-              {person.handle && (
-                <span className="handle-tag">@{person.handle}</span>
-              )}
-              <span>{person.online ? "в сети" : "был(а) недавно"}</span>
+              <h2>{person.name}</h2>
+              <p>{person.online ? "в сети" : "был(а) недавно"}</p>
             </div>
-            <p className="person-bio">{person.bio || "Пользователь Tract"}</p>
-            {person.phone && (
-              <p className="person-phone">
-                <Phone size={15} />
-                {person.phone}
-              </p>
-            )}
-            <div className="profile-action-grid">
-              <button onClick={() => direct(person)}>
-                <MessageCircle />
-                Написать
+            <div className="tg-profile-actions">
+              <button
+                onClick={() => {
+                  setPerson(null);
+                  void callPerson(person, false);
+                }}
+              >
+                <span>
+                  <Phone size={19} />
+                </span>
+                Звонок
               </button>
-              <button onClick={() => callPerson(person, false)}>
-                <Phone />
-                Позвонить
-              </button>
-              <button onClick={() => callPerson(person, true)}>
-                <Video />
+              <button
+                onClick={() => {
+                  setPerson(null);
+                  void callPerson(person, true);
+                }}
+              >
+                <span>
+                  <Video size={19} />
+                </span>
                 Видео
               </button>
+              <button onClick={() => direct(person)}>
+                <span>
+                  <MessageCircle size={19} />
+                </span>
+                Написать
+              </button>
+              <button onClick={() => direct(person, true)}>
+                <span>
+                  <LockKeyhole size={19} />
+                </span>
+                Секретно
+              </button>
             </div>
-            <button
-              className="secondary-btn full"
-              onClick={() => direct(person, true)}
-            >
-              <LockKeyhole size={15} />
-              Открыть секретный чат
-            </button>
+            <div className="tg-profile-card">
+              {person.phone && (
+                <div className="tg-profile-row">
+                  <small>мобильный</small>
+                  <strong>{person.phone}</strong>
+                </div>
+              )}
+              {person.handle && (
+                <div className="tg-profile-row">
+                  <small>имя пользователя</small>
+                  <strong>@{person.handle}</strong>
+                </div>
+              )}
+              <div className="tg-profile-row">
+                <small>о себе</small>
+                <p>{person.bio || "Пользователь Tract"}</p>
+              </div>
+            </div>
           </div>
         </Dialog>
       )}
@@ -1860,6 +2363,36 @@ export default function Messenger({
             setCallTarget(null);
             void sync().catch(() => {});
           }}
+        />
+      )}
+      {mobileSettings && (
+        <MobileSettings
+          data={data}
+          action={act}
+          onClose={() => setMobileSettings(false)}
+          onAdmin={() => setModal("admin")}
+          notify={notify}
+          install={install}
+          onTabSwipe={goTab}
+          onLogout={() => void logoutNow()}
+        />
+      )}
+      {!mobileChat && (
+        <MobileTabs
+          active={
+            mobileSettings
+              ? "settings"
+              : section === "calls"
+                ? "calls"
+                : section === "contacts"
+                  ? "contacts"
+                  : "chats"
+          }
+          unread={data.chats.reduce(
+            (count, c) => count + (c.kind === "saved" ? 0 : c.unread || 0),
+            0,
+          )}
+          onSelect={switchTab}
         />
       )}
       {toast && (

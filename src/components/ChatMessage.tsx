@@ -1,12 +1,12 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
+import gsap from "gsap";
 import {
   CheckCheck,
   Check,
   Clock3,
   Play,
   Pause,
-  MoreHorizontal,
   Reply,
   Bookmark,
   Pin,
@@ -18,6 +18,7 @@ import {
   AlignLeft,
   LockKeyhole,
   Copy,
+  ChevronDown,
 } from "lucide-react";
 import type { Message, Person } from "@/lib/types";
 import { time } from "@/lib/types";
@@ -155,12 +156,28 @@ export default function ChatMessage({
 }) {
   const own = m.senderId === meId,
     [menu, setMenu] = useState(false),
+    [more, setMore] = useState(false),
     [decoded, setDecoded] = useState<{
       id: string;
       text: string;
       failed: boolean;
     } | null>(null);
-  const menuRef = useRef<HTMLDivElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null),
+    barRef = useRef<HTMLDivElement>(null),
+    previewRef = useRef<HTMLDivElement>(null),
+    actionsRef = useRef<HTMLDivElement>(null),
+    press = useRef<number | undefined>(undefined);
+  const beginPress = () => {
+    window.clearTimeout(press.current);
+    press.current = window.setTimeout(() => {
+      setMenu(true);
+      navigator.vibrate?.(15);
+    }, 420);
+  };
+  const endPress = () => {
+    window.clearTimeout(press.current);
+    press.current = undefined;
+  };
   useEffect(() => {
     if (!m.encrypted) return;
     let active = true;
@@ -185,6 +202,32 @@ export default function ChatMessage({
     : decoded?.id === m.id
       ? decoded.text
       : "Расшифровка…";
+  useEffect(() => {
+    if (!menu || window.matchMedia("(prefers-reduced-motion: reduce)").matches)
+      return;
+    const timeline = gsap.timeline();
+    timeline
+      .fromTo(
+        barRef.current,
+        { autoAlpha: 0, y: -12, scale: 0.97 },
+        { autoAlpha: 1, y: 0, scale: 1, duration: 0.22, ease: "power2.out" },
+      )
+      .fromTo(
+        previewRef.current,
+        { autoAlpha: 0, y: 10 },
+        { autoAlpha: 1, y: 0, duration: 0.2, ease: "power2.out" },
+        "-=0.1",
+      )
+      .fromTo(
+        actionsRef.current,
+        { autoAlpha: 0, y: 18 },
+        { autoAlpha: 1, y: 0, duration: 0.24, ease: "power2.out" },
+        "-=0.12",
+      );
+    return () => {
+      timeline.kill();
+    };
+  }, [menu]);
   useEffect(() => {
     if (!menu) return;
     const close = (e: MouseEvent) => {
@@ -224,6 +267,10 @@ export default function ChatMessage({
           e.preventDefault();
           setMenu(!menu);
         }}
+        onTouchStart={beginPress}
+        onTouchMove={endPress}
+        onTouchEnd={endPress}
+        onTouchCancel={endPress}
       >
         {!own && group && (
           <div
@@ -332,26 +379,47 @@ export default function ChatMessage({
           </span>
         </div>
         <div ref={menuRef} className={"bubble-tools " + (menu ? "open" : "")}>
-          <button
-            aria-label="Действия с сообщением"
-            title="Действия с сообщением"
-            className="bubble-menu-trigger"
-            onClick={() => setMenu(!menu)}
-          >
-            <MoreHorizontal size={17} />
-          </button>
           {menu && (
-            <div className="context-menu message-context">
-              <div className="reaction-picker">
-                {["👍", "❤️", "🔥", "😍", "🎉", "👏"].map((e) => (
-                  <button
-                    key={e}
-                    onClick={() => select(() => actions.react(m, e))}
-                  >
-                    {e}
-                  </button>
-                ))}
+            <>
+              <button
+                className="message-scrim"
+                aria-label="Закрыть меню"
+                onClick={() => setMenu(false)}
+              />
+              <div
+                ref={barRef}
+                className={"reaction-bar " + (more ? "expanded" : "")}
+              >
+                <div className="reaction-scroll">
+                  {["👍", "❤️", "🔥", "😍", "🎉", "👏", "😂", "😮", "😢", "🙏", "💯", "🤝"].map((e) => (
+                    <button
+                      key={e}
+                      onClick={() => select(() => actions.react(m, e))}
+                    >
+                      {e}
+                    </button>
+                  ))}
+                </div>
+                <button
+                  className={"reaction-more " + (more ? "open" : "")}
+                  aria-label="Ещё реакции"
+                  onClick={() => setMore(!more)}
+                >
+                  <ChevronDown size={18} />
+                </button>
               </div>
+              <div className="message-preview" ref={previewRef}>
+                {m.type === "photo" && m.media ? (
+                  <img src={m.media} alt={m.fileName || "Фотография"} />
+                ) : m.type === "voice" ? (
+                  <p>Голосовое сообщение · {formatDuration(m.duration)}</p>
+                ) : m.type === "file" ? (
+                  <p>{m.fileName || "Файл"}</p>
+                ) : (
+                  <p>{text.length > 280 ? text.slice(0, 280) + "…" : text}</p>
+                )}
+              </div>
+              <div className="message-actions" ref={actionsRef}>
               <button onClick={() => select(() => actions.reply(m, text))}>
                 <Reply />
                 Ответить
@@ -375,21 +443,23 @@ export default function ChatMessage({
                   Копировать
                 </button>
               )}
-              {!m.encrypted && (
+              {!m.encrypted && !m.local && (
                 <button onClick={() => select(() => actions.save(m))}>
                   <Bookmark />В избранное
                 </button>
               )}
-              {!m.encrypted && (
+              {!m.encrypted && !m.local && (
                 <button onClick={() => select(() => actions.forward(m))}>
                   <Forward />
                   Переслать
                 </button>
               )}
-              <button onClick={() => select(() => actions.pin(m))}>
-                <Pin />
-                Закрепить
-              </button>
+              {!m.local && (
+                <button onClick={() => select(() => actions.pin(m))}>
+                  <Pin />
+                  Закрепить
+                </button>
+              )}
               {own && m.type === "text" && (
                 <button onClick={() => select(() => actions.edit(m, text))}>
                   <Pencil />
@@ -405,7 +475,8 @@ export default function ChatMessage({
                   Удалить
                 </button>
               )}
-            </div>
+              </div>
+            </>
           )}
         </div>
       </div>

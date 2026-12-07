@@ -12,7 +12,12 @@ function hardenTouch() {
     Boolean(
       target.closest("input, textarea, select, [contenteditable='true']"),
     );
-  for (const type of ["contextmenu", "selectstart", "dragstart"] as const)
+  for (const type of [
+    "contextmenu",
+    "selectstart",
+    "dragstart",
+    "dblclick",
+  ] as const)
     document.addEventListener(
       type,
       (event) => {
@@ -20,6 +25,27 @@ function hardenTouch() {
       },
       { passive: false },
     );
+  // Pinch zoom on iOS ignores the viewport tag in some PWA builds.
+  for (const type of ["gesturestart", "gesturechange", "gestureend"] as const)
+    document.addEventListener(type, (event) => event.preventDefault(), {
+      passive: false,
+    });
+  // Unlock audio on the first touch so incoming call ringtones are allowed by
+  // the browser's autoplay policy later.
+  const unlock = () => {
+    try {
+      const audio = new AudioContext();
+      void audio.resume().catch(() => {});
+      (window as Window & { __tractAudio?: AudioContext }).__tractAudio =
+        audio;
+    } catch {
+      /* Audio is unavailable; calls fall back to vibration. */
+    }
+    window.removeEventListener("pointerdown", unlock);
+    window.removeEventListener("keydown", unlock);
+  };
+  window.addEventListener("pointerdown", unlock);
+  window.addEventListener("keydown", unlock);
 }
 
 export function startPwa(build: string) {

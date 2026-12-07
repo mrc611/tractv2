@@ -17,10 +17,12 @@ import {
   desc,
   sql,
   lte,
+  lt,
+  like,
   isNotNull,
 } from "drizzle-orm";
 import { randomBytes, createHash } from "node:crypto";
-import { cookies } from "next/headers";
+import { cookies, headers } from "next/headers";
 import { ApiError } from "./server-errors";
 import { checkPassword, hashPassword } from "./password";
 import type { Person, Snapshot } from "./types";
@@ -45,7 +47,8 @@ export function phone(v: unknown) {
     );
   return p.startsWith("+") ? p : "+" + p;
 }
-const digest = (s: string) => createHash("sha256").update(s).digest("hex");
+export const digest = (s: string) =>
+  createHash("sha256").update(s).digest("hex");
 export async function currentUser() {
   const token = (await cookies()).get("tract_session")?.value;
   if (!token) return null;
@@ -106,9 +109,11 @@ export function sessionCookiePolicy(request: Request): SessionCookiePolicy {
 
 export async function session(userId: string, policy: SessionCookiePolicy) {
   const token = randomBytes(36).toString("base64url");
+  const agent = ((await headers()).get("user-agent") || "").slice(0, 200);
   await db.insert(sessions).values({
     token: digest(token),
     userId,
+    agent,
     expires: new Date(Date.now() + 30 * 86400000),
   });
   (await cookies()).set("tract_session", token, {
@@ -205,6 +210,18 @@ export async function snapshot(u: DbUser): Promise<Snapshot> {
           lte(messages.expiresAt, new Date()),
         ),
       );
+  // Media is a temporary relay: after an hour the server copy is gone and
+  // only devices that downloaded it keep a copy in their local cache.
+  await db
+    .update(messages)
+    .set({ media: sql`concat('/api/media/', ${messages.id})` })
+    .where(
+      and(
+        isNotNull(messages.media),
+        like(messages.media, "data:%"),
+        lt(messages.createdAt, new Date(Date.now() - 60 * 60000)),
+      ),
+    );
   const [allMembers, allMessages, log] = await Promise.all([
     ids.length
       ? db.select().from(members).where(inArray(members.chatId, ids))
@@ -285,7 +302,10 @@ export async function snapshot(u: DbUser): Promise<Snapshot> {
     .map((p) => ({
       ...publicUser(
         p,
-        p.id === u.id || (u.role === "admin" && p.workspace === u.workspace),
+        p.id === u.id ||
+          (u.role === "admin" &&
+            p.workspace === u.workspace &&
+            !p.preferences.hidePhone),
       ),
       workspaceMember: p.workspace === u.workspace,
     }));

@@ -15,19 +15,19 @@ export default function manifest(): MetadataRoute.Manifest {
     categories: ["social", "communication", "productivity"],
     icons: [
       {
-        src: "/icon-192.png",
+        src: "/icon-192-v2.png",
         sizes: "192x192",
         type: "image/png",
         purpose: "any",
       },
       {
-        src: "/icon-512.png",
+        src: "/icon-512-v2.png",
         sizes: "512x512",
         type: "image/png",
         purpose: "any",
       },
       {
-        src: "/icon-maskable.png",
+        src: "/icon-maskable-v2.png",
         sizes: "512x512",
         type: "image/png",
         purpose: "maskable",
@@ -37,12 +37,12 @@ export default function manifest(): MetadataRoute.Manifest {
       {
         name: "Сообщения",
         url: "/?view=chats",
-        icons: [{ src: "/icon-192.png", sizes: "192x192" }],
+        icons: [{ src: "/icon-192-v2.png", sizes: "192x192" }],
       },
       {
         name: "Избранное",
         url: "/?view=saved",
-        icons: [{ src: "/icon-192.png", sizes: "192x192" }],
+        icons: [{ src: "/icon-192-v2.png", sizes: "192x192" }],
       },
     ],
   };

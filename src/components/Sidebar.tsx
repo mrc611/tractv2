@@ -24,7 +24,6 @@ import {
   ArrowUpRight,
   UserRoundPlus,
   Plus,
-  Menu,
   Check,
   MessageCircle,
   WifiOff,
@@ -127,12 +126,14 @@ export function Sidebar({
   onSelect,
   onNew,
   onPerson,
+  onContact,
   onCall,
   connected,
   search,
   setSearch,
   searchRef,
   onSettings,
+  rootRef,
 }: {
   data: Snapshot;
   section: Section;
@@ -140,12 +141,14 @@ export function Sidebar({
   onSelect: (id: string) => void;
   onNew: () => void;
   onPerson: (p: Person) => void;
+  onContact: (p: Person) => void;
   onCall: (c: Call) => void;
   connected: boolean;
   search: string;
   setSearch: (s: string) => void;
   searchRef: React.RefObject<HTMLInputElement | null>;
   onSettings: () => void;
+  rootRef?: React.RefObject<HTMLElement | null>;
 }) {
   const [filter, setFilter] = useState("all"),
     [more, setMore] = useState(false),
@@ -162,6 +165,26 @@ export function Sidebar({
     [data.people],
   );
   const q = search.toLowerCase().trim();
+  const contactList = data.people
+    .filter((p) => p.id !== data.me.id && p.name.toLowerCase().includes(q))
+    .sort((a, b) => a.name.localeCompare(b.name, "ru"));
+  const contactGroups = new Map<string, Person[]>();
+  for (const person of contactList) {
+    const first = person.name.trim().charAt(0).toUpperCase(),
+      letter = /[A-ZА-ЯЁ]/.test(first) ? first : "#";
+    const group = contactGroups.get(letter);
+    if (group) group.push(person);
+    else contactGroups.set(letter, [person]);
+  }
+  const contactLetters = [...contactGroups.keys()].sort((a, b) =>
+    a.localeCompare(b, "ru"),
+  );
+  const listRef = useRef<HTMLDivElement>(null);
+  const jumpToLetter = (letter: string) => {
+    listRef.current
+      ?.querySelector(`[data-letter="${letter}"]`)
+      ?.scrollIntoView({ block: "start" });
+  };
   const filtered = data.chats
     .filter(
       (c) =>
@@ -270,7 +293,7 @@ export function Sidebar({
     </div>
   );
   return (
-    <aside className="sidebar">
+    <aside className="sidebar" ref={rootRef}>
       <div className="sidebar-top">
         <div className="sidebar-heading">
           <h1>
@@ -397,11 +420,12 @@ export function Sidebar({
           </div>
         ) : (
           <div className="contacts-total">
-            {data.people.length - 1} контактов в Tract
+            {data.people.filter((p) => p.id !== data.me.id).length} контактов в
+            Tract
           </div>
         )}
       </div>
-      <div className="sidebar-scroll">
+      <div className="sidebar-scroll" ref={listRef}>
         {mode === "chats" ? (
           <>
             {filtered.some((c) => c.pinned) && (
@@ -443,48 +467,59 @@ export function Sidebar({
             )}
           </>
         ) : mode === "contacts" ? (
-          <>
-            {sectionLabel("Ваши контакты")}
-            {data.people
-              .filter(
-                (p) => p.id !== data.me.id && p.name.toLowerCase().includes(q),
-              )
-              .sort((a, b) => a.name.localeCompare(b.name, "ru"))
-              .map((p) => (
-                <button
-                  className="person-row contact"
-                  key={p.id}
-                  onClick={() => onPerson(p)}
-                >
-                  <Avatar
-                    name={p.name}
-                    src={p.avatar}
-                    online={p.online}
-                    size={44}
-                  />
-                  <span className="row-copy">
-                    <strong>{p.name}</strong>
-                    <small className={p.online ? "online-text" : ""}>
-                      {p.handle
-                        ? "@" + p.handle
-                        : p.online
-                          ? "в сети"
-                          : "был(а) недавно"}
-                    </small>
-                  </span>
-                  <ChevronRight size={14} />
-                </button>
-              ))}
-            {!data.people.filter(
-              (p) => p.id !== data.me.id && p.name.toLowerCase().includes(q),
-            ).length && (
+          <div className="contacts-view">
+            <button className="invite-row" onClick={onNew}>
+              <span className="invite-icon">
+                <UserRoundPlus size={21} />
+              </span>
+              <span>Пригласить</span>
+            </button>
+            {contactLetters.map((letter) => (
+              <div key={letter} data-letter={letter}>
+                <div className="contact-letter">{letter}</div>
+                {contactGroups.get(letter)!.map((p) => (
+                  <button
+                    className="person-row contact"
+                    key={p.id}
+                    onClick={() => onContact(p)}
+                  >
+                    <Avatar
+                      name={p.name}
+                      src={p.avatar}
+                      online={p.online}
+                      size={54}
+                    />
+                    <span className="row-copy">
+                      <strong>{p.name}</strong>
+                      <small className={p.online ? "online-text" : ""}>
+                        {p.online ? "в сети" : "был(а) недавно"}
+                      </small>
+                    </span>
+                  </button>
+                ))}
+              </div>
+            ))}
+            {!contactList.length && (
               <Empty
                 icon={UsersRound}
                 title="Нет контактов"
-                text="Найдите собеседника по номеру телефона."
+                text="Найдите собеседника по @ID или номеру телефона."
               />
             )}
-          </>
+            {contactLetters.length > 1 && (
+              <div className="contact-index" aria-hidden="true">
+                {contactLetters.map((letter) => (
+                  <button
+                    key={letter}
+                    onClick={() => jumpToLetter(letter)}
+                    tabIndex={-1}
+                  >
+                    {letter}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
         ) : (
           <>
             {sectionLabel("Недавние звонки")}
@@ -512,7 +547,9 @@ export function Sidebar({
                       size={43}
                     />
                     <span className="row-copy">
-                      <strong>{p?.name || "Пользователь"}</strong>
+                      <strong className={c.status === "missed" ? "missed" : ""}>
+                        {p?.name || "Пользователь"}
+                      </strong>
                       <small className={c.status === "missed" ? "missed" : ""}>
                         {c.caller === data.me.id ? (
                           <ArrowUpRight size={12} />
@@ -520,16 +557,29 @@ export function Sidebar({
                           <ArrowDownLeft size={12} />
                         )}{" "}
                         {c.status === "missed"
-                          ? "Без ответа"
+                          ? "Пропущенный"
                           : c.status === "declined"
                             ? "Отклонён"
                             : c.duration
-                              ? formatDuration(c.duration)
-                              : "Вызов"}{" "}
-                        · {time(c.createdAt)}
+                              ? `${c.caller === data.me.id ? "Исходящий" : "Входящий"} (${formatDuration(c.duration)})`
+                              : c.caller === data.me.id
+                                ? "Исходящий"
+                                : "Входящий"}
                       </small>
                     </span>
-                    {c.video ? <Video size={17} /> : <Phone size={16} />}
+                    <span className="call-side">
+                      <span className="call-date">
+                        {new Date(c.createdAt).toDateString() ===
+                        new Date().toDateString()
+                          ? time(c.createdAt)
+                          : new Date(c.createdAt).toLocaleDateString("ru-RU", {
+                              day: "2-digit",
+                              month: "2-digit",
+                            })}
+                      </span>
+                      <i className="call-info">i</i>
+                    </span>
+                    {c.video && <Video size={14} className="call-video" />}
                   </button>
                 );
               })}

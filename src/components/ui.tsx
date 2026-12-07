@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useId, useRef, type ReactNode } from "react";
+import { useScreenHistory } from "@/lib/nav";
 import {
   X,
   Search,
@@ -13,27 +14,7 @@ import {
 export function Brand({ small = false }: { small?: boolean }) {
   return (
     <div className={"brand " + (small ? "small" : "")} aria-label="Tract">
-      <svg viewBox="0 0 48 48" fill="none" aria-hidden="true">
-        <defs>
-          <linearGradient
-            id="brandg"
-            x1="3"
-            y1="0"
-            x2="46"
-            y2="48"
-            gradientUnits="userSpaceOnUse"
-          >
-            <stop stopColor="#84caff" />
-            <stop offset="1" stopColor="#4687ed" />
-          </linearGradient>
-        </defs>
-        <rect x="1" y="1" width="46" height="46" rx="14" fill="url(#brandg)" />
-        <path
-          d="M10 22.9 37 11.7a1 1 0 0 1 1.3 1.1l-5.4 24a1.2 1.2 0 0 1-1.9.7l-8.1-6.4-4.6 4.1.8-9.5L31 17.4l-15.4 7.8-5.2-.9c-.9-.2-1-1.2-.4-1.4Z"
-          fill="white"
-        />
-        <path d="m19.1 25.7-.8 9.5 4.6-4.1-2.7-2.1L31 17.4Z" fill="#c9e7ff" />
-      </svg>
+      <img src="/icon-192-v2.png" alt="" width={48} height={48} draggable={false} />
     </div>
   );
 }
@@ -175,6 +156,7 @@ export function Dialog({
   const id = useId(),
     ref = useRef<HTMLDivElement>(null),
     close = useRef(onClose);
+  useScreenHistory(true, onClose);
   useEffect(() => {
     close.current = onClose;
   }, [onClose]);

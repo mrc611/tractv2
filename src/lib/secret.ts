@@ -46,6 +46,69 @@ function identity(id: string): Promise<CryptoKeyPair> {
     );
   return ids.get(id)!;
 }
+export async function localPublicKey(id: string): Promise<string | null> {
+  if (!window.indexedDB) return null;
+  return new Promise<string | null>((resolve) => {
+    const request = indexedDB.open("tract-device-keys", 1);
+    request.onupgradeneeded = () =>
+      request.result.createObjectStore("identities");
+    request.onsuccess = () => {
+      const database = request.result;
+      if (!database.objectStoreNames.contains("identities")) {
+        database.close();
+        resolve(null);
+        return;
+      }
+      const read = database
+        .transaction("identities")
+        .objectStore("identities")
+        .get(id);
+      read.onsuccess = async () => {
+        const pair = read.result as CryptoKeyPair | undefined;
+        database.close();
+        if (!pair?.publicKey) {
+          resolve(null);
+          return;
+        }
+        resolve(b64(await crypto.subtle.exportKey("raw", pair.publicKey)));
+      };
+      read.onerror = () => {
+        database.close();
+        resolve(null);
+      };
+    };
+    request.onerror = () => resolve(null);
+  });
+}
+export async function hasDeviceIdentity(id: string) {
+  if (!window.indexedDB) return false;
+  return new Promise<boolean>((resolve) => {
+    const request = indexedDB.open("tract-device-keys", 1);
+    request.onupgradeneeded = () =>
+      request.result.createObjectStore("identities");
+    request.onsuccess = () => {
+      const database = request.result;
+      if (!database.objectStoreNames.contains("identities")) {
+        database.close();
+        resolve(false);
+        return;
+      }
+      const read = database
+        .transaction("identities")
+        .objectStore("identities")
+        .get(id);
+      read.onsuccess = () => {
+        database.close();
+        resolve(Boolean(read.result));
+      };
+      read.onerror = () => {
+        database.close();
+        resolve(false);
+      };
+    };
+    request.onerror = () => resolve(false);
+  });
+}
 export async function publishKey(id: string, existing: string | null) {
   const pair = await identity(id),
     key = b64(await crypto.subtle.exportKey("raw", pair.publicKey));

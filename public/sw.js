@@ -1,13 +1,12 @@
 // Cache static assets only: never persist authenticated HTML, private APIs or message attachments.
-const CACHE = "tract-shell-v8";
+const CACHE = "tract-shell-v11";
 const PUBLIC_ASSETS = [
   "/offline.html",
-  "/icon.svg",
-  "/icon-192.png",
-  "/icon-512.png",
-  "/icon-maskable.png",
-  "/apple-touch-icon.png",
-  "/topography.svg",
+  "/icon-v2.svg",
+  "/icon-192-v2.png",
+  "/icon-512-v2.png",
+  "/icon-maskable-v2.png",
+  "/apple-touch-icon-v2.png",
   "/fonts/inter-regular.woff2",
   "/fonts/inter-medium.woff2",
   "/fonts/inter-semibold.woff2",
@@ -78,12 +77,33 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
+  // Media lives on the device after the first download. The server only
+  // relays it until every chat member has a copy.
+  if (url.pathname.startsWith("/api/media/")) {
+    event.respondWith(
+      (async () => {
+        const cache = await caches.open("tract-media-v1");
+        const cached = await cache.match(request.url);
+        if (cached) return cached;
+        const response = await fetch(request);
+        if (response.status === 200)
+          await cache.put(request.url, response.clone());
+        else if (response.status === 206)
+          fetch(request.url)
+            .then((full) => {
+              if (full.ok) return cache.put(request.url, full);
+            })
+            .catch(() => {});
+        return response;
+      })(),
+    );
+    return;
+  }
   if (url.pathname.startsWith("/api/") || url.pathname.includes("_rsc")) return;
   if (
     url.pathname.startsWith("/_next/static/") ||
     url.pathname.startsWith("/fonts/") ||
     url.pathname === "/offline.html" ||
-    url.pathname === "/topography.svg" ||
     /\.(svg|png|webmanifest)$/.test(url.pathname)
   ) {
     event.respondWith(
@@ -117,8 +137,8 @@ self.addEventListener("push", (event) => {
         return;
       await self.registration.showNotification(message.title, {
         body: message.body,
-        icon: "/icon-192.png",
-        badge: "/icon-192.png",
+        icon: "/icon-192-v2.png",
+        badge: "/icon-192-v2.png",
         tag: message.chatId || "tract",
         data: { chatId: message.chatId },
       });

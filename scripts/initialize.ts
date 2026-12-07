@@ -59,6 +59,10 @@ async function main() {
 
     // Fold accounts created by older per-demo workspaces into the real
     // installation workspace, and discard their bundled sample avatars.
+    // Secret chats must never live on the server. Remove any legacy rows left
+    // by the old implementation; new secret chats are device-to-device only.
+    await tx.delete(chats).where(eq(chats.kind, "secret"));
+
     const workspace = process.env.TRACT_WORKSPACE_ID?.trim() || "tract-main";
     await tx.update(users).set({
       workspace,

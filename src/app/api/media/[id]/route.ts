@@ -1,6 +1,34 @@
 import { spawn } from "node:child_process";
+import { eq, sql } from "drizzle-orm";
+import { db } from "@/db";
+import { mediaDeliveries, members, messages } from "@/db/schema";
 import { currentUser, messageAccess, ApiError } from "@/lib/server";
 export const dynamic = "force-dynamic";
+
+// Server copies are temporary: once every chat member has fetched the file,
+// only the devices keep it.
+async function markDelivered(
+  message: { id: string; chatId: string },
+  userId: string,
+) {
+  await db
+    .insert(mediaDeliveries)
+    .values({ messageId: message.id, userId })
+    .onConflictDoNothing();
+  const [total] = await db
+    .select({ value: sql<number>`count(*)::int` })
+    .from(members)
+    .where(eq(members.chatId, message.chatId));
+  const [done] = await db
+    .select({ value: sql<number>`count(*)::int` })
+    .from(mediaDeliveries)
+    .where(eq(mediaDeliveries.messageId, message.id));
+  if (done.value >= total.value)
+    await db
+      .update(messages)
+      .set({ media: "/api/media/" + message.id })
+      .where(eq(messages.id, message.id));
+}
 
 // Audio containers that Safari, Chrome and Android can play natively. Anything
 // else (WebM/Opus from Chrome or Android, Ogg/Opus, …) is converted to MP3 so a
@@ -168,6 +196,7 @@ export async function GET(
     if (split < 0) return new Response(null, { status: 404 });
     const mime = m.media.slice(5, split).split(";")[0].trim().toLowerCase(),
       bytes = Buffer.from(m.media.slice(split + 1), "base64");
+    await markDelivered(m, u.id).catch(() => {});
     if (m.type === "voice") {
       const direct = DIRECT_AUDIO.test(mime) || !(await hasFfmpeg());
       if (direct)

@@ -36,11 +36,13 @@
         width: 56px;
         height: 56px;
         border-radius: 18px;
-        background: linear-gradient(135deg, #84caff, #4687ed);
+        overflow: hidden;
         margin-bottom: 20px;
       }
-      .mark svg {
-        width: 35px;
+      .mark img {
+        display: block;
+        width: 100%;
+        height: 100%;
       }
       .label {
         color: #91b8e6;
@@ -69,31 +71,19 @@
         font-size: 12px;
         cursor: pointer;
       }
-      .safe {
-        margin-top: 35px;
-        font-size: 10px;
-        color: #74879b;
-      }
     </style>
   </head>
   <body>
     <main>
       <span class="mark"
-        ><svg viewBox="0 0 48 48" fill="none">
-          <path
-            d="M10 22.9 37 11.7a1 1 0 0 1 1.3 1.1l-5.4 24a1.2 1.2 0 0 1-1.9.7l-8.1-6.4-4.6 4.1.8-9.5L31 17.4l-15.4 7.8-5.2-.9c-.9-.2-1-1.2-.4-1.4Z"
-            fill="white"
-          /></svg></span
-      ><span class="label">TRAcT MESSENGER</span>
+        ><img src="/icon-192-v2.png" alt="Tract" /></span
+      ><span class="label">TRACT MESSENGER</span>
       <h1>Сейчас нет соединения</h1>
       <p>
         Переписки и аккаунты остаются приватными. Восстановите связь и обновите
         страницу, чтобы продолжить общение.
       </p>
-      <button onclick="location.reload()">Попробовать снова</button
-      ><small class="safe"
-        >Личные данные не сохраняются в общий офлайн-кеш</small
-      >
+      <button onclick="location.reload()">Попробовать снова</button>
     </main>
   </body>
 </html>

@@ -49,6 +49,7 @@ export type Message = {
   reactions: Record<string, string[]>;
   createdAt: string;
   pending?: boolean;
+  local?: boolean;
 };
 export type Call = {
   id: string;

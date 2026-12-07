@@ -1,7 +1,7 @@
 import { NextRequest, after } from "next/server";
 import { vapid, subscribe, notifyChat } from "@/lib/push";
 import { publish } from "@/lib/events";
-import { randomUUID } from "node:crypto";
+import { randomUUID, randomBytes } from "node:crypto";
 import { db } from "@/db";
 import {
   users,
@@ -10,13 +10,27 @@ import {
   messages,
   calls,
   pushSubscriptions,
+  sessions,
+  mediaDeliveries,
+  secretRelay,
+  invites,
 } from "@/db/schema";
-import { eq, and, ne, inArray, or, sql } from "drizzle-orm";
+import {
+  eq,
+  and,
+  ne,
+  inArray,
+  or,
+  sql,
+  lte,
+  isNull,
+} from "drizzle-orm";
 import {
   ApiError,
   access,
   checkPassword,
   currentUser,
+  digest,
   fail,
   hashPassword,
   limit,
@@ -165,7 +179,23 @@ async function handlePost(
       return json({ ok: true });
     }
     if (action === "register") {
-      if (process.env.ALLOW_REGISTRATION === "false")
+      const inviteRaw =
+        typeof b.invite === "string" ? b.invite.trim() : "";
+      let invite: typeof invites.$inferSelect | undefined;
+      if (inviteRaw) {
+        [invite] = await db
+          .select()
+          .from(invites)
+          .where(eq(invites.token, digest(inviteRaw)))
+          .limit(1);
+        if (
+          !invite ||
+          invite.usedAt ||
+          invite.expiresAt.getTime() <= Date.now()
+        )
+          fail("Приглашение недействительно или уже использовано", 403);
+      }
+      if (process.env.ALLOW_REGISTRATION === "false" && !invite)
         fail("Самостоятельная регистрация отключена администратором", 403);
       await limit("register:" + ip, 35);
       const number = phone(b.phone),
@@ -187,20 +217,23 @@ async function handlePost(
         const userId = randomUUID();
         await tx.insert(users).values({
           id: userId,
-          workspace: process.env.TRACT_WORKSPACE_ID?.trim() || "tract-main",
+          workspace:
+            invite?.workspace ||
+            process.env.TRACT_WORKSPACE_ID?.trim() ||
+            "tract-main",
           name,
           phone: number,
           password,
           avatar: "",
           bio: "",
-          role: total.value === 0 ? "admin" : "user",
+          role: invite?.role || (total.value === 0 ? "admin" : "user"),
           demo: false,
           preferences: {
             notifications: false,
             sounds: false,
-            compact: false,
             enterSend: true,
-            wallpaper: true,
+            animations: true,
+            hidePhone: false,
           },
         });
         const savedId = randomUUID();
@@ -212,6 +245,16 @@ async function handlePost(
           owner: userId,
         });
         await tx.insert(members).values({ chatId: savedId, userId });
+        if (invite) {
+          const [claimed] = await tx
+            .update(invites)
+            .set({ usedAt: new Date(), usedBy: userId })
+            .where(
+              and(eq(invites.token, invite.token), isNull(invites.usedAt)),
+            )
+            .returning({ token: invites.token });
+          if (!claimed) fail("Приглашение уже использовано", 409);
+        }
         return userId;
       });
       await logout(cookiePolicy);
@@ -280,6 +323,35 @@ async function handlePost(
       return json({ ok: true });
     }
     const getMessage = () => messageAccess(uid, b.id);
+    if (action === "invite-create") {
+      allowAdmin();
+      await limit("invite:" + uid, 40);
+      const token = randomBytes(24).toString("base64url"),
+        expiresAt = new Date(Date.now() + 7 * 86400000);
+      await db.insert(invites).values({
+        token: digest(token),
+        workspace: me.workspace,
+        createdBy: uid,
+        role: "user",
+        expiresAt,
+      });
+      return json({ token, expiresAt: expiresAt.toISOString() });
+    }
+    if (action === "change-password") {
+      await limit("password:" + uid, 30);
+      const next = value(b.next, 128, 8);
+      if (!checkPassword(b.current, me.password))
+        fail("Текущий пароль неверен", 403);
+      await db
+        .update(users)
+        .set({ password: hashPassword(next) })
+        .where(eq(users.id, uid));
+      const current = digest(req.cookies.get("tract_session")?.value || "");
+      await db
+        .delete(sessions)
+        .where(and(eq(sessions.userId, uid), ne(sessions.token, current)));
+      return json({ ok: true });
+    }
     if (action === "profile") {
       const changes: Partial<typeof users.$inferInsert> = {};
       if (typeof b.name === "string") changes.name = value(b.name, 60, 2);
@@ -317,13 +389,9 @@ async function handlePost(
     if (action === "preferences") {
       const key = value(b.key, 24);
       if (
-        ![
-          "notifications",
-          "sounds",
-          "compact",
-          "enterSend",
-          "wallpaper",
-        ].includes(key) ||
+        !["notifications", "sounds", "hidePhone", "animations"].includes(
+          key,
+        ) ||
         typeof b.enabled !== "boolean"
       )
         fail("Неизвестная настройка");
@@ -333,6 +401,34 @@ async function handlePost(
           preferences: { ...me.preferences, [key]: b.enabled as boolean },
         })
         .where(eq(users.id, uid));
+      return json({ ok: true });
+    }
+    if (action === "sessions-list") {
+      const current = digest(req.cookies.get("tract_session")?.value || "");
+      const rows = await db
+        .select({
+          token: sessions.token,
+          agent: sessions.agent,
+          createdAt: sessions.createdAt,
+          expires: sessions.expires,
+        })
+        .from(sessions)
+        .where(eq(sessions.userId, uid));
+      return json({
+        sessions: rows
+          .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
+          .map((row) => ({
+            current: row.token === current,
+            agent: row.agent,
+            createdAt: row.createdAt.toISOString(),
+          })),
+      });
+    }
+    if (action === "sessions-end-others") {
+      const current = digest(req.cookies.get("tract_session")?.value || "");
+      await db
+        .delete(sessions)
+        .where(and(eq(sessions.userId, uid), ne(sessions.token, current)));
       return json({ ok: true });
     }
     if (action === "device-key") {
@@ -393,9 +489,104 @@ async function handlePost(
         throw new ApiError("Пользователь не найден", 404);
       return json({ person: publicUser(p) });
     }
+    if (action === "secret-send") {
+      await limit("secret-send:" + uid, 240);
+      const toUser = value(b.toUser, 160),
+        kind = value(b.kind, 12),
+        chatId = value(b.chatId, 60),
+        messageId = b.messageId ? value(b.messageId, 60) : null,
+        text = typeof b.text === "string" ? value(b.text, 20000, 0) : "";
+      if (
+        !["invite", "message", "edit", "delete", "chat-delete"].includes(
+          kind,
+        )
+      )
+        fail("Неверный тип секретного события");
+      if (!/^[0-9a-f-]{36}$/.test(chatId)) fail("Неверный секретный чат");
+      if (kind === "message" && !/^enc1\.[A-Za-z0-9+/=]+\.[A-Za-z0-9+/=]+$/.test(text))
+        fail("Секретное сообщение должно быть зашифровано");
+      if (kind === "edit" && !/^enc1\.[A-Za-z0-9+/=]+\.[A-Za-z0-9+/=]+$/.test(text))
+        fail("Секретное сообщение должно быть зашифровано");
+      if ((kind === "edit" || kind === "delete") && !messageId)
+        fail("Не указано сообщение");
+      const [target] = await db
+        .select({ id: users.id, role: users.role })
+        .from(users)
+        .where(
+          and(eq(users.id, toUser), eq(users.workspace, me.workspace)),
+        )
+        .limit(1);
+      if (!target || target.id === uid) fail("Получатель не найден", 404);
+      if (me.role !== "admin" && target.role === "admin")
+        fail("Получатель не найден", 404);
+      await db.insert(secretRelay).values({
+        id: randomUUID(),
+        fromUser: uid,
+        toUser,
+        kind,
+        chatId,
+        messageId,
+        text,
+        expiresAt: new Date(Date.now() + 7 * 86400000),
+      });
+      publish(me.workspace);
+      return json({ ok: true });
+    }
+    if (action === "secret-fetch") {
+      await db
+        .delete(secretRelay)
+        .where(
+          and(eq(secretRelay.toUser, uid), lte(secretRelay.expiresAt, new Date())),
+        );
+      const rows = await db
+        .select()
+        .from(secretRelay)
+        .where(eq(secretRelay.toUser, uid));
+      const items = rows
+        .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime())
+        .slice(0, 200);
+      // Envelopes are removed the moment they are handed to the device.
+      if (items.length)
+        await db
+          .delete(secretRelay)
+          .where(
+            and(
+              eq(secretRelay.toUser, uid),
+              inArray(
+                secretRelay.id,
+                items.map((row) => row.id),
+              ),
+            ),
+          );
+      return json({
+        items: items.map((row) => ({
+          id: row.id,
+          from: row.fromUser,
+          kind: row.kind,
+          chatId: row.chatId,
+          messageId: row.messageId,
+          text: row.text,
+          createdAt: row.createdAt.toISOString(),
+        })),
+      });
+    }
+    if (action === "secret-ack") {
+      const ids = Array.isArray(b.ids)
+        ? b.ids.filter((id): id is string => typeof id === "string").slice(0, 200)
+        : [];
+      if (ids.length)
+        await db
+          .delete(secretRelay)
+          .where(
+            and(eq(secretRelay.toUser, uid), inArray(secretRelay.id, ids)),
+          );
+      return json({ ok: true });
+    }
     if (action === "create-chat") {
       const kind = value(b.kind, 12);
-      if (!["group", "direct", "secret"].includes(kind))
+      if (kind === "secret")
+        fail("Секретные чаты создаются только на устройстве");
+      if (!["group", "direct"].includes(kind))
         fail("Неверный тип чата");
       const ids = [
         ...new Set(
@@ -546,6 +737,8 @@ async function handlePost(
     }
     if (action === "send") {
       const { chat } = await getChat();
+      if (chat.kind === "secret")
+        fail("Секретные сообщения передаются напрямую между устройствами");
       const text = value(
           b.text ?? "",
           chat.kind === "secret" ? 20000 : 6000,
@@ -603,11 +796,17 @@ async function handlePost(
           })
           .onConflictDoNothing()
           .returning({ id: messages.id });
-        if (created.length)
+        if (created.length) {
+          if (media)
+            await t
+              .insert(mediaDeliveries)
+              .values({ messageId: id, userId: uid })
+              .onConflictDoNothing();
           await t
             .update(members)
             .set({ unread: sql`${members.unread}+1` })
             .where(and(eq(members.chatId, chat.id), ne(members.userId, uid)));
+        }
         await t
           .update(members)
           .set({ typingAt: null })
@@ -643,7 +842,7 @@ async function handlePost(
     if (action === "react") {
       const { message: m } = await getMessage();
       const e = value(b.emoji, 12);
-      if (!["🔥", "😍", "❤️", "👍", "🎉", "👏"].includes(e))
+      if (!["🔥", "😍", "❤️", "👍", "🎉", "👏", "😂", "😮", "😢", "🙏", "💯", "🤝"].includes(e))
         fail("Неизвестная реакция");
       await db.transaction(async (t) => {
         const [r] = await t
