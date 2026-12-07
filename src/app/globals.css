@@ -6597,3 +6597,25 @@ a:focus-visible {
     overflow-y: auto;
   }
 }
+
+/* The neighbouring tab rendered under the list during a horizontal swipe.
+   It sits below the list (z-index 3) and ignores touches; both layers move
+   together, so dragging never uncovers the page background. */
+.swipe-peek {
+  position: fixed;
+  inset: 0;
+  z-index: 2;
+  overflow: hidden;
+  pointer-events: none;
+  background: var(--sidebar);
+  will-change: transform;
+}
+.swipe-peek > .sidebar {
+  width: 100%;
+  height: 100%;
+}
+@media (min-width: 761px) {
+  .swipe-peek {
+    display: none;
+  }
+}

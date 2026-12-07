@@ -1,6 +1,6 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
-import gsap from "gsap";
+import { dragX, releaseMs, resetX, slideX } from "@/lib/swipe";
 import {
   AtSign,
   Bell,
@@ -98,6 +98,7 @@ export function MobileSettings({
   onTabSwipe,
   notify,
   install,
+  animateIn = true,
 }: {
   data: Snapshot;
   action: Action;
@@ -107,6 +108,8 @@ export function MobileSettings({
   onTabSwipe?: (delta: number) => void;
   notify: (s: string) => void;
   install: InstallPrompt | null;
+  /** false when reached by a tab swipe: that swipe already was the transition. */
+  animateIn?: boolean;
 }) {
   const [screen, setScreen] = useState<Screen>(null),
     [name, setName] = useState(data.me.name),
@@ -240,28 +243,41 @@ export function MobileSettings({
     if (!element) return;
     let x = 0,
       y = 0,
+      tabDx = 0,
+      lastX = 0,
+      lastAt = 0,
+      velocity = 0,
+      leaving = false,
       direction: "none" | "h" | "v" = "none",
       started = false;
     const began = (event: TouchEvent) => {
-      if (event.touches.length !== 1) return;
-      x = event.touches[0].clientX;
+      if (event.touches.length !== 1 || leaving) return;
+      x = lastX = event.touches[0].clientX;
       y = event.touches[0].clientY;
+      lastAt = performance.now();
+      tabDx = 0;
+      velocity = 0;
       direction = "none";
       started = true;
     };
     const moved = (event: TouchEvent) => {
       if (!started) return;
       const dx = (event.touches[0]?.clientX ?? x) - x,
-        dy = (event.touches[0]?.clientY ?? y) - y;
+        dy = (event.touches[0]?.clientY ?? y) - y,
+        now = performance.now(),
+        cx = event.touches[0]?.clientX ?? lastX;
+      if (now > lastAt) velocity = (cx - lastX) / (now - lastAt);
+      lastX = cx;
+      lastAt = now;
       if (direction === "none" && (Math.abs(dx) > 14 || Math.abs(dy) > 14))
         direction = Math.abs(dx) > Math.abs(dy) ? "h" : "v";
       if (direction === "h") {
         if (screen === null) {
-          if (Math.abs(dx) > 8) event.preventDefault();
-          if (Math.abs(dx) > SWIPE) {
-            started = false;
-            swipeRef.current?.(dx < 0 ? 1 : -1);
-          }
+          // Tab swipe: the whole settings page follows the finger.
+          event.preventDefault();
+          const root = rootRef.current;
+          if (root) dragX(root, dx);
+          tabDx = dx;
           return;
         }
         if (dx > 8) event.preventDefault();
@@ -282,7 +298,22 @@ export function MobileSettings({
       else setFull(true);
     };
     const ended = () => {
+      const wasTab = started && direction === "h" && screen === null;
       started = false;
+      const root = rootRef.current;
+      if (!wasTab || !root) return;
+      const width = root.getBoundingClientRect().width || 360;
+      const flick =
+        Math.abs(velocity) > 0.5 && Math.sign(velocity) === Math.sign(tabDx);
+      if (!(Math.abs(tabDx) > width * 0.3 || (flick && Math.abs(tabDx) > 30))) {
+        slideX(root, 0, 300, () => resetX(root));
+        return;
+      }
+      leaving = true;
+      const target = tabDx < 0 ? -width : width;
+      slideX(root, target, releaseMs(target - tabDx, velocity), () =>
+        swipeRef.current?.(tabDx < 0 ? 1 : -1),
+      );
     };
     element.addEventListener("touchstart", began, { passive: true });
     element.addEventListener("touchmove", moved, { passive: false });
@@ -300,46 +331,29 @@ export function MobileSettings({
     const root = rootRef.current;
     if (!root || window.matchMedia("(prefers-reduced-motion: reduce)").matches)
       return;
-    const context = gsap.context(() => {
-      // One transform on the root: staggering every card made the first open
-      // fight the main-thread paint budget on phones.
-      if (window.matchMedia("(max-width: 760px)").matches) {
-        root.style.willChange = "transform";
-        gsap.fromTo(
-          root,
-          { x: "100%" },
-          {
-            x: 0,
-            duration: 0.34,
-            ease: "power3.out",
-            force3D: true,
-            onComplete: () => {
-              root.style.willChange = "";
-            },
-          },
-        );
-      } else
-        gsap.fromTo(
-          root,
-          { autoAlpha: 0, y: 12 },
-          { autoAlpha: 1, y: 0, duration: 0.26, ease: "power2.out" },
-        );
-    }, root);
-    return () => context.revert();
+    // Reached by a tab swipe: that swipe itself was the transition.
+    if (!animateIn || !window.matchMedia("(max-width: 760px)").matches) return;
+    // One compositor-only CSS slide on the root.
+    root.style.willChange = "transform";
+    dragX(root, root.getBoundingClientRect().width || 360);
+    void root.offsetWidth;
+    slideX(root, 0, 340, () => resetX(root));
+    // Only on mount.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   useEffect(() => {
     if (!screen || window.matchMedia("(prefers-reduced-motion: reduce)").matches)
       return;
     const element = scroll.current?.querySelector(".tg-sub, .tg-form");
     if (!element) return;
-    const tween = gsap.fromTo(
-      element,
-      { autoAlpha: 0, x: 18 },
-      { autoAlpha: 1, x: 0, duration: 0.24, ease: "power2.out" },
+    const animation = (element as HTMLElement).animate(
+      [
+        { opacity: 0, transform: "translate3d(18px, 0, 0)" },
+        { opacity: 1, transform: "translate3d(0, 0, 0)" },
+      ],
+      { duration: 240, easing: "cubic-bezier(0.32, 0.72, 0, 1)" },
     );
-    return () => {
-      tween.kill();
-    };
+    return () => animation.cancel();
   }, [screen]);
   const pref = data.me.preferences;
   const pushOn = pushState === "on" && pref.notifications !== false;

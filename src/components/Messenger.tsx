@@ -1,5 +1,12 @@
 "use client";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   Phone,
   Video,
@@ -75,7 +82,7 @@ import { ensurePush } from "@/lib/push-client";
 import { MobileTabs, type MobileTab } from "./MobileTabs";
 import { MobileSettings } from "./MobileSettings";
 import { useScreenHistory } from "@/lib/nav";
-import gsap from "gsap";
+import { dragX, releaseMs, resetX, slideX } from "@/lib/swipe";
 import {
   Avatar,
   Dialog,
@@ -205,16 +212,28 @@ export default function Messenger({
     } | null>(null),
     [install, setInstall] = useState<InstallPrompt | null>(null),
     [mobileSettings, setMobileSettings] = useState(false),
+    // Settings slide in on tap, but not after a swipe (already animated).
+    [settingsSlide, setSettingsSlide] = useState(true),
+    // The neighbouring tab is rendered behind the list during a horizontal
+    // swipe, so the finger uncovers a ready screen instead of a black gap.
+    [swipePeek, setSwipePeek] = useState<Section | "settings" | null>(null),
     [secretPrimary, setSecretPrimary] = useState(false),
     [recording, setRecording] = useState(false),
     [recordSecs, setRecordSecs] = useState(0);
   const [hiddenPins, setHiddenPins] = useState<string[]>([]);
   const searchRef = useRef<HTMLInputElement>(null),
+    peekSearchRef = useRef<HTMLInputElement>(null),
     inputRef = useRef<HTMLTextAreaElement>(null),
     uploadRef = useRef<HTMLInputElement>(null),
     threadRef = useRef<HTMLDivElement>(null),
     conversationRef = useRef<HTMLElement>(null),
     sidebarRef = useRef<HTMLElement>(null),
+    peekRef = useRef<HTMLDivElement>(null),
+    swipeState = useRef<{
+      dx: number;
+      max: number;
+      target: Section | "settings" | null;
+    }>({ dx: 0, max: 360, target: null }),
     rec = useRef<MediaRecorder | null>(null),
     recordStream = useRef<MediaStream | null>(null),
     recordStartedAt = useRef(0),
@@ -592,26 +611,32 @@ export default function Messenger({
       clearInterval(interval);
     };
   }, [ready, sync, notify]);
-  // Horizontal swipes at the top level are interactive: the list follows the
-  // finger and the next/previous tab slides in with an iOS-like snap.
+  // Horizontal swipes at the top level: the list and a pre-rendered copy of
+  // the neighbouring tab move together, so the destination is visible while
+  // the finger is still down. One gesture moves exactly one tab.
+  // After a committed swipe the list waits off-screen until React has swapped
+  // the content; put it back before the browser paints the new tab.
+  useLayoutEffect(() => {
+    const element = sidebarRef.current;
+    if (!element || !element.dataset.swiping) return;
+    resetX(element);
+    delete element.dataset.swiping;
+  }, [section, mobileSettings]);
+  // Place the freshly mounted peek exactly where the finger already is.
+  useLayoutEffect(() => {
+    const peek = peekRef.current,
+      state = swipeState.current;
+    if (!peek || !swipePeek || !state.target) return;
+    dragX(peek, (state.dx < 0 ? state.max : -state.max) + state.dx);
+  }, [swipePeek]);
   useEffect(() => {
     if (mobileChat || mobileSettings || modal || person) return;
     const element = sidebarRef.current;
     if (!element) return;
     const order: MobileTab[] = ["contacts", "calls", "chats", "settings"];
     const current = section === "contacts" ? 0 : section === "calls" ? 1 : 2;
-    const width = () => element.getBoundingClientRect().width || 360;
-    // Touchmove fires faster than the display refreshes: batch the drag into
-    // one compositor-only transform per frame. Everything goes through GSAP so
-    // the tween always starts exactly where the finger left the list.
-    let max = 360;
-    const setX = gsap.quickSetter(element, "x", "px") as (v: number) => void;
-    const paint = (x: number) => setX(x);
-    const settle = () => {
-      element.style.willChange = "";
-      delete element.dataset.swiping;
-    };
-    let startX = 0,
+    let max = 360,
+      startX = 0,
       startY = 0,
       dx = 0,
       lastX = 0,
@@ -619,6 +644,11 @@ export default function Messenger({
       velocity = 0,
       direction: "none" | "h" | "v" = "none",
       active = false;
+    const paintPeek = (shift: number) => {
+      const peek = peekRef.current;
+      if (!peek) return;
+      dragX(peek, (dx < 0 ? max : -max) + shift);
+    };
     const blockClick = () => {
       const stop = (event: Event) => {
         event.preventDefault();
@@ -631,9 +661,8 @@ export default function Messenger({
       );
     };
     const began = (event: TouchEvent) => {
-      if (!event.touches || event.touches.length !== 1) return;
-      // One swipe = one transition: ignore touches until it has finished.
-      if (element.dataset.swiping) return;
+      if (event.touches.length !== 1 || element.dataset.swiping) return;
+      if (!window.matchMedia("(max-width: 760px)").matches) return;
       const touch = event.touches[0];
       startX = lastX = touch.clientX;
       startY = touch.clientY;
@@ -642,100 +671,97 @@ export default function Messenger({
       velocity = 0;
       direction = "none";
       active = true;
-      max = width();
-      element.style.willChange = "transform";
-      gsap.killTweensOf(element);
+      max = element.getBoundingClientRect().width || 360;
+      swipeState.current = { dx: 0, max, target: null };
+      setSwipePeek(null);
     };
     const moved = (event: TouchEvent) => {
       if (!active) return;
       const touch = event.touches[0];
-      dx = (touch?.clientX ?? startX) - startX;
-      const dy = (touch?.clientY ?? startY) - startY;
+      if (!touch) return;
+      dx = touch.clientX - startX;
+      const dy = touch.clientY - startY;
       const now = performance.now();
-      velocity = ((touch?.clientX ?? lastX) - lastX) / Math.max(1, now - lastAt);
-      lastX = touch?.clientX ?? lastX;
+      if (now > lastAt) velocity = (touch.clientX - lastX) / (now - lastAt);
+      lastX = touch.clientX;
       lastAt = now;
       if (direction === "none") {
-        if (Math.abs(dx) > 14 && Math.abs(dx) > Math.abs(dy) * 1.4)
+        if (Math.abs(dx) > 10 && Math.abs(dx) > Math.abs(dy) * 1.3) {
           direction = "h";
-        else if (Math.abs(dy) > 14) direction = "v";
+          element.style.willChange = "transform";
+          const next = dx < 0 ? order[current + 1] : order[current - 1];
+          swipeState.current = { dx: 0, max, target: next ?? null };
+          if (next) setSwipePeek(next);
+        } else if (Math.abs(dy) > 10) {
+          direction = "v";
+          active = false;
+          return;
+        }
       }
       if (direction !== "h") return;
       event.preventDefault();
-      const atStart = current === 0 && dx > 0;
-      const shift = atStart ? dx * 0.24 : dx;
-      paint(Math.max(-max, Math.min(max, shift)));
+      // Rubber-band at the first tab, like iOS.
+      const edge = current === 0 && dx > 0;
+      const shift = edge ? dx * 0.25 : Math.max(-max, Math.min(max, dx));
+      swipeState.current = { dx: shift, max, target: swipeState.current.target };
+      dragX(element, shift);
+      paintPeek(shift);
+    };
+    const back = () => {
+      const peek = peekRef.current,
+        state = swipeState.current;
+      slideX(element, 0, 260, () => {
+        resetX(element);
+        delete element.dataset.swiping;
+        setSwipePeek(null);
+      });
+      if (peek)
+        slideX(peek, state.dx < 0 ? state.max : -state.max, 260);
     };
     const ended = () => {
       if (!active) return;
       active = false;
       if (direction !== "h") {
-        settle();
+        setSwipePeek(null);
         return;
       }
-      if (Math.abs(dx) > 10) blockClick();
-      const flick = Math.abs(velocity) > 0.55 && Math.abs(dx) > 46;
-      const atStart = current === 0 && dx > 0;
-      const commit =
-        (Math.abs(dx) > max * 0.32 || flick) && !atStart && Math.abs(dx) > 0;
-      if (!commit) {
-        gsap.to(element, {
-          x: 0,
-          duration: 0.32,
-          ease: "power3.out",
-          onComplete: settle,
-        });
-        return;
-      }
-      const next = dx < 0 ? order[current + 1] : order[current - 1];
-      if (!next) {
-        gsap.to(element, { x: 0, duration: 0.3, ease: "power3.out", onComplete: settle });
+      const state = swipeState.current;
+      if (Math.abs(state.dx) > 8) blockClick();
+      const next = state.target;
+      const flick =
+        Math.abs(velocity) > 0.5 && Math.sign(velocity) === Math.sign(dx);
+      if (
+        !next ||
+        !(Math.abs(state.dx) > max * 0.3 || (flick && Math.abs(state.dx) > 30))
+      ) {
+        back();
         return;
       }
       element.dataset.swiping = "1";
-      // Continue the finger's motion off-screen (list goes the way it was
-      // dragged), duration scaled by remaining distance and flick speed.
-      const target = dx < 0 ? -max : max;
-      const remaining = Math.abs(target - Math.max(-max, Math.min(max, dx)));
-      const speed = Math.max(Math.abs(velocity), 1.4); // px/ms
-      const outDuration = Math.min(0.22, Math.max(0.1, remaining / speed / 1000));
-      gsap.to(element, {
-        x: target,
-        duration: outDuration,
-        ease: "power1.out",
-        onComplete: () => {
-          if (next === "settings") {
-            setMobileSettings(true);
-            setMobileChat(false);
-          } else {
-            setSection(next);
-            setSearch("");
-            setMobileChat(false);
-          }
-          // New tab enters from the opposite edge in a single motion.
-          gsap.fromTo(
-            element,
-            { x: -target * 0.35, opacity: 0.6 },
-            {
-              x: 0,
-              opacity: 1,
-              duration: 0.28,
-              ease: "power3.out",
-              clearProps: "opacity",
-              onComplete: settle,
-            },
-          );
-        },
+      const target = state.dx < 0 ? -max : max,
+        duration = releaseMs(target - state.dx, velocity),
+        peek = peekRef.current;
+      slideX(element, target, duration, () => {
+        // Keep it off-screen until React swaps the content; the layout effect
+        // re-runs on the new tab and resets the transform in the same frame.
+        if (next === "settings") {
+          setSettingsSlide(false);
+          setMobileSettings(true);
+          setMobileChat(false);
+        } else {
+          setSection(next);
+          setSearch("");
+          setMobileChat(false);
+        }
+        setSwipePeek(null);
       });
+      if (peek) slideX(peek, 0, duration);
     };
     const cancelled = () => {
+      if (!active) return;
       active = false;
-      gsap.to(element, {
-        x: 0,
-        duration: 0.26,
-        ease: "power3.out",
-        onComplete: settle,
-      });
+      if (direction === "h") back();
+      else setSwipePeek(null);
     };
     element.addEventListener("touchstart", began, { passive: true });
     element.addEventListener("touchmove", moved, { passive: false });
@@ -748,48 +774,30 @@ export default function Messenger({
       element.removeEventListener("touchcancel", cancelled);
     };
   }, [mobileChat, mobileSettings, modal, person, section]);
-  // Opening a chat slides it over the list; the edge-swipe follows the finger
-  // and reveals the list underneath before committing the back transition.
+  // Opening a chat slides it over the list (CSS transition, no JS tween).
   useEffect(() => {
     const element = conversationRef.current;
+    if (!element || !window.matchMedia("(max-width: 760px)").matches) return;
     if (
-      !element ||
-      !window.matchMedia("(max-width: 760px)").matches ||
+      !mobileChat ||
       window.matchMedia("(prefers-reduced-motion: reduce)").matches
-    )
+    ) {
+      resetX(element);
       return;
-    gsap.killTweensOf(element);
-    if (mobileChat) {
-      element.style.willChange = "transform";
-      gsap.fromTo(
-        element,
-        { x: "100%" },
-        {
-          x: 0,
-          duration: 0.34,
-          ease: "power3.out",
-          force3D: true,
-          onComplete: () => {
-            element.style.willChange = "";
-          },
-        },
-      );
-    } else gsap.set(element, { x: 0 });
+    }
+    element.style.willChange = "transform";
+    dragX(element, element.getBoundingClientRect().width || 360);
+    // Force the start position to be committed before animating.
+    void element.offsetWidth;
+    slideX(element, 0, 340, () => resetX(element));
   }, [mobileChat]);
+  // Edge-swipe back from a chat: follows the finger, then one slide out.
   useEffect(() => {
     if (!mobileChat) return;
     const element = conversationRef.current;
     if (!element) return;
-    const width = () => element.getBoundingClientRect().width || 360;
-    // The edge swipe follows the finger; GSAP owns the transform so the
-    // release tween continues from the finger position without a jump.
-    let max = 360;
-    const setX = gsap.quickSetter(element, "x", "px") as (v: number) => void;
-    const paint = (x: number) => setX(x);
-    const settle = () => {
-      element.style.willChange = "";
-    };
-    let startX = 0,
+    let max = 360,
+      startX = 0,
       startY = 0,
       dx = 0,
       lastX = 0,
@@ -798,7 +806,7 @@ export default function Messenger({
       direction: "none" | "h" | "v" = "none",
       active = false;
     const began = (event: TouchEvent) => {
-      if (!event.touches || event.touches.length !== 1) return;
+      if (event.touches.length !== 1) return;
       const touch = event.touches[0];
       startX = lastX = touch.clientX;
       startY = touch.clientY;
@@ -807,69 +815,50 @@ export default function Messenger({
       velocity = 0;
       direction = "none";
       active = touch.clientX < 46;
-      max = width();
-      if (active) element.style.willChange = "transform";
-      gsap.killTweensOf(element);
+      max = element.getBoundingClientRect().width || 360;
     };
     const moved = (event: TouchEvent) => {
       if (!active) return;
       const touch = event.touches[0];
-      dx = (touch?.clientX ?? startX) - startX;
-      const dy = (touch?.clientY ?? startY) - startY;
+      if (!touch) return;
+      dx = Math.max(0, touch.clientX - startX);
+      const dy = touch.clientY - startY;
       const now = performance.now();
-      velocity = ((touch?.clientX ?? lastX) - lastX) / Math.max(1, now - lastAt);
-      lastX = touch?.clientX ?? lastX;
+      if (now > lastAt) velocity = (touch.clientX - lastX) / (now - lastAt);
+      lastX = touch.clientX;
       lastAt = now;
       if (direction === "none") {
-        if (Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(dy) * 1.4)
+        if (dx > 10 && dx > Math.abs(dy) * 1.3) {
           direction = "h";
-        else if (Math.abs(dy) > 12) direction = "v";
+          element.style.willChange = "transform";
+        } else if (Math.abs(dy) > 10) {
+          direction = "v";
+          active = false;
+          return;
+        }
       }
       if (direction !== "h") return;
-      if (dx < 0) dx = 0;
       event.preventDefault();
-      paint(Math.min(max, dx));
+      dragX(element, Math.min(max, dx));
     };
     const ended = () => {
       if (!active) return;
       active = false;
-      if (direction !== "h") {
-        settle();
-        return;
-      }
-      const commit = dx > max * 0.3 || (velocity > 0.55 && dx > 48);
+      if (direction !== "h") return;
+      const commit = dx > max * 0.3 || (velocity > 0.5 && dx > 30);
       if (!commit) {
-        gsap.to(element, {
-          x: 0,
-          duration: 0.32,
-          ease: "power3.out",
-          onComplete: settle,
-        });
+        slideX(element, 0, 300, () => resetX(element));
         return;
       }
-      gsap.to(element, {
-        x: max,
-        duration: Math.min(
-          0.24,
-          Math.max(0.12, (max - dx) / Math.max(velocity, 1.4) / 1000),
-        ),
-        ease: "power1.out",
-        onComplete: () => {
-          setMobileChat(false);
-          setChatSearch(null);
-          gsap.set(element, { x: 0 });
-          settle();
-        },
+      slideX(element, max, releaseMs(max - dx, velocity), () => {
+        setMobileChat(false);
+        setChatSearch(null);
       });
     };
     const cancelled = () => {
+      if (!active) return;
       active = false;
-      gsap.to(element, {
-        x: 0,
-        duration: 0.26,
-        ease: "power3.out",
-        onComplete: settle,
-      });
+      if (direction === "h") slideX(element, 0, 300, () => resetX(element));
     };
     element.addEventListener("touchstart", began, { passive: true });
     element.addEventListener("touchmove", moved, { passive: false });
@@ -1182,6 +1171,7 @@ export default function Messenger({
     setMobileChat(false);
     setChatSearch(null);
     if (tab === "settings") {
+      setSettingsSlide(true);
       setMobileSettings(true);
       return;
     }
@@ -1204,6 +1194,7 @@ export default function Messenger({
     setModal(null);
     setPerson(null);
     setMobileChat(false);
+    setSettingsSlide(true);
     setMobileSettings(true);
   };
   const openDirect = async (p: Person, secret = false) => {
@@ -1775,6 +1766,39 @@ export default function Messenger({
         onSettings={openSettings}
         rootRef={sidebarRef}
       />
+      {swipePeek && swipePeek !== "settings" && (
+        <div className="swipe-peek" ref={peekRef} aria-hidden="true">
+          <Sidebar
+            data={data}
+            section={swipePeek}
+            active=""
+            onSelect={() => {}}
+            onNew={() => {}}
+            onPerson={() => {}}
+            onContact={() => {}}
+            onCall={() => {}}
+            connected={connected}
+            search=""
+            setSearch={() => {}}
+            searchRef={peekSearchRef}
+            onSettings={() => {}}
+          />
+        </div>
+      )}
+      {swipePeek === "settings" && (
+        <div className="swipe-peek" ref={peekRef} aria-hidden="true">
+          <MobileSettings
+            data={data}
+            action={act}
+            onClose={() => {}}
+            onAdmin={() => {}}
+            notify={notify}
+            install={install}
+            animateIn={false}
+            onLogout={() => {}}
+          />
+        </div>
+      )}
       <section
         className="conversation"
         aria-label="Переписка"
@@ -2803,6 +2827,7 @@ export default function Messenger({
           notify={notify}
           install={install}
           onTabSwipe={goTab}
+          animateIn={settingsSlide}
           onLogout={() => void logoutNow()}
         />
       )}
