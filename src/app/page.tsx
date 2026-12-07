@@ -1,5 +1,6 @@
 import Messenger from "@/components/Messenger";
 import { AuthScreen } from "@/components/AuthScreen";
+import { buildId } from "@/lib/build";
 import { currentUser, snapshot } from "@/lib/server";
 
 export const dynamic = "force-dynamic";
@@ -16,8 +17,11 @@ export default async function Page({
       <AuthScreen
         registrationEnabled={process.env.ALLOW_REGISTRATION !== "false"}
         sessionExpired={params.session === "expired"}
+        build={await buildId()}
       />
     );
   }
-  return <Messenger initial={await snapshot(account)} />;
+  return (
+    <Messenger initial={await snapshot(account)} build={await buildId()} />
+  );
 }

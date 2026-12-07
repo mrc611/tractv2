@@ -12,14 +12,17 @@ import {
   Smartphone,
 } from "lucide-react";
 import { api } from "@/lib/types";
+import { startPwa } from "@/lib/pwa";
 import { Brand, FormError } from "./ui";
 
 export function AuthScreen({
   registrationEnabled = true,
   sessionExpired = false,
+  build = "",
 }: {
   registrationEnabled?: boolean;
   sessionExpired?: boolean;
+  build?: string;
 }) {
   const [registration, setRegistration] = useState(false);
   const [name, setName] = useState("");
@@ -34,12 +37,8 @@ export function AuthScreen({
       // the HttpOnly server session, never by a stale browser-storage marker.
       localStorage.removeItem("tract-signed-out");
     } catch {}
-    if ("serviceWorker" in navigator) {
-      void navigator.serviceWorker
-        .register("/sw.js", { scope: "/" })
-        .catch(() => {});
-    }
-  }, []);
+    if ("serviceWorker" in navigator) startPwa(build);
+  }, [build]);
 
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();

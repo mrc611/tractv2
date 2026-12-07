@@ -94,12 +94,14 @@ export function Rail({
         ))}
       </div>
       <div className="rail-bottom">
-        <IconButton
-          icon={ShieldCheck}
-          label="Управление пространством"
-          onClick={onAdmin}
-          size={20}
-        />
+        {(me.role ?? "user") === "admin" && (
+          <IconButton
+            icon={ShieldCheck}
+            label="Управление пространством"
+            onClick={onAdmin}
+            size={20}
+          />
+        )}
         <IconButton
           icon={Settings}
           label="Настройки"

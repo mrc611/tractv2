@@ -60,6 +60,7 @@ import {
   type Call,
 } from "@/lib/types";
 import { publishKey, encrypt } from "@/lib/secret";
+import { startPwa } from "@/lib/pwa";
 import {
   Avatar,
   Dialog,
@@ -112,7 +113,13 @@ const readQueue = (uid: string): Record<string, unknown>[] => {
     return [];
   }
 };
-export default function Messenger({ initial }: { initial: Snapshot }) {
+export default function Messenger({
+  initial,
+  build,
+}: {
+  initial: Snapshot;
+  build: string;
+}) {
   const [data, setData] = useState(initial),
     [activeId, setActiveId] = useState(
       initial.chats.find((chat) => chat.kind !== "saved")?.id || "",
@@ -170,6 +177,14 @@ export default function Messenger({ initial }: { initial: Snapshot }) {
   useEffect(() => {
     dataRef.current = data;
   }, [data]);
+  useEffect(() => {
+    if (!callTarget) return;
+    document.documentElement.dataset.tractCall = "1";
+    return () => {
+      delete document.documentElement.dataset.tractCall;
+      window.dispatchEvent(new Event("tract:call-ended"));
+    };
+  }, [callTarget]);
   const notify = useCallback((message: string) => {
     setToast(message);
     clearTimeout(toastTimer.current);
@@ -295,10 +310,7 @@ export default function Messenger({ initial }: { initial: Snapshot }) {
     window.addEventListener("online", online);
     window.addEventListener("beforeinstallprompt", installation);
     window.addEventListener("keydown", hotkey);
-    if ("serviceWorker" in navigator)
-      void navigator.serviceWorker
-        .register("/sw.js", { scope: "/" })
-        .catch(() => {});
+    if ("serviceWorker" in navigator) startPwa(build);
     return () => {
       window.removeEventListener("offline", offline);
       window.removeEventListener("online", online);
@@ -306,7 +318,7 @@ export default function Messenger({ initial }: { initial: Snapshot }) {
       window.removeEventListener("keydown", hotkey);
       recordStream.current?.getTracks().forEach((track) => track.stop());
     };
-  }, [sync]);
+  }, [sync, build]);
   useEffect(() => {
     if (!ready) return;
     let active = true;
@@ -1565,7 +1577,7 @@ export default function Messenger({ initial }: { initial: Snapshot }) {
           }}
         />
       )}
-      {modal === "admin" && (
+      {modal === "admin" && data.me.role === "admin" && (
         <Admin
           data={data}
           action={act}

@@ -1,5 +1,5 @@
 // Cache static assets only: never persist authenticated HTML, private APIs or message attachments.
-const CACHE = "tract-shell-v5";
+const CACHE = "tract-shell-v6";
 const PUBLIC_ASSETS = [
   "/offline.html",
   "/icon.svg",
@@ -18,7 +18,11 @@ self.addEventListener("install", (event) => {
   event.waitUntil(
     (async () => {
       const cache = await caches.open(CACHE);
-      await Promise.allSettled(PUBLIC_ASSETS.map((asset) => cache.add(asset)));
+      await Promise.allSettled(
+        PUBLIC_ASSETS.map((asset) =>
+          cache.add(new Request(asset, { cache: "reload" })),
+        ),
+      );
       await self.skipWaiting();
     })(),
   );

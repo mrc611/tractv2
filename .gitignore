@@ -8,3 +8,5 @@ out/
 *.log
 *.tar.gz
 *.tgz
+*.tsbuildinfo
+next-env.d.ts

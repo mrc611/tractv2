@@ -248,6 +248,18 @@ export async function snapshot(u: DbUser): Promise<Snapshot> {
       .orderBy(desc(calls.createdAt))
       .limit(70),
   ]);
+  // Regular members must not see administrator accounts anywhere in the UI.
+  // Administrators stay visible when they already share a personal chat with
+  // the member, otherwise names and avatars in existing conversations break.
+  const directPeerIds = new Set(
+    mine
+      .filter(({ chat }) => chat.kind === "direct" || chat.kind === "secret")
+      .flatMap(({ chat }) =>
+        allMembers
+          .filter((m) => m.chatId === chat.id && m.userId !== u.id)
+          .map((m) => m.userId),
+      ),
+  );
   const people = (
     await db
       .select()
@@ -261,13 +273,21 @@ export async function snapshot(u: DbUser): Promise<Snapshot> {
           ]),
         ),
       )
-  ).map((p) => ({
-    ...publicUser(
-      p,
-      p.id === u.id || (u.role === "admin" && p.workspace === u.workspace),
-    ),
-    workspaceMember: p.workspace === u.workspace,
-  }));
+  )
+    .filter(
+      (p) =>
+        p.id === u.id ||
+        u.role === "admin" ||
+        p.role !== "admin" ||
+        directPeerIds.has(p.id),
+    )
+    .map((p) => ({
+      ...publicUser(
+        p,
+        p.id === u.id || (u.role === "admin" && p.workspace === u.workspace),
+      ),
+      workspaceMember: p.workspace === u.workspace,
+    }));
   return {
     me: {
       ...publicUser(u, true),

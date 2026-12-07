@@ -11,15 +11,9 @@ import {
   ChevronRight,
   Save,
   LogOut,
-  UsersRound,
   Download,
-  ExternalLink,
   Check,
   LoaderCircle,
-  Monitor,
-  LockKeyhole,
-  CloudOff,
-  Info,
 } from "lucide-react";
 import { Dialog, Avatar, Toggle, FormError } from "./ui";
 import { api, type Snapshot, type Action } from "@/lib/types";
@@ -128,7 +122,6 @@ export function Settings({
           {[
             ["profile", "Профиль"],
             ["app", "Приложение"],
-            ["about", "О Tract"],
           ].map(([v, l]) => (
             <button
               key={v}
@@ -185,11 +178,13 @@ export function Settings({
             </form>
             <div className="settings-section">
               <div className="form-section-heading">Аккаунт</div>
-              <button className="setting-row clickable" onClick={onAdmin}>
-                <ShieldCheck />
-                <span>Управление пространством</span>
-                <ChevronRight />
-              </button>
+              {data.me.role === "admin" && (
+                <button className="setting-row clickable" onClick={onAdmin}>
+                  <ShieldCheck />
+                  <span>Управление пространством</span>
+                  <ChevronRight />
+                </button>
+              )}
               <button
                 className="setting-row clickable danger"
                 onClick={onLogout}
@@ -199,7 +194,7 @@ export function Settings({
               </button>
             </div>
           </>
-        ) : tab === "app" ? (
+        ) : (
           <>
             <div className="form-section-heading">Уведомления и оформление</div>
             {(
@@ -289,57 +284,9 @@ export function Settings({
               )}
             </div>
           </>
-        ) : (
-          <div className="about-app">
-            <div className="about-mark">
-              <MessageMark />
-            </div>
-            <h3>
-              Tract Messenger <span>1.0</span>
-            </h3>
-            <p>Ваши люди. Ваши разговоры.</p>
-            <div className="info-note">
-              <LockKeyhole />
-              <div>
-                <strong>О приватности</strong>
-                <p>
-                  В секретных чатах используются X25519, HKDF-SHA256 и
-                  AES-256-GCM. Закрытый ключ не покидает браузер. Обычные чаты
-                  сохраняются на сервере.
-                </p>
-              </div>
-            </div>
-            <div className="info-note">
-              <Monitor />
-              <div>
-                <strong>Веб-редакция Tract</strong>
-                <p>
-                  Самостоятельный веб-клиент на основе идей Tract Марка Ажусина.
-                  Вход по телефону, PostgreSQL и WebRTC. Не подключается к
-                  нативной mesh-сети.
-                </p>
-              </div>
-            </div>
-            <a
-              className="secondary-btn"
-              href="https://github.com/markazhusin/Tract"
-              rel="noreferrer"
-              target="_blank"
-            >
-              Исходный проект <ExternalLink size={14} />
-            </a>
-            <small>Tract © Mark Azhusin · AGPL-3.0</small>
-          </div>
         )}
         <FormError error={error} />
       </div>
     </Dialog>
-  );
-}
-function MessageMark() {
-  return (
-    <svg viewBox="0 0 32 32">
-      <path d="M3 15 29 4l-5 24-9-7-4 4 1-9 11-8-14 10Z" fill="currentColor" />
-    </svg>
   );
 }
