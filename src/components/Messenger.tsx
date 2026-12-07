@@ -711,7 +711,27 @@ export default function Messenger({ initial }: { initial: Snapshot }) {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       recordStream.current = stream;
       const chunks: Blob[] = [];
-      const recorder = new MediaRecorder(stream);
+      // Safari records AAC in MP4, Chrome/Android record Opus in WebM. Prefer a
+      // format the other side can play without conversion when the browser
+      // supports it; the server still converts WebM for older iOS devices.
+      const preferred = [
+        "audio/mp4;codecs=mp4a.40.2",
+        "audio/mp4",
+        "audio/webm;codecs=opus",
+        "audio/webm",
+        "audio/ogg;codecs=opus",
+      ];
+      const mimeType = preferred.find((type) => {
+        try {
+          return MediaRecorder.isTypeSupported(type);
+        } catch {
+          return false;
+        }
+      });
+      const recorder = new MediaRecorder(
+        stream,
+        mimeType ? { mimeType, audioBitsPerSecond: 64000 } : {},
+      );
       rec.current = recorder;
       discardRecord.current = false;
       setRecordSecs(0);

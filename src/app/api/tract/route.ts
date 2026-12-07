@@ -454,7 +454,7 @@ export async function POST(req: NextRequest) {
       const media = type === "text" ? null : value(b.media, 6000000);
       if (
         media &&
-        !/^data:(image\/(png|jpeg|webp|gif)|audio\/[a-z0-9.+-]+(?:;codecs=[a-z0-9-]+)?|application\/[a-z0-9.+-]+|text\/plain);base64,[A-Za-z0-9+/=]+$/i.test(
+        !/^data:(image\/(png|jpeg|webp|gif)|audio\/[a-z0-9.+-]+(?:;\s*codecs=[a-z0-9.,+-]+)?|application\/[a-z0-9.+-]+|text\/plain);base64,[A-Za-z0-9+/=]+$/i.test(
           media,
         )
       )
