@@ -358,3 +358,118 @@
     height 0.26s cubic-bezier(0.32, 0.72, 0, 1),
     border-radius 0.26s cubic-bezier(0.32, 0.72, 0, 1);
 }
+
+/* Telegram-style avatar crop screen */
+html.tg-cropping,
+html.tg-cropping body {
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+.tg-cropper {
+  position: fixed;
+  inset: 0;
+  z-index: 400;
+  display: flex;
+  flex-direction: column;
+  color: #fff;
+  background: #000;
+  padding-top: env(safe-area-inset-top);
+  padding-bottom: env(safe-area-inset-bottom);
+  animation: tg-cropper-in 0.22s ease-out;
+}
+@keyframes tg-cropper-in {
+  from {
+    opacity: 0;
+    transform: scale(1.02);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.tg-cropper-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 48px;
+  padding: 0 8px;
+}
+.tg-cropper-bar > span {
+  font-size: 17px;
+  font-weight: 600;
+}
+.tg-cropper-bar button {
+  min-width: 72px;
+  height: 40px;
+  padding: 0 10px;
+  border: 0;
+  background: none;
+  color: #0a84ff;
+  font: inherit;
+  font-size: 17px;
+  border-radius: 12px;
+}
+.tg-cropper-bar button:first-child {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  color: #fff;
+}
+.tg-cropper-bar button:active {
+  opacity: 0.55;
+}
+.tg-cropper-done {
+  font-weight: 600;
+  text-align: right;
+}
+.tg-cropper-done:disabled {
+  opacity: 0.4;
+}
+.tg-cropper-stage {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.tg-cropper-frame {
+  position: relative;
+  flex: none;
+  border-radius: 50%;
+  overflow: hidden;
+  background: #1c1c1e;
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.18),
+    0 0 0 100vmax rgba(255, 255, 255, 0.04);
+}
+.tg-cropper-frame img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transform-origin: center;
+  pointer-events: none;
+  -webkit-user-drag: none;
+}
+.tg-cropper-footer {
+  flex: none;
+  width: min(100%, 440px);
+  margin: 0 auto;
+  padding: 4px 24px 18px;
+  text-align: center;
+}
+.tg-cropper-zoom {
+  width: 100%;
+  height: 32px;
+  accent-color: #fff;
+}
+.tg-cropper-hint {
+  display: block;
+  margin-top: 6px;
+  font-size: 13px;
+  color: rgba(255, 255, 255, 0.55);
+}

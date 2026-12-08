@@ -38,7 +38,7 @@ import { PhoneInput } from "./PhoneInput";
 import { api, type Action, type Snapshot } from "@/lib/types";
 import { disablePush, enablePush, pushAvailable } from "@/lib/push-client";
 import { forcePwaUpdate } from "@/lib/pwa";
-import { prepareAvatar } from "@/lib/image";
+import { AvatarCropper } from "./AvatarCropper";
 import { useScreenHistory } from "@/lib/nav";
 type InstallPrompt = Event & {
   prompt: () => Promise<void>;
@@ -131,6 +131,7 @@ export function MobileSettings({
     [discoverable, setDiscoverable] = useState(data.me.discoverable !== false),
     [busy, setBusy] = useState(false),
     [photoBusy, setPhotoBusy] = useState(false),
+    [cropFile, setCropFile] = useState<File | null>(null),
     [error, setError] = useState(""),
     [installHelp, setInstallHelp] = useState(false),
     [installed, setInstalled] = useState(false),
@@ -206,11 +207,10 @@ export function MobileSettings({
     photoInput = useRef<HTMLInputElement>(null),
     scroll = useRef<HTMLDivElement>(null);
   const pickPhoto = useCallback(() => photoInput.current?.click(), []);
-  async function saveAvatar(file: File) {
+  async function saveAvatar(avatar: string) {
     setPhotoBusy(true);
     setError("");
     try {
-      const avatar = await prepareAvatar(file);
       await action("profile", { avatar });
       notify("Фото профиля обновлено");
     } catch (e) {
@@ -795,7 +795,7 @@ export function MobileSettings({
                     onChange={(event) => {
                       const file = event.target.files?.[0];
                       event.currentTarget.value = "";
-                      if (file) void saveAvatar(file);
+                      if (file) setCropFile(file);
                     }}
                   />
                 </div>
@@ -813,7 +813,7 @@ export function MobileSettings({
                       {data.me.avatar
                         ? "Сменить фотографию"
                         : "Задать фотографию"}
-                      <small>Квадратное фото, лучше от 512×512</small>
+                      <small>Любой размер — кадр выберете сами</small>
                     </span>
                     {photoBusy ? (
                       <LoaderCircle size={17} className="spin" />
@@ -1269,6 +1269,17 @@ export function MobileSettings({
           </div>
         </div>
         </TGNavigationStack>
+      )}
+
+      {cropFile && (
+        <AvatarCropper
+          file={cropFile}
+          onCancel={() => setCropFile(null)}
+          onDone={(avatar) => {
+            setCropFile(null);
+            void saveAvatar(avatar);
+          }}
+        />
       )}
 
       <TGPhotoViewer

@@ -29,7 +29,7 @@ import { getReaction, MORE_REACTIONS, QUICK_REACTIONS, type Reaction } from "@/l
 import { ReactionEmoji } from "./ReactionEmoji";
 import { Avatar, formatDuration } from "./ui";
 import { decrypt } from "@/lib/secret";
-import { canVibrate, haptic } from "@/lib/haptics";
+import { haptic } from "@/lib/haptics";
 import { trackTouchHold } from "@/lib/hold";
 import { TG_SPRING, useTGActionSwipe } from "./tg-ios-kit";
 // The longest one-shot WebP is 2.9s; then use the still in the thread.
@@ -215,7 +215,8 @@ export default function ChatMessage({
   const openHoldMenu = () => {
     endPress();
     if (!canOpenMenu || menu) return;
-    if (canVibrate()) haptic();
+    // haptic() falls back to an iOS tick when the Vibration API is missing.
+    haptic();
     openMenu("pointer");
   };
   const beginPress = (event: PointerEvent<HTMLDivElement>) => {
@@ -254,7 +255,7 @@ export default function ChatMessage({
     width: 68,
     onRelease: (offset) => {
       if (offset <= -48) {
-        if (canVibrate()) haptic();
+        haptic();
         actions.reply(m, text);
       }
       return 0;
