@@ -6663,8 +6663,11 @@ a:focus-visible {
   html .messenger,
   html .messenger.mobile-conversation {
     position: fixed;
-    inset: 0;
-    height: auto;
+    top: 0;
+    left: 0;
+    right: 0;
+    bottom: auto;
+    height: var(--app-h);
     min-height: 0;
   }
   html[data-keyboard="open"] .messenger {
@@ -7295,4 +7298,43 @@ html[data-tract-call="1"] .message-menu {
 .install-sheet {
   touch-action: pan-y;
   will-change: transform;
+}
+
+/* ---- iOS 26 installed-app height (see --app-h) ----
+   Standalone WebKit on iOS 26 sizes the window short by the status-bar
+   height (WebKit bug 313800): 100%, 100dvh and anything pinned with
+   bottom:0 / inset:0 stop above the home indicator, leaving a dark strip.
+   100lvh is the one unit that reports the full screen there (no toolbar in
+   standalone, and iOS never resizes the layout viewport for the keyboard,
+   so nothing else is lost). Full-screen layers therefore hang from the top
+   with an explicit height instead of being pinned to the bottom. */
+:root {
+  --app-h: 100dvh;
+}
+@media (display-mode: standalone) {
+  @supports (-webkit-touch-callout: none) {
+    :root {
+      --app-h: 100lvh;
+    }
+    html,
+    body {
+      height: 100lvh;
+    }
+  }
+}
+.tg-settings,
+.dialog-backdrop,
+.call-screen,
+.install-sheet-backdrop,
+.message-menu,
+.tg-whats-new,
+.tract-splash {
+  bottom: auto;
+  height: var(--app-h);
+}
+@media (max-width: 760px) {
+  .tg-tabs {
+    bottom: auto;
+    top: calc(var(--app-h) - 66px - env(safe-area-inset-bottom));
+  }
 }
