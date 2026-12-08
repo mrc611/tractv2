@@ -42,8 +42,13 @@ export function resetX(element: HTMLElement) {
   element.style.willChange = "";
 }
 
-/** Duration that keeps the finger's speed (px/ms) on release. */
+/** Snap-back after a cancelled swipe. */
+export const BACK_MS = 400;
+
+/** Duration that keeps the finger's speed (px/ms) on release, with a long
+ * soft landing like UIKit: never shorter than ~0.3 s, so a quick flick still
+ * glides into place instead of snapping. */
 export function releaseMs(distance: number, velocity: number) {
-  const speed = Math.max(Math.abs(velocity), 1.2);
-  return Math.round(Math.min(340, Math.max(180, Math.abs(distance) / speed)));
+  const speed = Math.max(Math.abs(velocity), 0.85);
+  return Math.round(Math.min(520, Math.max(320, Math.abs(distance) / speed)));
 }

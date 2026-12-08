@@ -81,10 +81,15 @@ import {
 import { startPwa } from "@/lib/pwa";
 import { ensurePush } from "@/lib/push-client";
 import { syncAppBadge } from "@/lib/badge";
-import { MobileTabs, setTabDrag, type MobileTab } from "./MobileTabs";
+import {
+  MobileTabs,
+  consumeTabRebase,
+  setTabDrag,
+  type MobileTab,
+} from "./MobileTabs";
 import { MobileSettings } from "./MobileSettings";
 import { useScreenHistory } from "@/lib/nav";
-import { dragX, releaseMs, resetX, slideX } from "@/lib/swipe";
+import { BACK_MS, dragX, releaseMs, resetX, slideX } from "@/lib/swipe";
 import {
   Avatar,
   Dialog,
@@ -636,6 +641,10 @@ export default function Messenger({
   // the content; put it back before the browser paints the new tab.
   useLayoutEffect(() => {
     const element = sidebarRef.current;
+    if (consumeTabRebase()) {
+      setTabDrag(0, true);
+      requestAnimationFrame(() => setTabDrag(0, false));
+    }
     if (!element || !element.dataset.swiping) return;
     // The tab pill rode along to the next tab; re-base it on the new active
     // index in the same frame, without animating.
@@ -734,13 +743,13 @@ export default function Messenger({
       const peek = peekRef.current,
         state = swipeState.current;
       setTabDrag(0, false);
-      slideX(element, 0, 260, () => {
+      slideX(element, 0, BACK_MS, () => {
         resetX(element);
         delete element.dataset.swiping;
         setSwipePeek(null);
       });
       if (peek)
-        slideX(peek, state.dx < 0 ? state.max : -state.max, 260);
+        slideX(peek, state.dx < 0 ? state.max : -state.max, BACK_MS);
     };
     const ended = () => {
       if (!active) return;
@@ -872,7 +881,7 @@ export default function Messenger({
       if (direction !== "h") return;
       const commit = dx > max * 0.3 || (velocity > 0.5 && dx > 30);
       if (!commit) {
-        slideX(element, 0, 300, () => resetX(element));
+        slideX(element, 0, BACK_MS, () => resetX(element));
         return;
       }
       slideX(element, max, releaseMs(max - dx, velocity), () => {

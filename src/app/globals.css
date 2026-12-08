@@ -7364,7 +7364,7 @@ html[data-tract-call="1"] .message-menu {
     transform: translateX(
       calc((var(--tab-index, 2) + var(--tab-drag, 0)) * 100%)
     );
-    transition: transform 0.34s cubic-bezier(0.32, 0.72, 0, 1);
+    transition: transform 0.46s cubic-bezier(0.32, 0.72, 0, 1);
     will-change: transform;
   }
   html.tabs-dragging .tg-tab-indicator {
@@ -7376,6 +7376,13 @@ html[data-tract-call="1"] .message-menu {
   }
   .tg-tabs .tg-tab.active {
     background: transparent;
+  }
+  /* Label and icon colours cross-fade as the pill arrives, like UIKit. */
+  .tg-tabs .tg-tab {
+    transition: color 0.32s ease, transform 0.12s ease;
+  }
+  .tg-tabs .tg-tab svg {
+    transition: color 0.32s ease, stroke 0.32s ease;
   }
 }
 @media (max-width: 760px) and (prefers-reduced-motion: reduce) {

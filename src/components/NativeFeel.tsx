@@ -61,22 +61,39 @@ export function NativeFeel() {
     let tx = 0,
       ty = 0,
       release: number | undefined;
+    // UIKit also waits a moment before highlighting a row, so a touch that
+    // becomes a swipe never flashes it: hold the pressed look back ~90 ms.
+    let moved = false,
+      pressDelay: number | undefined;
     const touchStart = (e: TouchEvent) => {
       const t = e.touches[0];
       if (!t) return;
       window.clearTimeout(release);
-      root.classList.remove("tract-panning");
+      window.clearTimeout(pressDelay);
+      moved = false;
+      root.classList.add("tract-panning");
+      pressDelay = window.setTimeout(() => {
+        if (!moved) root.classList.remove("tract-panning");
+      }, 90);
       tx = t.clientX;
       ty = t.clientY;
     };
     const touchMove = (e: TouchEvent) => {
       const t = e.touches[0];
-      if (!t || root.classList.contains("tract-panning")) return;
-      if (Math.hypot(t.clientX - tx, t.clientY - ty) > SLOP)
+      if (!t || moved) return;
+      if (Math.hypot(t.clientX - tx, t.clientY - ty) > SLOP) {
+        moved = true;
         root.classList.add("tract-panning");
+      }
     };
     const touchEnd = (e: TouchEvent) => {
       if (e.touches.length) return;
+      window.clearTimeout(pressDelay);
+      // A quick tap: show the pressed look for a beat, as iOS does.
+      if (!moved) {
+        root.classList.remove("tract-panning");
+        return;
+      }
       // Hold the class through the momentum frame that follows the lift.
       release = window.setTimeout(
         () => root.classList.remove("tract-panning"),

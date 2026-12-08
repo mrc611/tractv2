@@ -1,7 +1,8 @@
 "use client";
 import { withBase } from "@/lib/base";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { dragX, releaseMs, resetX, slideX } from "@/lib/swipe";
+import { BACK_MS, dragX, releaseMs, resetX, slideX } from "@/lib/swipe";
+import { markTabRebase, setTabDrag } from "./MobileTabs";
 import {
   AtSign,
   Bell,
@@ -288,11 +289,16 @@ export function MobileSettings({
         direction = Math.abs(dx) > Math.abs(dy) ? "h" : "v";
       if (direction === "h") {
         if (screen === null) {
-          // Tab swipe: the whole settings page follows the finger.
+          // Tab swipe, same as the other tabs: the page follows the finger,
+          // rubber-bands past the last tab (no wrap-around to Contacts) and
+          // the tab pill tracks it.
           event.preventDefault();
           const root = rootRef.current;
-          if (root) dragX(root, dx);
-          tabDx = dx;
+          const width = root?.getBoundingClientRect().width || 360;
+          const shift = dx < 0 ? dx * 0.25 : Math.min(width, dx);
+          if (root) dragX(root, shift);
+          tabDx = shift;
+          if (dx > 0) setTabDrag(-shift / width, true);
           return;
         }
         if (dx > 8) event.preventDefault();
@@ -319,15 +325,21 @@ export function MobileSettings({
       const width = root.getBoundingClientRect().width || 360;
       const flick =
         Math.abs(velocity) > 0.5 && Math.sign(velocity) === Math.sign(tabDx);
-      if (!(Math.abs(tabDx) > width * 0.3 || (flick && Math.abs(tabDx) > 30))) {
-        slideX(root, 0, 300, () => resetX(root));
+      // Settings is the last tab: only a swipe to the right leaves it.
+      if (
+        tabDx <= 0 ||
+        !(tabDx > width * 0.3 || (flick && tabDx > 30))
+      ) {
+        setTabDrag(0, false);
+        slideX(root, 0, BACK_MS, () => resetX(root));
         return;
       }
       leaving = true;
-      const target = tabDx < 0 ? -width : width;
-      slideX(root, target, releaseMs(target - tabDx, velocity), () =>
-        swipeRef.current?.(tabDx < 0 ? 1 : -1),
-      );
+      setTabDrag(-1, false);
+      slideX(root, width, releaseMs(width - tabDx, velocity), () => {
+        markTabRebase();
+        swipeRef.current?.(-1);
+      });
     };
     element.addEventListener("touchstart", began, { passive: true });
     element.addEventListener("touchmove", moved, { passive: false });

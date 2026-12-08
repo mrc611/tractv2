@@ -47,6 +47,17 @@ export function MobileTabs({
   );
 }
 
+let rebase = false;
+/** A swipe outside Messenger's list (settings) committed to a new tab. */
+export function markTabRebase() {
+  rebase = true;
+}
+export function consumeTabRebase() {
+  const was = rebase;
+  rebase = false;
+  return was;
+}
+
 /** Follow a screen swipe: -1..1 of a tab, 0 = resting on the active tab. */
 export function setTabDrag(progress: number, dragging: boolean) {
   const root = document.documentElement;
