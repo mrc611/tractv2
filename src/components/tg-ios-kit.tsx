@@ -24,7 +24,7 @@ import {
 import { createPortal } from "react-dom";
 import { X } from "lucide-react";
 import { swipeActionAt } from "@/lib/action-swipe";
-import { haptic } from "@/lib/haptics";
+import { haptic, tapHaptic } from "@/lib/haptics";
 import { animateX, bindHorizontalSwipe, swipeMotionEnabled } from "@/lib/swipe";
 
 export const TG_SPRING = { type: "spring", stiffness: 420, damping: 32, mass: 0.8 } as const;
@@ -180,7 +180,8 @@ export function TGTabBar<Id extends string>({
           onClick={(event) => {
             const element = indicator.current;
             if (event.detail > 0 && id !== activeTab) {
-              haptic();
+              // iPhone ticks natively via the ios-tick overlay.
+              tapHaptic();
               if (element) {
                 const from = getComputedStyle(element).transform || `translateX(${index * 100}%)`;
                 tap.current = { from, to: id };

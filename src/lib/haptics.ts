@@ -21,6 +21,16 @@ function iosTick() {
   window.setTimeout(() => label.remove(), 400);
 }
 
+/**
+ * A single tick for a tap on a control covered by the iOS tick overlay
+ * (lib/ios-tick.ts). On iPhone the overlay already ticks the real tap, so
+ * vibrating there as well would tick twice on older iOS versions. Elsewhere
+ * the Vibration API is the only feedback.
+ */
+export function tapHaptic() {
+  if (canVibrate()) haptic();
+}
+
 /** Duration in ms or a vibrate pattern. Older iOS versions may play one tick. */
 export function haptic(pattern: number | number[] = 12) {
   if (typeof window === "undefined") return;

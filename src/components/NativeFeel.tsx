@@ -27,6 +27,9 @@ export function NativeFeel() {
       if (target.closest(".bubble") && !target.closest(".reactions")) return;
       const el = target.closest(PRESSABLE);
       if (!el || el.matches(":disabled, [aria-disabled='true']")) return;
+      // Tabs and switches tick once when they activate. The hold tick would
+      // add a second vibration before the release on Android.
+      if (el.closest(".tg-tab, [role='switch']")) return;
       hold?.cancel();
       hold = trackTouchHold(e, () => {
         if (el.isConnected && !el.matches(":disabled, [aria-disabled='true']")) haptic();
