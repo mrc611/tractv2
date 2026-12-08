@@ -27,7 +27,14 @@ export function NativeFeel() {
       timer = undefined;
       held = false;
     };
-    const up = () => {
+    const up = (e: Event) => {
+      // WebKit grants user activation on touchend, not on a touch pointerup;
+      // let touchend handle touches so the haptic is allowed.
+      if (e instanceof PointerEvent && e.pointerType === "touch") {
+        window.clearTimeout(timer);
+        timer = undefined;
+        return;
+      }
       const fire = held && !canVibrate();
       cancel();
       if (fire) haptic(12);

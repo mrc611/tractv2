@@ -12,14 +12,17 @@ export const canVibrate = () =>
 function iosTick() {
   const label = document.createElement("label");
   label.ariaHidden = "true";
-  label.style.display = "none";
+  // Rendered (not display:none) but invisible: iOS 26 skips the haptic for
+  // switches that have no box.
+  label.style.cssText =
+    "position:fixed;left:0;top:0;width:1px;height:1px;opacity:0.01;overflow:hidden;pointer-events:none;z-index:-1";
   const input = document.createElement("input");
   input.type = "checkbox";
   input.setAttribute("switch", "");
   label.appendChild(input);
-  document.head.appendChild(label);
+  document.body.appendChild(label);
   label.click();
-  label.remove();
+  window.setTimeout(() => label.remove(), 400);
 }
 
 /** Duration in ms or a vibrate pattern. iOS plays one short tick per call. */

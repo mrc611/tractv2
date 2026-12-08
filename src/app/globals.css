@@ -6658,7 +6658,10 @@ a:focus-visible {
   /* Pin the shell to the screen edges instead of 100dvh: in an installed
      iOS PWA with a translucent status bar, dvh can come out shorter than the
      screen (or stay short after the keyboard), leaving a strip at the bottom. */
-  html .messenger {
+  /* .mobile-conversation sets position:relative elsewhere; with height:auto
+     that collapsed the open chat to 0px (black screen), so match it too. */
+  html .messenger,
+  html .messenger.mobile-conversation {
     position: fixed;
     inset: 0;
     height: auto;
