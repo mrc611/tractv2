@@ -1,5 +1,5 @@
-// Horizontal navigation: one moving surface over a stationary destination.
-// The finger drives one transform per frame; the compositor finishes the slide.
+// The finger drives the panels and indicator together. At release, their
+// compositor animations start on the same timeline tick.
 const IOS_EASE = "cubic-bezier(0.32, 0.72, 0, 1)";
 const SLOP = 10;
 const FLICK_MAX_AGE = 80;
@@ -7,6 +7,7 @@ const EDITABLE = "input, textarea, select, [contenteditable]:not([contenteditabl
 
 type Direction = -1 | 1;
 type Destination = { underlay?: HTMLElement; commit: () => void };
+type Indicator = { element: HTMLElement; index: number };
 type Gesture = {
   id: number;
   x: number;
@@ -30,13 +31,17 @@ export function swipeMotionEnabled(element: HTMLElement) {
   );
 }
 
-const translateX = (x: number) => `translate3d(${x}px, 0, 0)`;
+const translateX = (x: number, unit = "px") => `translate3d(${x}${unit}, 0, 0)`;
 
-export function animateX(element: HTMLElement, from: number, to: number, duration: number) {
+function animateTransform(element: HTMLElement, from: string, to: string, duration: number) {
   return element.animate(
-    [{ transform: translateX(from) }, { transform: translateX(to) }],
+    [{ transform: from }, { transform: to }],
     { duration, easing: IOS_EASE, fill: "forwards" },
   );
+}
+
+export function animateX(element: HTMLElement, from: number, to: number, duration: number) {
+  return animateTransform(element, translateX(from), translateX(to), duration);
 }
 
 // Some browsers dispatch a click after a drag. Catch it even if the swipe
@@ -72,31 +77,42 @@ export function bindHorizontalSwipe(
     destination,
     canStart,
     animate = true,
+    indicator,
   }: {
     destination: (direction: Direction) => Destination | undefined;
     canStart?: (event: PointerEvent) => boolean;
     animate?: boolean;
+    indicator?: Indicator;
   },
 ) {
   let gesture: Gesture | undefined;
   let frame = 0;
-  let animation: Animation | undefined;
+  let settling: Animation[] = [];
   let underlay: HTMLElement | undefined;
   let translated = false;
 
   const reveal = (next?: HTMLElement) => {
     if (underlay === next) return;
-    underlay?.removeAttribute("data-swipe-reveal");
+    if (underlay) {
+      underlay.removeAttribute("data-swipe-reveal");
+      underlay.style.transform = "";
+    }
     next?.setAttribute("data-swipe-reveal", "");
     underlay = next;
   };
-  const reset = () => {
-    if (animation) {
+  const cancelSettling = () => {
+    for (const animation of settling) {
       animation.onfinish = null;
       animation.cancel();
-      animation = undefined;
     }
-    if (translated) element.style.transform = "";
+    settling = [];
+  };
+  const reset = () => {
+    cancelSettling();
+    if (translated) {
+      element.style.transform = "";
+      if (indicator) indicator.element.style.transform = "";
+    }
     translated = false;
     reveal();
   };
@@ -110,9 +126,21 @@ export function bindHorizontalSwipe(
     }
     reset();
   };
+  const tracks = (g: Gesture, offset: number) => {
+    const transforms = [{ element, transform: translateX(offset) }];
+    const next = g.destination?.underlay;
+    if (next) {
+      transforms.push({ element: next, transform: translateX(offset - g.direction * g.width) });
+    }
+    if (indicator) {
+      const progress = indicator.index - offset / g.width;
+      transforms.push({ element: indicator.element, transform: translateX(progress * 100, "%") });
+    }
+    return transforms;
+  };
   const paint = (g: Gesture) => {
     reveal(g.destination?.underlay);
-    element.style.transform = translateX(g.offset);
+    for (const track of tracks(g, g.offset)) track.element.style.transform = track.transform;
     translated = true;
     g.painted = true;
   };
@@ -155,17 +183,23 @@ export function bindHorizontalSwipe(
       return;
     }
     const duration = commit
-      ? Math.min(240, Math.max(120, Math.abs(to - g.offset) / Math.max(Math.abs(velocity), 1.4)))
-      : 160;
-    animation = animateX(element, g.offset, to, duration);
+      ? Math.min(260, Math.max(160, Math.abs(to - g.offset) / Math.max(Math.abs(velocity), 1.4)))
+      : 200;
+    const from = tracks(g, g.offset);
+    const startTime = document.timeline.currentTime;
+    settling = tracks(g, to).map((track, index) => {
+      const animation = animateTransform(track.element, from[index].transform, track.transform, duration);
+      if (startTime !== null) animation.startTime = startTime;
+      return animation;
+    });
     // On commit, keep the surface off-screen until React activates the new
     // panel. The layout-effect cleanup then removes the transform and underlay.
-    animation.onfinish = commit ?? reset;
+    settling[0].onfinish = commit ?? reset;
   };
   const down = (event: PointerEvent) => {
     if (event.pointerType !== "touch" || !event.isPrimary) return;
     const target = event.target;
-    if (animation || (canStart && !canStart(event))) return;
+    if (canStart && !canStart(event)) return;
     if (target instanceof Element && target.closest(EDITABLE) && !target.closest(".ios-tick")) return;
     gesture = {
       id: event.pointerId,
@@ -196,6 +230,17 @@ export function bindHorizontalSwipe(
       g.width = element.clientWidth;
       if (!g.width) return;
       g.motion = animate && swipeMotionEnabled(element);
+      if (settling.length) {
+        // Pick up a settling swipe from its current onscreen position.
+        const transform = getComputedStyle(element).transform;
+        if (g.motion && transform !== "none") {
+          g.x -= new DOMMatrixReadOnly(transform).m41;
+          g.painted = true;
+          cancelSettling();
+        } else {
+          reset();
+        }
+      }
       suppressSwipeClick(event.pointerId);
     }
     updateOffset(g, event.clientX);
@@ -240,7 +285,7 @@ export function bindHorizontalSwipe(
     }
     // A deliberate press outside the moving panel (e.g. on the tab bar)
     // takes priority over an animation that has yet to select its destination.
-    if (animation && event.isPrimary && event.target instanceof Node && !element.contains(event.target)) {
+    if (settling.length && event.isPrimary && event.target instanceof Node && !element.contains(event.target)) {
       reset();
     }
   };

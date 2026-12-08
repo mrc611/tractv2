@@ -1,10 +1,6 @@
-// Tactile feedback that also works on iOS.
-//
-// Safari has no navigator.vibrate. Since iOS 18 toggling a native
-// <input type="checkbox" switch> through its <label> plays the system
-// selection haptic. WebKit only does that while handling a user activation
-// (touchend / pointerup / click) — not from touchstart or a timer — so on iOS
-// long-press feedback is played on release (see NativeFeel.tsx).
+// On browsers with the Vibration API, this also works from the hold timer.
+// Older iOS versions can tick on a programmatic switch toggle during a user
+// activation. iOS 26.5+ requires a trusted event (see ios-tick.ts).
 
 export const canVibrate = () =>
   typeof navigator !== "undefined" && typeof navigator.vibrate === "function";
@@ -25,7 +21,7 @@ function iosTick() {
   window.setTimeout(() => label.remove(), 400);
 }
 
-/** Duration in ms or a vibrate pattern. iOS plays one short tick per call. */
+/** Duration in ms or a vibrate pattern. Older iOS versions may play one tick. */
 export function haptic(pattern: number | number[] = 12) {
   if (typeof window === "undefined") return;
   try {

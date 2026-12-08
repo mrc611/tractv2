@@ -1,4 +1,5 @@
 "use client";
+import type { CSSProperties } from "react";
 import { MessageCircle, Phone, Settings, UsersRound } from "lucide-react";
 const TABS = [
   ["contacts", "Контакты", UsersRound],
@@ -18,7 +19,16 @@ export function MobileTabs({
   onSelect: (tab: MobileTab) => void;
 }) {
   return (
-    <nav className="tg-tabs" aria-label="Основная навигация">
+    <nav
+      className="tg-tabs"
+      aria-label="Основная навигация"
+      style={{ "--tab-count": TABS.length } as CSSProperties}
+    >
+      <span
+        className="tg-tab-indicator"
+        aria-hidden="true"
+        style={{ "--tab-index": MOBILE_TABS.indexOf(active) } as CSSProperties}
+      />
       {TABS.map(([tab, label, Icon]) => (
         <button
           key={tab}

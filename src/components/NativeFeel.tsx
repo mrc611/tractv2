@@ -2,10 +2,9 @@
 
 import { useEffect } from "react";
 import { canVibrate, haptic } from "@/lib/haptics";
+import { HOLD_SLOP, trackTouchHold } from "@/lib/hold";
 import { startIosTicks } from "@/lib/ios-tick";
 
-const HOLD_MS = 420;
-const SLOP = 8;
 // Elements that feel "pressable". Message bubbles have their own long-press
 // menu with its own tick, and text fields keep the system selection loupe.
 const PRESSABLE =
@@ -15,43 +14,23 @@ const SKIP = "input, textarea, select, [contenteditable='true']";
 // App-wide behaviours that make the PWA feel native. Mounted once in layout.
 export function NativeFeel() {
   useEffect(() => {
-    // Long-press tick on any pressable element, like iOS context menus.
-    // Android vibrates the moment the hold is recognised. iOS can only play
-    // a haptic inside a user activation, so there the tick is deferred to the
-    // finger lifting (pointerup), which still reads as "the press landed".
-    let timer: number | undefined,
-      held = false,
-      x = 0,
-      y = 0;
-    const cancel = () => {
-      window.clearTimeout(timer);
-      timer = undefined;
-      held = false;
-    };
-    // iPhone has no navigator.vibrate: ticks come from real switches laid
-    // over the controls in advance (lib/ios-tick.ts). Android vibrates here.
-    const ios = !canVibrate();
+    const vibrates = canVibrate();
+    const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) ||
+      (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
     const stopTicks = ios ? startIosTicks() : undefined;
-    const up = () => cancel();
+    let hold: ReturnType<typeof trackTouchHold> | undefined;
     const down = (e: PointerEvent) => {
-      cancel();
       if (e.pointerType !== "touch" || !e.isPrimary) return;
       const target = e.target as Element | null;
       if (!target?.closest || target.closest(SKIP)) return;
+      // The message menu handles its own haptic. Reactions are separate controls.
+      if (target.closest(".bubble") && !target.closest(".reactions")) return;
       const el = target.closest(PRESSABLE);
-      if (!el || (el as HTMLButtonElement).disabled) return;
-      x = e.clientX;
-      y = e.clientY;
-      if (ios) return;
-      timer = window.setTimeout(() => {
-        timer = undefined;
-        held = true;
-        haptic(12);
-      }, HOLD_MS);
-    };
-    const move = (e: PointerEvent) => {
-      if (Math.hypot(e.clientX - x, e.clientY - y) <= SLOP) return;
-      if (timer) cancel();
+      if (!el || el.matches(":disabled, [aria-disabled='true']")) return;
+      hold?.cancel();
+      hold = trackTouchHold(e, () => {
+        if (el.isConnected && !el.matches(":disabled, [aria-disabled='true']")) haptic();
+      });
     };
 
     // Like UIKit: once a touch turns into a scroll or swipe, nothing under the
@@ -81,7 +60,7 @@ export function NativeFeel() {
     const touchMove = (e: TouchEvent) => {
       const t = e.touches[0];
       if (!t || moved) return;
-      if (Math.hypot(t.clientX - tx, t.clientY - ty) > SLOP) {
+      if (Math.hypot(t.clientX - tx, t.clientY - ty) > HOLD_SLOP) {
         moved = true;
         root.classList.add("tract-panning");
       }
@@ -104,12 +83,7 @@ export function NativeFeel() {
     document.addEventListener("touchmove", touchMove, { passive: true });
     document.addEventListener("touchend", touchEnd, { passive: true });
     document.addEventListener("touchcancel", touchEnd, { passive: true });
-    document.addEventListener("pointerdown", down, { passive: true });
-    document.addEventListener("pointermove", move, { passive: true });
-    document.addEventListener("pointerup", up, { passive: true });
-    const interrupted = () => cancel();
-    document.addEventListener("pointercancel", interrupted, { passive: true });
-    window.addEventListener("scroll", cancel, { passive: true, capture: true });
+    if (vibrates) document.addEventListener("pointerdown", down, { passive: true });
 
     // iOS 26 standalone: the window is short by the status-bar height
     // (WebKit 313800) and env(safe-area-inset-top) can read 0 (WebKit
@@ -144,22 +118,19 @@ export function NativeFeel() {
     void navigator.storage?.persist?.().catch(() => {});
 
     return () => {
-      cancel();
+      hold?.cancel();
       stopTicks?.();
       window.clearTimeout(settle);
       window.removeEventListener("orientationchange", measureTop);
       window.removeEventListener("resize", measureTop);
       document.removeEventListener("pointerdown", down);
-      document.removeEventListener("pointermove", move);
-      document.removeEventListener("pointerup", up);
-      document.removeEventListener("pointercancel", interrupted);
       document.removeEventListener("touchstart", touchStart);
       document.removeEventListener("touchmove", touchMove);
       document.removeEventListener("touchend", touchEnd);
       document.removeEventListener("touchcancel", touchEnd);
+      window.clearTimeout(pressDelay);
       window.clearTimeout(release);
       root.classList.remove("tract-panning");
-      window.removeEventListener("scroll", cancel, { capture: true });
     };
   }, []);
   return null;

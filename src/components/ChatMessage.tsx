@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useId, useLayoutEffect, useRef, useState, type TouchEvent } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type PointerEvent } from "react";
 import { createPortal } from "react-dom";
 import {
   CheckCheck,
@@ -28,6 +28,8 @@ import { getReaction, MORE_REACTIONS, QUICK_REACTIONS, type Reaction } from "@/l
 import { ReactionEmoji } from "./ReactionEmoji";
 import { Avatar, formatDuration } from "./ui";
 import { decrypt } from "@/lib/secret";
+import { canVibrate, haptic } from "@/lib/haptics";
+import { trackTouchHold } from "@/lib/hold";
 // The longest one-shot WebP is 2.9s; then use the still in the thread.
 const REACTION_PLAY_MS = 3200;
 const heights = Array.from({ length: 54 }, (_, i) =>
@@ -188,7 +190,7 @@ export default function ChatMessage({
       failed: boolean;
     } | null>(null);
   const menuRef = useRef<HTMLDialogElement>(null),
-    press = useRef<number | undefined>(undefined),
+    press = useRef<ReturnType<typeof trackTouchHold> | null>(null),
     reactionTimer = useRef<number | undefined>(undefined),
     menuPress = useRef<"content" | "backdrop" | null>(null);
   const moreId = useId();
@@ -200,14 +202,21 @@ export default function ChatMessage({
     setMore(false);
     setMenu(source);
   };
-  const beginPress = (event: TouchEvent<HTMLDivElement>) => {
-    if (!canOpenMenu || (event.target as Element).closest(".reactions, .message-action-trigger")) return;
-    window.clearTimeout(press.current);
-    press.current = window.setTimeout(() => openMenu("pointer"), 420);
-  };
   const endPress = () => {
-    window.clearTimeout(press.current);
-    press.current = undefined;
+    press.current?.cancel();
+    press.current = null;
+  };
+  const openHoldMenu = () => {
+    endPress();
+    if (!canOpenMenu || menu) return;
+    if (canVibrate()) haptic();
+    openMenu("pointer");
+  };
+  const beginPress = (event: PointerEvent<HTMLDivElement>) => {
+    if (event.pointerType !== "touch" || !event.isPrimary || !canOpenMenu || menu) return;
+    if ((event.target as Element).closest(".reactions, .message-action-trigger")) return;
+    endPress();
+    press.current = trackTouchHold(event.nativeEvent, openHoldMenu);
   };
   useEffect(() => {
     if (!m.encrypted) return;
@@ -244,7 +253,9 @@ export default function ChatMessage({
     return () => dialog.close();
   }, [menu]);
   useEffect(() => () => {
-    window.clearTimeout(press.current);
+    press.current?.cancel();
+  }, [canOpenMenu]);
+  useEffect(() => () => {
     window.clearTimeout(reactionTimer.current);
   }, []);
   const closeMenu = () => {
@@ -312,13 +323,17 @@ export default function ChatMessage({
         className={`bubble ${m.type} ${m.pending ? "pending" : ""}`}
         onContextMenu={(e) => {
           e.preventDefault();
+          const touch = "pointerType" in e.nativeEvent && e.nativeEvent.pointerType === "touch";
+          const hold = press.current;
+          if (hold && !hold.signal.aborted) {
+            openHoldMenu();
+            return;
+          }
           endPress();
-          openMenu(e.button === 2 ? "pointer" : "keyboard");
+          if (touch && hold) return;
+          openMenu(e.button === 2 || touch ? "pointer" : "keyboard");
         }}
-        onTouchStart={beginPress}
-        onTouchMove={endPress}
-        onTouchEnd={endPress}
-        onTouchCancel={endPress}
+        onPointerDown={beginPress}
       >
         {canOpenMenu && (
           <button

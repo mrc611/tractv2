@@ -6662,8 +6662,7 @@ a:focus-visible {
   }
 }
 
-/* Only the outgoing screen moves. The other tabs are laid out underneath,
-   but remain inert and hidden unless a swipe is revealing one of them. */
+/* Inactive tab panels are mounted for paging and stay inert as they slide in. */
 @media (max-width: 760px) {
   .messenger > .tg-settings,
   .messenger > [data-tab-inactive] {
@@ -6692,19 +6691,41 @@ a:focus-visible {
    app paint the whole window, like a native tab bar. */
 @media (max-width: 760px) {
   .tg-tabs {
+    --tab-padding: 10px;
+    --tab-top: 6px;
     left: 0;
     right: 0;
     bottom: 0;
     width: 100%;
     max-width: none;
     height: calc(66px + env(safe-area-inset-bottom));
-    padding: 6px 10px calc(6px + env(safe-area-inset-bottom));
+    padding: var(--tab-top) var(--tab-padding) calc(6px + env(safe-area-inset-bottom));
     transform: none;
     border-radius: 24px 24px 0 0;
     border-left: 0;
     border-right: 0;
     border-bottom: 0;
     background: var(--rail);
+  }
+  .tg-tab-indicator {
+    position: absolute;
+    top: var(--tab-top);
+    left: var(--tab-padding);
+    width: calc((100% - 2 * var(--tab-padding)) / var(--tab-count));
+    height: 54px;
+    border-radius: 17px;
+    background: var(--accent-wash);
+    pointer-events: none;
+    transform: translate3d(calc(var(--tab-index) * 100%), 0, 0);
+  }
+  .tg-tabs .tg-tab {
+    position: relative;
+    flex: 1 1 0;
+    min-width: 0;
+    transition: transform 0.12s ease;
+  }
+  .tg-tabs .tg-tab.active {
+    background: transparent;
   }
   .tg-settings-scroll {
     padding-bottom: calc(84px + env(safe-area-inset-bottom));

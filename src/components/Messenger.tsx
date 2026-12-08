@@ -653,15 +653,16 @@ export default function Messenger({
       clearInterval(interval);
     };
   }, [ready, sync, notify]);
-  // Mobile tab panels are already mounted. Only slide the outgoing panel;
-  // the destination and tab bar stay put, with no React work during the drag.
+  // Both panels and the tab indicator follow the swipe without React renders.
   useLayoutEffect(() => {
     const root = messengerRef.current;
     if (!root || !mobileViewport || mobileChat || overlayOpen) return;
     const panel = root.querySelector<HTMLElement>(`[data-tab-panel="${activeTab}"]`);
     if (!panel) return;
     const index = MOBILE_TABS.indexOf(activeTab);
+    const indicator = root.querySelector<HTMLElement>(".tg-tab-indicator");
     return bindHorizontalSwipe(panel, {
+      indicator: indicator ? { element: indicator, index } : undefined,
       canStart: () => !panel.hasAttribute("data-tab-swipe-disabled"),
       destination: (direction) => {
         const next = MOBILE_TABS[index - direction];

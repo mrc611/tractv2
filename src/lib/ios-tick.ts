@@ -9,11 +9,10 @@
 // element as usual.
 //
 //  - "tap":  tick on every tap (tab bar, switches, menu actions, reactions).
-//  - "hold": tick only when the press was a long press (message bubbles); a
-//            short tap is cancelled on the switch (no tick) and re-delivered
-//            to whatever sits under the finger (photo, reaction, link…).
+//  - "hold": allow the switch's tick on a stationary hold's release if iOS
+//            dispatches a real click. Forward taps to the bubble content.
 
-const HOLD_MS = 400;
+import { HOLD_MS, HOLD_SLOP } from "./hold";
 type Mode = "tap" | "hold";
 
 const attached = new WeakSet<Element>();
@@ -33,10 +32,18 @@ function attach(host: HTMLElement, mode: Mode) {
   input.tabIndex = -1;
   label.appendChild(input);
 
-  let downAt = 0;
-  label.addEventListener("pointerdown", () => {
-    downAt = performance.now();
-  });
+  let hold: { x: number; y: number; time: number } | undefined;
+  if (mode === "hold") {
+    label.addEventListener("pointerdown", (event) => {
+      hold = event.pointerType === "touch" && event.isPrimary
+        ? { x: event.clientX, y: event.clientY, time: event.timeStamp }
+        : undefined;
+    });
+    label.addEventListener("pointermove", (event) => {
+      if (hold && Math.hypot(event.clientX - hold.x, event.clientY - hold.y) > HOLD_SLOP) hold = undefined;
+    });
+    label.addEventListener("pointercancel", () => { hold = undefined; });
+  }
   // The label's activation clicks the switch; that second click must not
   // reach the host (it would run its onClick twice).
   input.addEventListener("click", (e) => e.stopPropagation());
@@ -45,7 +52,9 @@ function attach(host: HTMLElement, mode: Mode) {
   label.addEventListener("click", (e) => {
     if (mode === "tap") return; // tick + let the click bubble to the host
     e.stopPropagation();
-    if (performance.now() - downAt >= HOLD_MS) return; // long press: tick
+    const held = hold && e.isTrusted && e.timeStamp - hold.time >= HOLD_MS;
+    hold = undefined;
+    if (held) return;
     // Short tap on a bubble: no tick; hand the tap to what is underneath.
     e.preventDefault();
     const under = document
