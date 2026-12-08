@@ -7414,3 +7414,51 @@ html[data-tract-call="1"] .message-menu {
 :root {
   --sat: max(env(safe-area-inset-top), var(--sat-js, 0px));
 }
+
+/* ---- One row style: chats, contacts and calls ----
+   The three lists set different avatar sizes inline (46/54/43) and their
+   own type scales; like iOS lists, they share one avatar and one type. */
+.chat-row .avatar,
+.person-row.contact .avatar,
+.person-row.call-row .avatar {
+  width: 46px !important;
+  height: 46px !important;
+  min-width: 46px !important;
+  font-size: 15px !important;
+}
+.chat-row,
+.person-row.contact,
+.person-row.call-row {
+  min-height: 70px !important;
+}
+.chat-row-head strong,
+.person-row.contact .row-copy strong,
+.person-row.call-row .row-copy strong {
+  font-size: 14px !important;
+  font-weight: 600 !important;
+}
+.chat-row-preview,
+.person-row.contact .row-copy small,
+.person-row.call-row .row-copy small {
+  font-size: 13px !important;
+}
+@media (max-width: 760px) {
+  .chat-row .avatar,
+  .person-row.contact .avatar,
+  .person-row.call-row .avatar {
+    width: 54px !important;
+    height: 54px !important;
+    min-width: 54px !important;
+    font-size: 17px !important;
+  }
+  .chat-row-head strong,
+  .person-row.contact .row-copy strong,
+  .person-row.call-row .row-copy strong {
+    font-size: 16px !important;
+  }
+  .chat-row-preview,
+  .person-row.contact .row-copy small,
+  .person-row.call-row .row-copy small {
+    font-size: 14px !important;
+  }
+}
