@@ -28,6 +28,169 @@ function load(file: File): Promise<HTMLImageElement> {
   });
 }
 
+function ascii(bytes: Uint8Array, start: number, length: number) {
+  return String.fromCharCode(...bytes.subarray(start, start + length));
+}
+
+function join(parts: Uint8Array[]): Uint8Array {
+  const size = parts.reduce((total, part) => total + part.length, 0);
+  const out = new Uint8Array(size);
+  let offset = 0;
+  for (const part of parts) {
+    out.set(part, offset);
+    offset += part.length;
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------------------
+// Animated formats keep their pixel data untouched: metadata is removed from
+// the container, so loops and frames survive. A picture re-encoded through a
+// canvas would lose the animation, which is why these paths exist.
+
+/** Drops GIF comment/plain-text/metadata extensions, keeps frames and loop. */
+export function stripGifMetadata(input: Uint8Array): Uint8Array | null {
+  if (input.length < 13) return null;
+  const signature = ascii(input, 0, 6);
+  if (signature !== "GIF87a" && signature !== "GIF89a") return null;
+  const parts: Uint8Array[] = [input.subarray(0, 13)];
+  let offset = 13;
+  const packed = input[10];
+  if (packed & 0x80) {
+    const table = 3 * (1 << ((packed & 0x07) + 1));
+    if (offset + table > input.length) return null;
+    parts.push(input.subarray(offset, offset + table));
+    offset += table;
+  }
+  const skipSubBlocks = (start: number) => {
+    let at = start;
+    while (at < input.length) {
+      const size = input[at];
+      at += 1 + size;
+      if (size === 0) return at;
+    }
+    return -1;
+  };
+  while (offset < input.length) {
+    const marker = input[offset];
+    if (marker === 0x3b) {
+      parts.push(input.subarray(offset, offset + 1)); // trailer
+      return join(parts);
+    }
+    if (marker === 0x21) {
+      if (offset + 2 >= input.length) return null;
+      const label = input[offset + 1];
+      const block = input[offset + 2];
+      let keep = label === 0xf9; // graphic control: frame timing/transparency
+      if (label === 0xff) {
+        const name = ascii(input, offset + 3, Math.min(block, 11));
+        // Looping animation lives in an application extension.
+        keep = name.startsWith("NETSCAPE") || name.startsWith("ANIMEXTS");
+      }
+      const end = skipSubBlocks(offset + 2);
+      if (end < 0) return null;
+      if (keep) parts.push(input.subarray(offset, end));
+      offset = end;
+      continue;
+    }
+    if (marker === 0x2c) {
+      if (offset + 10 > input.length) return null;
+      const flags = input[offset + 9];
+      let at = offset + 10;
+      if (flags & 0x80) at += 3 * (1 << ((flags & 0x07) + 1));
+      if (at >= input.length) return null;
+      at += 1; // LZW minimum code size
+      const end = skipSubBlocks(at);
+      if (end < 0) return null;
+      parts.push(input.subarray(offset, end));
+      offset = end;
+      continue;
+    }
+    return null;
+  }
+  return null;
+}
+
+/** Removes WebP EXIF/XMP chunks and their VP8X flags, keeps ANIM/ANMF frames. */
+export function stripWebpMetadata(input: Uint8Array): Uint8Array | null {
+  if (input.length < 12) return null;
+  if (ascii(input, 0, 4) !== "RIFF" || ascii(input, 8, 4) !== "WEBP")
+    return null;
+  const view = new DataView(input.buffer, input.byteOffset, input.byteLength);
+  const parts: Uint8Array[] = [];
+  let offset = 12;
+  while (offset + 8 <= input.length) {
+    const fourcc = ascii(input, offset, 4);
+    const size = view.getUint32(offset + 4, true);
+    const end = offset + 8 + size + (size & 1);
+    if (end > input.length) return null;
+    if (fourcc !== "EXIF" && fourcc !== "XMP ") {
+      const chunk = input.slice(offset, end);
+      if (fourcc === "VP8X" && size >= 1) {
+        chunk[8] &= ~0x0c; // clear the EXIF (0x08) and XMP (0x04) flags
+      }
+      parts.push(chunk);
+    }
+    offset = end;
+  }
+  if (offset !== input.length) return null;
+  const body = join(parts);
+  const out = new Uint8Array(12 + body.length);
+  out.set(input.subarray(0, 12), 0);
+  out.set(body, 12);
+  new DataView(out.buffer).setUint32(4, 4 + body.length, true); // RIFF size
+  return out;
+}
+
+export function hasPngChunk(input: Uint8Array, name: string) {
+  if (input.length < 16) return false;
+  const view = new DataView(input.buffer, input.byteOffset, input.byteLength);
+  let offset = 8;
+  while (offset + 8 <= input.length) {
+    const size = view.getUint32(offset);
+    const type = ascii(input, offset + 4, 4);
+    if (type === name) return true;
+    offset += 12 + size;
+    if (type === "IEND") break;
+  }
+  return false;
+}
+
+/** Strips PNG text/EXIF chunks; used for APNG so its animation is kept. */
+export function stripPngMetadata(input: Uint8Array): Uint8Array | null {
+  if (input.length < 16 || input[0] !== 0x89 || ascii(input, 1, 3) !== "PNG")
+    return null;
+  const drop = new Set(["eXIf", "tEXt", "zTXt", "iTXt", "tIME"]);
+  const view = new DataView(input.buffer, input.byteOffset, input.byteLength);
+  const parts: Uint8Array[] = [input.subarray(0, 8)];
+  let offset = 8;
+  while (offset + 8 <= input.length) {
+    const size = view.getUint32(offset);
+    const type = ascii(input, offset + 4, 4);
+    const end = offset + 12 + size;
+    if (end > input.length) return null;
+    if (!drop.has(type)) parts.push(input.subarray(offset, end));
+    offset = end;
+    if (type === "IEND") return join(parts);
+  }
+  return null;
+}
+
+/** Returns the sanitized animated image, or null for a still picture. */
+function stripAnimatedMetadata(
+  input: Uint8Array,
+): { bytes: Uint8Array; mime: string } | null {
+  const gif = stripGifMetadata(input);
+  if (gif) return { bytes: gif, mime: "image/gif" };
+  const webp = stripWebpMetadata(input);
+  if (webp) return { bytes: webp, mime: "image/webp" };
+  if (hasPngChunk(input, "acTL")) {
+    const png = stripPngMetadata(input);
+    if (png) return { bytes: png, mime: "image/png" };
+  }
+  return null;
+}
+
 // Profile photos are shown at ~100 px, so a square 512 px JPEG keeps the
 // snapshot small while staying sharp on a retina screen.
 const AVATAR_SIDE = 512;
@@ -60,12 +223,29 @@ export async function prepareAvatar(file: File): Promise<string> {
   return data;
 }
 
-// Every picture is redrawn through a canvas, even when it is small enough to
-// send as is. That is what removes EXIF/XMP/IPTC and with them the camera
-// model, timestamps and GPS coordinates. GIF/WebP are flattened for the same
-// reason: their animation frames can carry metadata too.
-/** Returns a metadata-free JPEG ready to send. */
+/**
+ * Returns a metadata-free picture ready to send. Animated GIF/WebP/APNG keep
+ * their frames and only lose container metadata; everything else is redrawn
+ * through a canvas, which drops EXIF/XMP/IPTC including GPS coordinates.
+ */
 export async function preparePhoto(file: File): Promise<{ blob: Blob; name: string }> {
+  const type = file.type.toLowerCase();
+  const maybeAnimated =
+    type === "image/gif" ||
+    type === "image/webp" ||
+    type === "image/png" ||
+    /\.(gif|webp|png)$/i.test(file.name);
+  if (maybeAnimated) {
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const clean = stripAnimatedMetadata(bytes);
+    if (clean) {
+      const copy = clean.bytes.slice();
+      return {
+        blob: new Blob([copy.buffer as ArrayBuffer], { type: clean.mime }),
+        name: file.name,
+      };
+    }
+  }
   const img = await load(file);
   const w = img.naturalWidth,
     h = img.naturalHeight;
