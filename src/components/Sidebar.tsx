@@ -127,8 +127,8 @@ export function Sidebar({
   search,
   setSearch,
   searchRef,
-  onSettings,
-  rootRef,
+  inactive,
+  covered,
 }: {
   data: Snapshot;
   section: Section;
@@ -141,9 +141,9 @@ export function Sidebar({
   connected: boolean;
   search: string;
   setSearch: (s: string) => void;
-  searchRef: React.RefObject<HTMLInputElement | null>;
-  onSettings: () => void;
-  rootRef?: React.RefObject<HTMLElement | null>;
+  searchRef?: React.RefObject<HTMLInputElement | null>;
+  inactive: boolean;
+  covered: boolean;
 }) {
   const [filter, setFilter] = useState("all"),
     [more, setMore] = useState(false),
@@ -152,58 +152,65 @@ export function Sidebar({
   const mode = section === "saved" ? "chats" : section;
   const last = useMemo(() => {
     const map = new Map<string, Snapshot["messages"][0]>();
-    for (const m of data.messages) map.set(m.chatId, m);
+    if (mode === "chats") {
+      for (const m of data.messages) map.set(m.chatId, m);
+    }
     return map;
-  }, [data.messages]);
+  }, [data.messages, mode]);
   const persons = useMemo(
     () => new Map(data.people.map((p) => [p.id, p])),
     [data.people],
   );
   const q = search.toLowerCase().trim();
-  const contactList = data.people
-    .filter((p) => p.id !== data.me.id && p.name.toLowerCase().includes(q))
-    .sort((a, b) => a.name.localeCompare(b.name, "ru"));
-  const contactGroups = new Map<string, Person[]>();
-  for (const person of contactList) {
-    const first = person.name.trim().charAt(0).toUpperCase(),
-      letter = /[A-ZА-ЯЁ]/.test(first) ? first : "#";
-    const group = contactGroups.get(letter);
-    if (group) group.push(person);
-    else contactGroups.set(letter, [person]);
-  }
-  const contactLetters = [...contactGroups.keys()].sort((a, b) =>
-    a.localeCompare(b, "ru"),
-  );
+  const { contactGroups, contactLetters } = useMemo(() => {
+    const contactGroups = new Map<string, Person[]>();
+    if (mode === "contacts") {
+      const people = data.people
+        .filter((p) => p.id !== data.me.id && p.name.toLowerCase().includes(q))
+        .sort((a, b) => a.name.localeCompare(b.name, "ru"));
+      for (const person of people) {
+        const first = person.name.trim().charAt(0).toUpperCase();
+        const letter = /[A-ZА-ЯЁ]/.test(first) ? first : "#";
+        const group = contactGroups.get(letter);
+        if (group) group.push(person);
+        else contactGroups.set(letter, [person]);
+      }
+    }
+    const contactLetters = [...contactGroups.keys()].sort((a, b) => a.localeCompare(b, "ru"));
+    return { contactGroups, contactLetters };
+  }, [data.people, data.me.id, mode, q]);
   const listRef = useRef<HTMLDivElement>(null);
   const jumpToLetter = (letter: string) => {
     listRef.current
       ?.querySelector(`[data-letter="${letter}"]`)
       ?.scrollIntoView({ block: "start" });
   };
-  const filtered = data.chats
-    .filter(
-      (c) =>
-        c.kind !== "saved" &&
-        (!q ||
-          c.name.toLowerCase().includes(q) ||
-          data.messages.some(
-            (m) =>
-              m.chatId === c.id &&
-              !m.encrypted &&
-              m.text.toLowerCase().includes(q),
-          )) &&
-        (filter === "all" ||
-          (filter === "direct" &&
-            (c.kind === "direct" || c.kind === "secret")) ||
-          (filter === "group" && c.kind === "group") ||
-          (filter === "unread" && c.unread > 0) ||
-          (filter === "secret" && c.kind === "secret")),
-    )
-    .sort(
-      (a, b) =>
-        new Date(last.get(b.id)?.createdAt || b.createdAt).getTime() -
-        new Date(last.get(a.id)?.createdAt || a.createdAt).getTime(),
-    );
+  const filtered = useMemo(() => {
+    if (mode !== "chats") return [];
+    return data.chats
+      .filter(
+        (c) =>
+          c.kind !== "saved" &&
+          (!q ||
+            c.name.toLowerCase().includes(q) ||
+            data.messages.some(
+              (m) =>
+                m.chatId === c.id &&
+                !m.encrypted &&
+                m.text.toLowerCase().includes(q),
+            )) &&
+          (filter === "all" ||
+            (filter === "direct" && (c.kind === "direct" || c.kind === "secret")) ||
+            (filter === "group" && c.kind === "group") ||
+            (filter === "unread" && c.unread > 0) ||
+            (filter === "secret" && c.kind === "secret")),
+      )
+      .sort(
+        (a, b) =>
+          new Date(last.get(b.id)?.createdAt || b.createdAt).getTime() -
+          new Date(last.get(a.id)?.createdAt || a.createdAt).getTime(),
+      );
+  }, [data.chats, data.messages, mode, q, filter, last]);
   const renderChat = (c: Chat) => {
     const m = last.get(c.id),
       p = c.memberIds
@@ -288,7 +295,12 @@ export function Sidebar({
     </div>
   );
   return (
-    <aside className="sidebar" ref={rootRef}>
+    <aside
+      className="sidebar"
+      data-tab-panel={mode}
+      data-tab-inactive={inactive || undefined}
+      inert={inactive || covered}
+    >
       <div className="sidebar-top">
         <div className="sidebar-heading">
           <h1>
@@ -495,7 +507,7 @@ export function Sidebar({
                 ))}
               </div>
             ))}
-            {!contactList.length && (
+            {!contactLetters.length && (
               <Empty
                 icon={UsersRound}
                 title="Нет контактов"

@@ -1,8 +1,7 @@
 "use client";
 import { withBase } from "@/lib/base";
-import { useCallback, useEffect, useRef, useState } from "react";
-import { BACK_MS, dragX, releaseMs, resetX, slideX } from "@/lib/swipe";
-import { markTabRebase, setTabDrag } from "./MobileTabs";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { bindHorizontalSwipe } from "@/lib/swipe";
 import {
   AtSign,
   Bell,
@@ -50,7 +49,6 @@ type Screen =
   | "password";
 type DeviceSession = { current: boolean; agent: string; createdAt: string };
 const PULL = 84;
-const SWIPE = 112;
 const TITLES: Record<Exclude<Screen, null>, string> = {
   edit: "Мой профиль",
   devices: "Устройства",
@@ -96,28 +94,27 @@ function formatBytes(value: number) {
 export function MobileSettings({
   data,
   action,
+  active,
+  gestures,
   onClose,
   onLogout,
   onAdmin,
-  onTabSwipe,
   notify,
   install,
   build = "",
   version = "",
-  animateIn = true,
 }: {
   data: Snapshot;
   action: Action;
+  active: boolean;
+  gestures: boolean;
   onClose: () => void;
   onLogout: () => void;
   onAdmin: () => void;
-  onTabSwipe?: (delta: number) => void;
   notify: (s: string) => void;
   install: InstallPrompt | null;
   build?: string;
   version?: string;
-  /** false when reached by a tab swipe: that swipe already was the transition. */
-  animateIn?: boolean;
 }) {
   const [screen, setScreen] = useState<Screen>(null),
     [name, setName] = useState(data.me.name),
@@ -154,7 +151,7 @@ export function MobileSettings({
       "checking" | "on" | "off" | "blocked" | "unsupported"
     >("checking");
 
-  useScreenHistory(screen !== null, () => setScreen(null));
+  useScreenHistory(active && screen !== null, () => setScreen(null));
   const runUpdate = async () => {
     if (updateState === "checking" || updateState === "reloading") return;
     setUpdateState("checking");
@@ -192,16 +189,7 @@ export function MobileSettings({
     return () => window.clearTimeout(timer);
   }, [screen, refreshPush]);
   const rootRef = useRef<HTMLElement>(null),
-    scroll = useRef<HTMLDivElement>(null),
-    swipeRef = useRef(onTabSwipe),
-    expandedRef = useRef(expanded);
-
-  useEffect(() => {
-    swipeRef.current = onTabSwipe;
-  }, [onTabSwipe]);
-  useEffect(() => {
-    expandedRef.current = expanded;
-  }, [expanded]);
+    scroll = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const timer = window.setTimeout(
       () =>
@@ -220,9 +208,10 @@ export function MobileSettings({
     return () => window.clearTimeout(timer);
   }, [data.me.name, data.me.bio, data.me.handle, data.me.discoverable]);
   useEffect(() => {
-    document.documentElement.classList.toggle("tg-viewing-avatar", full);
+    if (!active || !full) return;
+    document.documentElement.classList.add("tg-viewing-avatar");
     return () => document.documentElement.classList.remove("tg-viewing-avatar");
-  }, [full]);
+  }, [active, full]);
   useEffect(() => {
     const timer = window.setTimeout(() => {
       setConfirmEnd(false);
@@ -253,94 +242,43 @@ export function MobileSettings({
       .then((estimate) => setUsage(estimate.usage || 0))
       .catch(() => {});
   }, [screen, confirmClear]);
-  // Horizontal edge-swipe goes back, vertical pull-down grows the avatar.
+  // Inside settings an edge swipe returns to the root, never to another tab.
+  useLayoutEffect(() => {
+    const panel = rootRef.current;
+    if (!panel || !active || !gestures || !screen) return;
+    return bindHorizontalSwipe(panel, {
+      canStart: (event) => event.clientX < 46,
+      destination: (direction) => direction === 1 ? { commit: () => setScreen(null) } : undefined,
+      animate: false,
+    });
+  }, [active, gestures, screen]);
+
+  // Pulling down at the top of the root settings page expands the avatar.
+  // Leave horizontal movement and normal vertical scrolling alone.
   useEffect(() => {
     const element = scroll.current;
-    if (!element) return;
-    let x = 0,
-      y = 0,
-      tabDx = 0,
-      lastX = 0,
-      lastAt = 0,
-      velocity = 0,
-      leaving = false,
-      direction: "none" | "h" | "v" = "none",
-      started = false;
+    if (!element || !active || !gestures || screen || full) return;
+    let start: Touch | undefined;
     const began = (event: TouchEvent) => {
-      if (event.touches.length !== 1 || leaving) return;
-      x = lastX = event.touches[0].clientX;
-      y = event.touches[0].clientY;
-      lastAt = performance.now();
-      tabDx = 0;
-      velocity = 0;
-      direction = "none";
-      started = true;
+      start = event.touches.length === 1 && element.scrollTop <= 0 ? event.touches[0] : undefined;
     };
     const moved = (event: TouchEvent) => {
-      if (!started) return;
-      const dx = (event.touches[0]?.clientX ?? x) - x,
-        dy = (event.touches[0]?.clientY ?? y) - y,
-        now = performance.now(),
-        cx = event.touches[0]?.clientX ?? lastX;
-      if (now > lastAt) velocity = (cx - lastX) / (now - lastAt);
-      lastX = cx;
-      lastAt = now;
-      if (direction === "none" && (Math.abs(dx) > 14 || Math.abs(dy) > 14))
-        direction = Math.abs(dx) > Math.abs(dy) ? "h" : "v";
-      if (direction === "h") {
-        if (screen === null) {
-          // Tab swipe, same as the other tabs: the page follows the finger,
-          // rubber-bands past the last tab (no wrap-around to Contacts) and
-          // the tab pill tracks it.
-          event.preventDefault();
-          const root = rootRef.current;
-          const width = root?.getBoundingClientRect().width || 360;
-          const shift = dx < 0 ? dx * 0.25 : Math.min(width, dx);
-          if (root) dragX(root, shift);
-          tabDx = shift;
-          if (dx > 0) setTabDrag(-shift / width, true);
-          return;
-        }
-        if (dx > 8) event.preventDefault();
-        if (x < 46 && dx > SWIPE) {
-          started = false;
-          setScreen(null);
-        }
+      if (!start || event.touches.length !== 1) return;
+      const touch = event.touches[0];
+      const dx = Math.abs(touch.clientX - start.clientX);
+      const dy = touch.clientY - start.clientY;
+      if (dy < -10 || (dx > 10 && dx > Math.abs(dy))) {
+        start = undefined;
         return;
       }
-      if (direction !== "v" || screen !== null || element.scrollTop > 0) return;
-      if (dy <= 0) return;
+      if (dy <= 4 || dy <= dx * 1.3 || !event.cancelable) return;
       event.preventDefault();
       if (dy < PULL) return;
-      x = event.touches[0]?.clientX ?? x;
-      y = event.touches[0]?.clientY ?? y;
-      if (!expandedRef.current) setExpanded(true);
-      else setFull(true);
+      start = undefined;
+      if (expanded) setFull(true);
+      else setExpanded(true);
     };
-    const ended = () => {
-      const wasTab = started && direction === "h" && screen === null;
-      started = false;
-      const root = rootRef.current;
-      if (!wasTab || !root) return;
-      const width = root.getBoundingClientRect().width || 360;
-      const flick =
-        Math.abs(velocity) > 0.5 && Math.sign(velocity) === Math.sign(tabDx);
-      // Settings is the last tab: only a swipe to the right leaves it.
-      if (
-        tabDx <= 0 ||
-        !(tabDx > width * 0.3 || (flick && tabDx > 30))
-      ) {
-        setTabDrag(0, false);
-        slideX(root, 0, BACK_MS, () => resetX(root));
-        return;
-      }
-      leaving = true;
-      setTabDrag(-1, false);
-      slideX(root, width, releaseMs(width - tabDx, velocity), () => {
-        markTabRebase();
-        swipeRef.current?.(-1);
-      });
-    };
+    const ended = () => { start = undefined; };
     element.addEventListener("touchstart", began, { passive: true });
     element.addEventListener("touchmove", moved, { passive: false });
     element.addEventListener("touchend", ended);
@@ -351,39 +289,7 @@ export function MobileSettings({
       element.removeEventListener("touchend", ended);
       element.removeEventListener("touchcancel", ended);
     };
-  }, [screen]);
-
-  useEffect(() => {
-    const root = rootRef.current;
-    if (!root || window.matchMedia("(prefers-reduced-motion: reduce)").matches)
-      return;
-    // Reached by a tab swipe: that swipe itself was the transition.
-    if (!animateIn || !window.matchMedia("(max-width: 760px)").matches) return;
-    // One compositor-only CSS slide on the root.
-    root.style.willChange = "transform";
-    dragX(root, root.getBoundingClientRect().width || 360);
-    void root.offsetWidth;
-    slideX(root, 0, 340, () => resetX(root));
-    // Only on mount.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-  useEffect(() => {
-    if (
-      !screen ||
-      window.matchMedia("(prefers-reduced-motion: reduce)").matches
-    )
-      return;
-    const element = scroll.current?.querySelector(".tg-sub, .tg-form");
-    if (!element) return;
-    const animation = (element as HTMLElement).animate(
-      [
-        { opacity: 0, transform: "translate3d(18px, 0, 0)" },
-        { opacity: 1, transform: "translate3d(0, 0, 0)" },
-      ],
-      { duration: 240, easing: "cubic-bezier(0.32, 0.72, 0, 1)" },
-    );
-    return () => animation.cancel();
-  }, [screen]);
+  }, [active, expanded, full, gestures, screen]);
   const pref = data.me.preferences;
   const pushOn = pushState === "on" && pref.notifications !== false;
   async function setPref(key: string, enabled: boolean) {
@@ -618,6 +524,10 @@ export function MobileSettings({
       className={
         "tg-settings " + (expanded && screen === null ? "expanded" : "")
       }
+      data-tab-panel="settings"
+      data-tab-inactive={!active || undefined}
+      data-tab-swipe-disabled={Boolean(screen || full) || undefined}
+      inert={!active}
     >
       <header className="tg-topbar">
         <button className="tg-circle" onClick={back} aria-label="Назад">

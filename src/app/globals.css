@@ -6662,25 +6662,27 @@ a:focus-visible {
   }
 }
 
-/* The neighbouring tab rendered under the list during a horizontal swipe.
-   It sits below the list (z-index 3) and ignores touches; both layers move
-   together, so dragging never uncovers the page background. */
-.swipe-peek {
-  position: fixed;
-  inset: 0;
-  z-index: 2;
-  overflow: hidden;
-  pointer-events: none;
-  background: var(--sidebar);
-  will-change: transform;
-}
-.swipe-peek > .sidebar {
-  width: 100%;
-  height: 100%;
-}
-@media (min-width: 761px) {
-  .swipe-peek {
-    display: none;
+/* Only the outgoing screen moves. The other tabs are laid out underneath,
+   but remain inert and hidden unless a swipe is revealing one of them. */
+@media (max-width: 760px) {
+  .messenger > .tg-settings,
+  .messenger > [data-tab-inactive] {
+    position: absolute;
+    inset: 0;
+    height: auto;
+  }
+  .messenger > [data-tab-inactive] {
+    z-index: 1;
+  }
+  .messenger > [data-tab-inactive]:not([data-swipe-reveal]) {
+    visibility: hidden;
+  }
+  .messenger > [data-tab-panel],
+  .sidebar-scroll,
+  .tg-settings-scroll,
+  .mobile-conversation > .conversation,
+  .mobile-conversation .thread-scroll {
+    touch-action: pan-y pinch-zoom;
   }
 }
 
@@ -7515,58 +7517,6 @@ html[data-keyboard="open"] .message-menu {
   .tg-tabs {
     bottom: auto;
     top: calc(var(--app-h) - 66px - env(safe-area-inset-bottom));
-  }
-}
-
-/* ---- Sliding tab pill (MobileTabs.tsx) ----
-   One indicator moves between the four tabs. During a screen swipe
-   Messenger sets --tab-drag (-1..1) so it tracks the finger 1:1, like a
-   UITabBar paired with a paging scroll view; otherwise it springs over. */
-.tg-tab-indicator {
-  display: none;
-}
-@media (max-width: 760px) {
-  .tg-tabs {
-    --tab-pad-x: 10px;
-  }
-  .tg-tab-indicator {
-    display: block;
-    position: absolute;
-    z-index: 0;
-    top: 6px;
-    left: var(--tab-pad-x);
-    width: calc((100% - 2 * var(--tab-pad-x)) / 4);
-    height: 54px;
-    border-radius: 17px;
-    background: var(--accent-wash);
-    pointer-events: none;
-    transform: translateX(
-      calc((var(--tab-index, 2) + var(--tab-drag, 0)) * 100%)
-    );
-    transition: transform 0.46s cubic-bezier(0.32, 0.72, 0, 1);
-    will-change: transform;
-  }
-  html.tabs-dragging .tg-tab-indicator {
-    transition: none;
-  }
-  .tg-tab {
-    position: relative;
-    z-index: 1;
-  }
-  .tg-tabs .tg-tab.active {
-    background: transparent;
-  }
-  /* Label and icon colours cross-fade as the pill arrives, like UIKit. */
-  .tg-tabs .tg-tab {
-    transition: color 0.32s ease, transform 0.12s ease;
-  }
-  .tg-tabs .tg-tab svg {
-    transition: color 0.32s ease, stroke 0.32s ease;
-  }
-}
-@media (max-width: 760px) and (prefers-reduced-motion: reduce) {
-  .tg-tab-indicator {
-    transition: none;
   }
 }
 

@@ -7,6 +7,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
 import {
   Phone,
@@ -82,15 +83,10 @@ import { clearMediaCache, startPwa } from "@/lib/pwa";
 import { ENVELOPE_PREFIX } from "@/lib/protocol";
 import { disablePush, ensurePush } from "@/lib/push-client";
 import { syncAppBadge } from "@/lib/badge";
-import {
-  MobileTabs,
-  consumeTabRebase,
-  setTabDrag,
-  type MobileTab,
-} from "./MobileTabs";
+import { MOBILE_TABS, MobileTabs, type MobileTab } from "./MobileTabs";
 import { MobileSettings } from "./MobileSettings";
 import { useScreenHistory } from "@/lib/nav";
-import { BACK_MS, dragX, releaseMs, resetX, slideX } from "@/lib/swipe";
+import { animateX, bindHorizontalSwipe, swipeMotionEnabled } from "@/lib/swipe";
 import {
   Avatar,
   Dialog,
@@ -166,6 +162,16 @@ const readQueue = (uid: string): Record<string, unknown>[] => {
     return [];
   }
 };
+const MOBILE_VIEWPORT = "(max-width: 760px)";
+const isMobileViewport = () => window.matchMedia(MOBILE_VIEWPORT).matches;
+const subscribeMobileViewport = (onChange: () => void) => {
+  const query = window.matchMedia(MOBILE_VIEWPORT);
+  query.addEventListener("change", onChange);
+  return () => query.removeEventListener("change", onChange);
+};
+const desktopSnapshot = () => false;
+const LIST_TABS = MOBILE_TABS.filter((tab) => tab !== "settings");
+
 export default function Messenger({
   initial,
   build,
@@ -225,29 +231,18 @@ export default function Messenger({
       ids: string[] | null;
     } | null>(null),
     [install, setInstall] = useState<InstallPrompt | null>(null),
-    [mobileSettings, setMobileSettings] = useState(false),
-    // Settings slide in on tap, but not after a swipe (already animated).
-    [settingsSlide, setSettingsSlide] = useState(true),
-    // The neighbouring tab is rendered behind the list during a horizontal
-    // swipe, so the finger uncovers a ready screen instead of a black gap.
-    [swipePeek, setSwipePeek] = useState<Section | "settings" | null>(null),
+    [settings, setSettings] = useState({ open: false, session: 0 }),
     [secretPrimary, setSecretPrimary] = useState(false),
     [recording, setRecording] = useState(false),
     [recordSecs, setRecordSecs] = useState(0);
   const [hiddenPins, setHiddenPins] = useState<string[]>([]);
   const searchRef = useRef<HTMLInputElement>(null),
-    peekSearchRef = useRef<HTMLInputElement>(null),
     inputRef = useRef<HTMLTextAreaElement>(null),
     uploadRef = useRef<HTMLInputElement>(null),
     threadRef = useRef<HTMLDivElement>(null),
     conversationRef = useRef<HTMLElement>(null),
-    sidebarRef = useRef<HTMLElement>(null),
-    peekRef = useRef<HTMLDivElement>(null),
-    swipeState = useRef<{
-      dx: number;
-      max: number;
-      target: Section | "settings" | null;
-    }>({ dx: 0, max: 360, target: null }),
+    conversationEntry = useRef<Animation | null>(null),
+    messengerRef = useRef<HTMLElement>(null),
     rec = useRef<MediaRecorder | null>(null),
     recordStream = useRef<MediaStream | null>(null),
     recordStartedAt = useRef(0),
@@ -263,8 +258,31 @@ export default function Messenger({
     deliveredIds = useRef(new Set<string>()),
     dismissedCalls = useRef(new Set<string>()),
     pendingCall = useRef("");
+  const mobileViewport = useSyncExternalStore(subscribeMobileViewport, isMobileViewport, desktopSnapshot);
+  const mobileSettings = settings.open;
+  const activeTab = mobileSettings ? "settings" : section === "saved" ? "chats" : section;
+  const overlayOpen = Boolean(modal || person || callTarget || forward || photo || confirm || deleteTarget);
+  const closeSettings = useCallback(() => {
+    // Reset the settings subpage when leaving, while keeping its next visit ready.
+    setSettings((current) => current.open ? { open: false, session: current.session + 1 } : current);
+  }, []);
+  const switchTab = useCallback((tab: MobileTab) => {
+    setModal(null);
+    setPerson(null);
+    setMenu(false);
+    setMobileChat(false);
+    setChatSearch(null);
+    if (tab === "settings") {
+      setSettings((current) => current.open ? current : { ...current, open: true });
+    } else {
+      closeSettings();
+      setSection(tab);
+      setSearch("");
+    }
+  }, [closeSettings]);
+
   useScreenHistory(Boolean(mobileChat), () => setMobileChat(false));
-  useScreenHistory(Boolean(mobileSettings), () => setMobileSettings(false));
+  useScreenHistory(mobileSettings, closeSettings);
   useScreenHistory(Boolean(callTarget), () => setCallTarget(null));
   // Keep the newest message in view while the keyboard resizes the thread.
   useKeyboard(() => {
@@ -635,277 +653,49 @@ export default function Messenger({
       clearInterval(interval);
     };
   }, [ready, sync, notify]);
-  // Horizontal swipes at the top level: the list and a pre-rendered copy of
-  // the neighbouring tab move together, so the destination is visible while
-  // the finger is still down. One gesture moves exactly one tab.
-  // After a committed swipe the list waits off-screen until React has swapped
-  // the content; put it back before the browser paints the new tab.
+  // Mobile tab panels are already mounted. Only slide the outgoing panel;
+  // the destination and tab bar stay put, with no React work during the drag.
   useLayoutEffect(() => {
-    const element = sidebarRef.current;
-    if (consumeTabRebase()) {
-      setTabDrag(0, true);
-      requestAnimationFrame(() => setTabDrag(0, false));
-    }
-    if (!element || !element.dataset.swiping) return;
-    // The tab pill rode along to the next tab; re-base it on the new active
-    // index in the same frame, without animating.
-    setTabDrag(0, true);
-    requestAnimationFrame(() => setTabDrag(0, false));
-    resetX(element);
-    delete element.dataset.swiping;
-  }, [section, mobileSettings]);
-  // Place the freshly mounted peek exactly where the finger already is.
+    const root = messengerRef.current;
+    if (!root || !mobileViewport || mobileChat || overlayOpen) return;
+    const panel = root.querySelector<HTMLElement>(`[data-tab-panel="${activeTab}"]`);
+    if (!panel) return;
+    const index = MOBILE_TABS.indexOf(activeTab);
+    return bindHorizontalSwipe(panel, {
+      canStart: () => !panel.hasAttribute("data-tab-swipe-disabled"),
+      destination: (direction) => {
+        const next = MOBILE_TABS[index - direction];
+        if (!next) return;
+        const underlay = root.querySelector<HTMLElement>(`[data-tab-panel="${next}"]`);
+        if (underlay) return { underlay, commit: () => switchTab(next) };
+      },
+    });
+  }, [activeTab, mobileViewport, mobileChat, overlayOpen, switchTab]);
   useLayoutEffect(() => {
-    const peek = peekRef.current,
-      state = swipeState.current;
-    if (!peek || !swipePeek || !state.target) return;
-    dragX(peek, (state.dx < 0 ? state.max : -state.max) + state.dx);
-  }, [swipePeek]);
-  useEffect(() => {
-    if (mobileChat || mobileSettings || modal || person) return;
-    const element = sidebarRef.current;
-    if (!element) return;
-    const order: MobileTab[] = ["contacts", "calls", "chats", "settings"];
-    const current = section === "contacts" ? 0 : section === "calls" ? 1 : 2;
-    let max = 360,
-      startX = 0,
-      startY = 0,
-      dx = 0,
-      lastX = 0,
-      lastAt = 0,
-      velocity = 0,
-      direction: "none" | "h" | "v" = "none",
-      active = false;
-    const paintPeek = (shift: number) => {
-      const peek = peekRef.current;
-      if (!peek) return;
-      dragX(peek, (dx < 0 ? max : -max) + shift);
+    const panel = conversationRef.current;
+    if (!panel || !mobileChat || !mobileViewport || !swipeMotionEnabled(panel)) return;
+    const entry = animateX(panel, panel.clientWidth, 0, 220);
+    conversationEntry.current = entry;
+    const clear = () => {
+      entry.cancel();
+      conversationEntry.current = null;
     };
-    const blockClick = () => {
-      const stop = (event: Event) => {
-        event.preventDefault();
-        event.stopPropagation();
-      };
-      document.addEventListener("click", stop, { capture: true, once: true });
-      window.setTimeout(
-        () => document.removeEventListener("click", stop, true),
-        350,
-      );
-    };
-    const began = (event: TouchEvent) => {
-      if (event.touches.length !== 1 || element.dataset.swiping) return;
-      if (!window.matchMedia("(max-width: 760px)").matches) return;
-      const touch = event.touches[0];
-      startX = lastX = touch.clientX;
-      startY = touch.clientY;
-      lastAt = performance.now();
-      dx = 0;
-      velocity = 0;
-      direction = "none";
-      active = true;
-      max = element.getBoundingClientRect().width || 360;
-      swipeState.current = { dx: 0, max, target: null };
-      setSwipePeek(null);
-    };
-    const moved = (event: TouchEvent) => {
-      if (!active) return;
-      const touch = event.touches[0];
-      if (!touch) return;
-      dx = touch.clientX - startX;
-      const dy = touch.clientY - startY;
-      const now = performance.now();
-      if (now > lastAt) velocity = (touch.clientX - lastX) / (now - lastAt);
-      lastX = touch.clientX;
-      lastAt = now;
-      if (direction === "none") {
-        if (Math.abs(dx) > 10 && Math.abs(dx) > Math.abs(dy) * 1.3) {
-          direction = "h";
-          element.style.willChange = "transform";
-          const next = dx < 0 ? order[current + 1] : order[current - 1];
-          swipeState.current = { dx: 0, max, target: next ?? null };
-          if (next) setSwipePeek(next);
-        } else if (Math.abs(dy) > 10) {
-          direction = "v";
-          active = false;
-          return;
-        }
-      }
-      if (direction !== "h") return;
-      event.preventDefault();
-      // Rubber-band at the first tab, like iOS.
-      const edge = current === 0 && dx > 0;
-      const shift = edge ? dx * 0.25 : Math.max(-max, Math.min(max, dx));
-      swipeState.current = { dx: shift, max, target: swipeState.current.target };
-      dragX(element, shift);
-      setTabDrag(-shift / max, true);
-      paintPeek(shift);
-    };
-    const back = () => {
-      const peek = peekRef.current,
-        state = swipeState.current;
-      setTabDrag(0, false);
-      slideX(element, 0, BACK_MS, () => {
-        resetX(element);
-        delete element.dataset.swiping;
-        setSwipePeek(null);
-      });
-      if (peek)
-        slideX(peek, state.dx < 0 ? state.max : -state.max, BACK_MS);
-    };
-    const ended = () => {
-      if (!active) return;
-      active = false;
-      if (direction !== "h") {
-        setSwipePeek(null);
-        return;
-      }
-      const state = swipeState.current;
-      if (Math.abs(state.dx) > 8) blockClick();
-      const next = state.target;
-      const flick =
-        Math.abs(velocity) > 0.5 && Math.sign(velocity) === Math.sign(dx);
-      if (
-        !next ||
-        !(Math.abs(state.dx) > max * 0.3 || (flick && Math.abs(state.dx) > 30))
-      ) {
-        back();
-        return;
-      }
-      element.dataset.swiping = "1";
-      setTabDrag(state.dx < 0 ? 1 : -1, false);
-      const target = state.dx < 0 ? -max : max,
-        duration = releaseMs(target - state.dx, velocity),
-        peek = peekRef.current;
-      slideX(element, target, duration, () => {
-        // Keep it off-screen until React swaps the content; the layout effect
-        // re-runs on the new tab and resets the transform in the same frame.
-        if (next === "settings") {
-          setSettingsSlide(false);
-          setMobileSettings(true);
+    entry.onfinish = clear;
+    return clear;
+  }, [mobileChat, mobileViewport]);
+  useLayoutEffect(() => {
+    const panel = conversationRef.current;
+    if (!panel || !mobileChat || !mobileViewport || overlayOpen) return;
+    return bindHorizontalSwipe(panel, {
+      canStart: (event) => event.clientX < 46 && !conversationEntry.current,
+      destination: (direction) => direction === 1 ? {
+        commit: () => {
           setMobileChat(false);
-        } else {
-          setSection(next);
-          setSearch("");
-          setMobileChat(false);
-        }
-        setSwipePeek(null);
-      });
-      if (peek) slideX(peek, 0, duration);
-    };
-    const cancelled = () => {
-      if (!active) return;
-      active = false;
-      if (direction === "h") back();
-      else setSwipePeek(null);
-    };
-    element.addEventListener("touchstart", began, { passive: true });
-    element.addEventListener("touchmove", moved, { passive: false });
-    element.addEventListener("touchend", ended);
-    element.addEventListener("touchcancel", cancelled);
-    return () => {
-      element.removeEventListener("touchstart", began);
-      element.removeEventListener("touchmove", moved);
-      element.removeEventListener("touchend", ended);
-      element.removeEventListener("touchcancel", cancelled);
-    };
-  }, [mobileChat, mobileSettings, modal, person, section]);
-  // Opening a chat slides it over the list (CSS transition, no JS tween).
-  useEffect(() => {
-    const element = conversationRef.current;
-    if (!element || !window.matchMedia("(max-width: 760px)").matches) return;
-    if (
-      !mobileChat ||
-      window.matchMedia("(prefers-reduced-motion: reduce)").matches
-    ) {
-      resetX(element);
-      return;
-    }
-    element.style.willChange = "transform";
-    dragX(element, element.getBoundingClientRect().width || 360);
-    // Force the start position to be committed before animating.
-    void element.offsetWidth;
-    slideX(element, 0, 340, () => resetX(element));
-  }, [mobileChat]);
-  // Edge-swipe back from a chat: follows the finger, then one slide out.
-  useEffect(() => {
-    if (!mobileChat) return;
-    const element = conversationRef.current;
-    if (!element) return;
-    let max = 360,
-      startX = 0,
-      startY = 0,
-      dx = 0,
-      lastX = 0,
-      lastAt = 0,
-      velocity = 0,
-      direction: "none" | "h" | "v" = "none",
-      active = false;
-    const began = (event: TouchEvent) => {
-      if (event.touches.length !== 1) return;
-      const touch = event.touches[0];
-      startX = lastX = touch.clientX;
-      startY = touch.clientY;
-      lastAt = performance.now();
-      dx = 0;
-      velocity = 0;
-      direction = "none";
-      active = touch.clientX < 46;
-      max = element.getBoundingClientRect().width || 360;
-    };
-    const moved = (event: TouchEvent) => {
-      if (!active) return;
-      const touch = event.touches[0];
-      if (!touch) return;
-      dx = Math.max(0, touch.clientX - startX);
-      const dy = touch.clientY - startY;
-      const now = performance.now();
-      if (now > lastAt) velocity = (touch.clientX - lastX) / (now - lastAt);
-      lastX = touch.clientX;
-      lastAt = now;
-      if (direction === "none") {
-        if (dx > 10 && dx > Math.abs(dy) * 1.3) {
-          direction = "h";
-          element.style.willChange = "transform";
-        } else if (Math.abs(dy) > 10) {
-          direction = "v";
-          active = false;
-          return;
-        }
-      }
-      if (direction !== "h") return;
-      event.preventDefault();
-      dragX(element, Math.min(max, dx));
-    };
-    const ended = () => {
-      if (!active) return;
-      active = false;
-      if (direction !== "h") return;
-      const commit = dx > max * 0.3 || (velocity > 0.5 && dx > 30);
-      if (!commit) {
-        slideX(element, 0, BACK_MS, () => resetX(element));
-        return;
-      }
-      slideX(element, max, releaseMs(max - dx, velocity), () => {
-        setMobileChat(false);
-        setChatSearch(null);
-      });
-    };
-    const cancelled = () => {
-      if (!active) return;
-      active = false;
-      if (direction === "h") slideX(element, 0, 300, () => resetX(element));
-    };
-    element.addEventListener("touchstart", began, { passive: true });
-    element.addEventListener("touchmove", moved, { passive: false });
-    element.addEventListener("touchend", ended);
-    element.addEventListener("touchcancel", cancelled);
-    return () => {
-      element.removeEventListener("touchstart", began);
-      element.removeEventListener("touchmove", moved);
-      element.removeEventListener("touchend", ended);
-      element.removeEventListener("touchcancel", cancelled);
-    };
-  }, [mobileChat]);
+          setChatSearch(null);
+        },
+      } : undefined,
+    });
+  }, [mobileChat, mobileViewport, overlayOpen]);
   // Push updates from the server. The 3.2 s poll above stays as a fallback,
   // but normally a change on one device reaches the others immediately.
   useEffect(() => {
@@ -1217,8 +1007,8 @@ export default function Messenger({
         setData((current) => mergeSecretStore(current, data.me.id));
       }
     }
-    if (window.matchMedia("(max-width: 760px)").matches) setMobileChat(true);
-    setMobileSettings(false);
+    if (isMobileViewport()) setMobileChat(true);
+    closeSettings();
     setModal(null);
     setPerson(null);
     setMenu(false);
@@ -1228,45 +1018,13 @@ export default function Messenger({
     setSection(next);
     setSearch("");
     setModal(null);
-    setMobileSettings(false);
+    closeSettings();
     if (next === "saved") {
       const saved = data.chats.find((c) => c.kind === "saved");
       if (saved) selectChat(saved.id);
     } else setMobileChat(false);
   }
-  const switchTab = (tab: MobileTab) => {
-    setModal(null);
-    setPerson(null);
-    setMenu(false);
-    setMobileChat(false);
-    setChatSearch(null);
-    if (tab === "settings") {
-      setSettingsSlide(true);
-      setMobileSettings(true);
-      return;
-    }
-    setMobileSettings(false);
-    setSection(tab);
-    setSearch("");
-  };
-  const goTab = (delta: number) => {
-    const order: MobileTab[] = ["contacts", "calls", "chats", "settings"];
-    const current = mobileSettings
-      ? 3
-      : section === "contacts"
-        ? 0
-        : section === "calls"
-          ? 1
-          : 2;
-    switchTab(order[(current + delta + order.length) % order.length]);
-  };
-  const openSettings = () => {
-    setModal(null);
-    setPerson(null);
-    setMobileChat(false);
-    setSettingsSlide(true);
-    setMobileSettings(true);
-  };
+  const openSettings = () => switchTab("settings");
   const openDirect = async (p: Person, secret = false) => {
     if (secret) {
       const existing = readSecretStore(data.me.id).chats.find(
@@ -1816,6 +1574,7 @@ export default function Messenger({
             : "был(а) недавно";
   return (
     <main
+      ref={messengerRef}
       className={`messenger ${mobileChat ? "mobile-conversation" : ""} ${
         data.me.preferences.animations === false ? "no-motion" : ""
       }`}
@@ -1827,66 +1586,38 @@ export default function Messenger({
         onSettings={openSettings}
         onAdmin={() => setModal("admin")}
       />
-      <Sidebar
-        data={data}
-        section={section}
-        active={activeId}
-        onSelect={selectChat}
-        onNew={() => {
-          if (section === "calls") {
-            setChooseVideo(false);
-            setModal("new-call");
-          } else setModal("new");
-        }}
-        onPerson={setPerson}
-        onContact={direct}
-        onCall={callFromLog}
-        connected={connected}
-        search={search}
-        setSearch={setSearch}
-        searchRef={searchRef}
-        onSettings={openSettings}
-        rootRef={sidebarRef}
-      />
-      {swipePeek && swipePeek !== "settings" && (
-        <div className="swipe-peek" ref={peekRef} aria-hidden="true">
+      {(mobileViewport ? LIST_TABS : [section]).map((tab) => {
+        const inactive = mobileViewport && tab !== activeTab;
+        return (
           <Sidebar
+            key={mobileViewport ? tab : "desktop"}
             data={data}
-            section={swipePeek}
-            active=""
-            onSelect={() => {}}
-            onNew={() => {}}
-            onPerson={() => {}}
-            onContact={() => {}}
-            onCall={() => {}}
+            section={tab === "chats" && section === "saved" ? "saved" : tab}
+            active={activeId}
+            inactive={inactive}
+            covered={mobileSettings || (mobileViewport && mobileChat)}
+            onSelect={selectChat}
+            onNew={() => {
+              if (tab === "calls") {
+                setChooseVideo(false);
+                setModal("new-call");
+              } else setModal("new");
+            }}
+            onPerson={setPerson}
+            onContact={direct}
+            onCall={callFromLog}
             connected={connected}
-            search=""
-            setSearch={() => {}}
-            searchRef={peekSearchRef}
-            onSettings={() => {}}
+            search={inactive ? "" : search}
+            setSearch={setSearch}
+            searchRef={inactive ? undefined : searchRef}
           />
-        </div>
-      )}
-      {swipePeek === "settings" && (
-        <div className="swipe-peek" ref={peekRef} aria-hidden="true">
-          <MobileSettings
-            data={data}
-            action={act}
-            onClose={() => {}}
-            onAdmin={() => {}}
-            notify={notify}
-            install={install}
-            build={build}
-            version={version}
-            animateIn={false}
-            onLogout={() => {}}
-          />
-        </div>
-      )}
+        );
+      })}
       <section
         className="conversation"
         aria-label="Переписка"
         ref={conversationRef}
+        inert={mobileSettings}
       >
         {chat ? (
           <>
@@ -2903,38 +2634,24 @@ export default function Messenger({
           }}
         />
       )}
-      {mobileSettings && (
+      {(mobileViewport || mobileSettings) && (
         <MobileSettings
+          key={settings.session}
           data={data}
           action={act}
-          onClose={() => setMobileSettings(false)}
+          active={mobileSettings}
+          gestures={mobileViewport && !overlayOpen}
+          onClose={closeSettings}
           onAdmin={() => setModal("admin")}
           notify={notify}
           install={install}
           build={build}
           version={version}
-          onTabSwipe={goTab}
-          animateIn={settingsSlide}
           onLogout={() => void logoutNow()}
         />
       )}
       {!mobileChat && (
-        <MobileTabs
-          active={
-            mobileSettings
-              ? "settings"
-              : section === "calls"
-                ? "calls"
-                : section === "contacts"
-                  ? "contacts"
-                  : "chats"
-          }
-          unread={data.chats.reduce(
-            (count, c) => count + (c.kind === "saved" ? 0 : c.unread || 0),
-            0,
-          )}
-          onSelect={switchTab}
-        />
+        <MobileTabs active={activeTab} unread={unreadTotal} onSelect={switchTab} />
       )}
       {toast && (
         <div className="toast" role="status">
