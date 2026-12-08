@@ -164,23 +164,6 @@ export const mediaDeliveries = pgTable(
     index("tract_media_deliveries_message").on(t.messageId),
   ],
 );
-export const secretRelay = pgTable(
-  "tract_secret_relay",
-  {
-    id: text("id").primaryKey(),
-    fromUser: text("from_user").notNull(),
-    toUser: text("to_user").notNull(),
-    kind: text("kind").notNull(),
-    chatId: text("chat_id").notNull(),
-    messageId: text("message_id"),
-    text: text("text").notNull().default(""),
-    createdAt: timestamp("created_at", { withTimezone: true })
-      .notNull()
-      .defaultNow(),
-    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
-  },
-  (t) => [index("tract_secret_relay_to").on(t.toUser, t.createdAt)],
-);
 export const calls = pgTable("tract_calls", {
   id: text("id").primaryKey(),
   caller: text("caller")

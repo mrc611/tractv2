@@ -55,6 +55,7 @@ services:
       TURN_URLS: ${TURN_URLS:-}
       TURN_USERNAME: ${TURN_USERNAME:-}
       TURN_CREDENTIAL: ${TURN_CREDENTIAL:-}
+      TURN_AUTH_SECRET: ${TURN_AUTH_SECRET:-}
     ports:
       - "${APP_BIND_ADDRESS:-0.0.0.0}:${APP_PORT:-3000}:3000"
     healthcheck:
@@ -87,7 +88,8 @@ services:
     environment:
       TURN_REALM: ${TURN_REALM:-turn}
       TURN_USERNAME: ${TURN_USERNAME:-tract}
-      TURN_CREDENTIAL: ${TURN_CREDENTIAL:?Set TURN_CREDENTIAL in .env}
+      TURN_CREDENTIAL: ${TURN_CREDENTIAL:-}
+      TURN_AUTH_SECRET: ${TURN_AUTH_SECRET:-}
       TURN_PORT: ${TURN_PORT:-3478}
       TURN_MIN_PORT: ${TURN_MIN_PORT:-49160}
       TURN_MAX_PORT: ${TURN_MAX_PORT:-49200}
@@ -101,8 +103,16 @@ services:
       - ${TURN_TLS_DIR:-./deploy/empty}:/etc/turn-tls:ro
     command:
       - >
-        exec turnserver -n --log-file=stdout --lt-cred-mech --fingerprint
-        --realm="$$TURN_REALM" --user="$$TURN_USERNAME:$$TURN_CREDENTIAL"
+        if [ -n "$$TURN_AUTH_SECRET" ]; then
+          set -- --use-auth-secret --static-auth-secret="$$TURN_AUTH_SECRET";
+        elif [ -n "$$TURN_CREDENTIAL" ]; then
+          set -- --lt-cred-mech --user="$$TURN_USERNAME:$$TURN_CREDENTIAL";
+        else
+          echo "Set TURN_CREDENTIAL or TURN_AUTH_SECRET in .env" >&2;
+          exit 1;
+        fi;
+        exec turnserver -n --log-file=stdout --fingerprint
+        --realm="$$TURN_REALM" "$$@"
         --listening-port="$$TURN_PORT"
         --min-port="$$TURN_MIN_PORT" --max-port="$$TURN_MAX_PORT"
         --no-cli --no-software-attribute

@@ -11,8 +11,9 @@ export default function manifest(): MetadataRoute.Manifest {
     scope: withBase("/"),
     display: "standalone",
     orientation: "any",
-    background_color: "#11171e",
-    theme_color: "#141a22",
+    // Match Signal's chat canvas and navigation chrome.
+    background_color: "#0e1723",
+    theme_color: "#131e2c",
     categories: ["social", "communication", "productivity"],
     icons: [
       {

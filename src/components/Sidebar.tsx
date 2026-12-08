@@ -79,16 +79,11 @@ export function Rail({
             key={v}
             onClick={() => setSection(v)}
             title={l}
+            aria-current={section === v ? "page" : undefined}
           >
-            <Icon
-              size={22}
-              strokeWidth={1.65}
-              fill={v === "chats" && section === v ? "currentColor" : "none"}
-            />
+            <Icon size={21} strokeWidth={1.75} />
             <span>{l}</span>
-            {v === "chats" && section === v && (
-              <i className="active-rail-line" />
-            )}
+            {section === v && <i className="active-rail-line" aria-hidden="true" />}
           </button>
         ))}
       </div>
@@ -349,6 +344,7 @@ export function Sidebar({
                 key={v}
                 onClick={() => setFilter(v)}
                 className={filter === v ? "active" : ""}
+                aria-pressed={filter === v}
               >
                 {l}
                 {v === "all" && (

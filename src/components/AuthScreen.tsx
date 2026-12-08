@@ -12,7 +12,7 @@ import {
 } from "lucide-react";
 import { api } from "@/lib/types";
 import { markAppReady } from "./Splash";
-import { startPwa } from "@/lib/pwa";
+import { clearMediaCache, startPwa } from "@/lib/pwa";
 import { useKeyboard } from "@/lib/keyboard";
 import { Brand, FormError } from "./ui";
 import { PhoneInput } from "./PhoneInput";
@@ -56,6 +56,8 @@ export function AuthScreen({
     } catch {}
     markAppReady();
     if ("serviceWorker" in navigator) startPwa(build);
+    // No authenticated media may survive on a signed-out device.
+    void clearMediaCache();
     const token =
       new URLSearchParams(window.location.search).get("invite") || "";
     if (token) {
@@ -94,7 +96,9 @@ export function AuthScreen({
       }
       if (!session.ok)
         throw new Error("Не удалось проверить сессию. Попробуйте ещё раз.");
-      window.location.replace("/");
+      // A new login must not inherit the previous account's device-only media.
+      await clearMediaCache();
+      window.location.replace(withBase("/"));
     } catch (cause) {
       setError(
         cause instanceof Error ? cause.message : "Не удалось выполнить вход",
@@ -106,15 +110,23 @@ export function AuthScreen({
   return (
     <main className="auth-screen auth-simple">
       <div className="auth-background" aria-hidden="true" />
-      <section
-        className="auth-simple-form"
-        aria-label={registration ? "Регистрация" : "Вход"}
-      >
+      <div className="auth-preface">
         <div className="auth-form-brand">
           <Brand />
           <span>Tract</span>
         </div>
-        <h1>{registration ? "Создать аккаунт" : "Вход"}</h1>
+        <p className="auth-pitch">Ваши люди.<br /><em>Ваши разговоры.</em></p>
+        <p className="auth-preface-note">Чаты, звонки и секретные переписки на вашем сервере.</p>
+      </div>
+      <section className="auth-simple-form" aria-labelledby="auth-title">
+        <div className="auth-form-brand">
+          <Brand />
+          <span>Tract</span>
+        </div>
+        <h1 id="auth-title">{registration ? "Создать аккаунт" : codeMode ? "Вход по коду" : "Вход в Tract"}</h1>
+        {!registration && !codeMode && (
+          <p className="auth-form-note">Войдите, чтобы открыть свои чаты.</p>
+        )}
         {sessionExpired && (
           <p className="auth-session-note">
             <ShieldCheck size={15} /> Сеанс завершён. Войдите снова.

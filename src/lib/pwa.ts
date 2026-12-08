@@ -48,6 +48,16 @@ function hardenTouch() {
   window.addEventListener("keydown", unlock);
 }
 
+/** Remove device copies of attachments when the account on this device changes. */
+export async function clearMediaCache() {
+  if (typeof caches === "undefined") return;
+  try {
+    await caches.delete("tract-media-v1");
+  } catch {
+    /* Cache Storage can be unavailable in private mode. */
+  }
+}
+
 export function isInstalledPwa() {
   if (typeof window === "undefined") return false;
   return (

@@ -486,11 +486,17 @@ export function MobileSettings({
       }
       for (let index = localStorage.length - 1; index >= 0; index--) {
         const key = localStorage.key(index);
-        if (key && (key === "tract-offline" || key.startsWith("tract-draft:")))
+        if (
+          key &&
+          (key === "tract-offline" ||
+            key.startsWith("tract-draft:") ||
+            key.startsWith("tract-secret-store:") ||
+            key.startsWith("tract-trust:"))
+        )
           localStorage.removeItem(key);
       }
       setConfirmClear(false);
-      notify("Кеш и черновики очищены");
+      notify("Кеш, черновики и локальные секретные чаты очищены");
       const estimate = await navigator.storage?.estimate?.();
       setUsage(estimate?.usage || 0);
     } catch (e) {

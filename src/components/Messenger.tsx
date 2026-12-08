@@ -78,8 +78,9 @@ import {
   updateLocalMessage,
   writeSecretStore,
 } from "@/lib/secret-store";
-import { startPwa } from "@/lib/pwa";
-import { ensurePush } from "@/lib/push-client";
+import { clearMediaCache, startPwa } from "@/lib/pwa";
+import { ENVELOPE_PREFIX } from "@/lib/protocol";
+import { disablePush, ensurePush } from "@/lib/push-client";
 import { syncAppBadge } from "@/lib/badge";
 import {
   MobileTabs,
@@ -305,7 +306,7 @@ export default function Messenger({
             fileName: null,
             duration: 0,
             replyTo: q.replyTo || null,
-            encrypted: String(q.text).startsWith("enc1."),
+            encrypted: String(q.text).startsWith(ENVELOPE_PREFIX),
             edited: false,
             reactions: {},
             createdAt: q.createdAt || new Date().toISOString(),
@@ -417,8 +418,8 @@ export default function Messenger({
       const ack: string[] = [];
       for (const item of items) {
         const person = people.get(item.from);
-        // The relay keeps an envelope until it is acknowledged, so an item is
-        // only dropped once this device is sure it can never use it.
+        // 611/1 fetch is one-shot: the server has already dropped the envelope
+        // before this response arrived. Local ack is kept for compatibility.
         if (!person) {
           ack.push(item.id);
           continue;
@@ -1720,7 +1721,13 @@ export default function Messenger({
     },
   };
   const logoutNow = async () => {
+    // Do not keep receiving notifications on a device the user just left.
+    await disablePush().catch(() => {});
     await api("logout");
+    // Cached media is keyed only by message id and the service worker serves
+    // it before checking the session. Leaving it behind would let the next
+    // account on this device read the previous account's attachments.
+    await clearMediaCache();
     for (let index = localStorage.length - 1; index >= 0; index--) {
       const key = localStorage.key(index);
       if (
@@ -1732,7 +1739,7 @@ export default function Messenger({
       )
         localStorage.removeItem(key);
     }
-    window.location.replace("/");
+    window.location.replace(withBase("/"));
   };
   const clearSelection = () => {
     setSelecting(false);
@@ -1901,8 +1908,8 @@ export default function Messenger({
                 <Avatar src={chat.avatar} name={chat.name} size={43} />
                 <span>
                   <strong>
-                    {chat.kind === "secret" && <LockKeyhole size={15} />}{" "}
-                    {chat.name}
+                    {chat.kind === "secret" && <LockKeyhole size={15} />}
+                    <span className="chat-name">{chat.name}</span>
                     {chat.kind === "group" && (
                       <ChevronDown className="name-chevron" size={15} />
                     )}
@@ -2199,6 +2206,7 @@ export default function Messenger({
                                 new Date(chat.readAt).getTime()
                             }
                             actions={actions}
+                            callActive={Boolean(callTarget)}
                             selecting={selecting}
                             selected={selected.has(m.id)}
                             onSelect={() => toggleSelected(m.id)}

@@ -10,7 +10,7 @@ export const metadata: Metadata = {
   description:
     "Ваши люди. Ваши разговоры. Чаты, приватные сообщения и звонки в Tract.",
   applicationName: "Tract Messenger",
-  manifest: withBase("/manifest.webmanifest?v=3"),
+  manifest: withBase("/manifest.webmanifest?v=4"),
   appleWebApp: {
     capable: true,
     title: "Tract",
@@ -31,7 +31,7 @@ export const metadata: Metadata = {
   formatDetection: { telephone: false },
 };
 export const viewport: Viewport = {
-  themeColor: "#141a22",
+  themeColor: "#131e2c",
   width: "device-width",
   initialScale: 1,
   maximumScale: 1,

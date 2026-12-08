@@ -23,7 +23,6 @@ import {
   like,
   isNotNull,
   notExists,
-  ne,
 } from "drizzle-orm";
 import { randomBytes, createHash } from "node:crypto";
 import { cookies, headers } from "next/headers";
@@ -145,6 +144,8 @@ export async function logout(policy: SessionCookiePolicy) {
 // The media sweep touches every message of a chat, so snapshot() only runs it
 // once a minute instead of on each poll and page render.
 let lastMediaSweep = 0;
+let lastCallSweep = 0;
+let lastRateSweep = 0;
 export async function limit(key: string, max: number) {
   const since = new Date(Date.now() - 15 * 60000);
   const [row] = await db
@@ -217,6 +218,35 @@ export async function snapshot(u: DbUser): Promise<Snapshot> {
           lte(messages.expiresAt, new Date()),
         ),
       );
+  const now = Date.now();
+  if (now - lastRateSweep > 60000) {
+    lastRateSweep = now;
+    await db
+      .delete(rateLimits)
+      .where(lt(rateLimits.starts, new Date(now - 24 * 3600000)));
+  }
+  // Call history keeps only the minimum: who called whom, when, status and
+  // duration. SDP/ICE are cleared when the call ends, and old rows are pruned.
+  if (now - lastCallSweep > 60000) {
+    lastCallSweep = now;
+    await db
+      .update(calls)
+      .set({
+        status: "missed",
+        offer: null,
+        answer: null,
+        candidates: [],
+      })
+      .where(
+        and(
+          eq(calls.status, "ringing"),
+          lt(calls.createdAt, new Date(now - 2 * 60000)),
+        ),
+      );
+    await db
+      .delete(calls)
+      .where(lt(calls.createdAt, new Date(now - 90 * 86400000)));
+  }
   // Media is a temporary relay: after an hour the server copy is gone and
   // only devices that downloaded it keep a copy in their local cache.
   const sweepAt = Date.now();
@@ -230,7 +260,6 @@ export async function snapshot(u: DbUser): Promise<Snapshot> {
           inArray(messages.chatId, ids),
           isNotNull(messages.media),
           like(messages.media, "data:%"),
-          ne(messages.type, "voice"),
           lt(messages.createdAt, new Date(sweepAt - 60 * 60000)),
         ),
       );

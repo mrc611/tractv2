@@ -54,6 +54,7 @@ COPY --chown=tract:tract tsconfig.json ./tsconfig.json
 COPY --chown=tract:tract src/db ./src/db
 COPY --chown=tract:tract src/lib/password.ts src/lib/server-errors.ts ./src/lib/
 COPY --chown=tract:tract scripts/initialize.ts ./scripts/initialize.ts
+COPY --chown=tract:tract scripts/drop-legacy-secret-relay.mjs ./scripts/drop-legacy-secret-relay.mjs
 COPY --chown=tract:tract scripts/container-start.sh ./scripts/container-start.sh
 RUN chmod 0555 ./scripts/container-start.sh
 USER tract

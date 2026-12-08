@@ -1,7 +1,10 @@
 import { NextRequest, after } from "next/server";
 import { vapid, subscribe, notifyChat, notifyCall } from "@/lib/push";
 import { publish } from "@/lib/events";
-import { randomUUID, randomBytes } from "node:crypto";
+import { putSecret, takeSecrets } from "@/lib/secret-relay";
+import { ENVELOPE_RE } from "@/lib/protocol";
+import { getReaction } from "@/lib/reactions";
+import { createHmac, randomUUID, randomBytes } from "node:crypto";
 import { db } from "@/db";
 import {
   users,
@@ -12,7 +15,6 @@ import {
   pushSubscriptions,
   sessions,
   mediaDeliveries,
-  secretRelay,
   messageHidden,
   invites,
   loginHandoffs,
@@ -53,6 +55,10 @@ function sessionDescription(input: unknown) {
     throw new ApiError("Некорректные параметры звонка");
   return description.replace(/\n/g, "\r\n") + "\r\n";
 }
+// A syntactically valid, deliberately unmatchable hash. Used when the login
+// phone is unknown so the scrypt work (and therefore the response time) is the
+// same as for an existing account.
+const DUMMY_PASSWORD_HASH = "0".repeat(32) + ":" + "0".repeat(128);
 const MEDIA_DATA =
   /^data:(image\/(png|jpeg|webp|gif)|audio\/[a-z0-9.+-]+(?:;\s*codecs=[a-z0-9.,+-]+)?|application\/[a-z0-9.+-]+|text\/plain);base64,[A-Za-z0-9+/=]+$/i;
 function mediaData(input: unknown) {
@@ -76,6 +82,26 @@ const json = (data: unknown, status = 200) =>
     status,
     headers: { "Cache-Control": "private, no-store" },
   });
+
+// Read at most `max` bytes before allocating the whole body. A Content-Length
+// check alone is bypassable with chunked transfer encoding.
+async function readBody(req: NextRequest, max: number) {
+  const reader = req.body?.getReader();
+  if (!reader) return "";
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > max) {
+      await reader.cancel().catch(() => {});
+      fail("Размер файла не должен превышать 4 МБ", 413);
+    }
+    chunks.push(value);
+  }
+  return new TextDecoder().decode(Buffer.concat(chunks.map((c) => Buffer.from(c))));
+}
 function error(e: unknown) {
   if (e instanceof ApiError) return json({ error: e.message }, e.status);
   const cause = (e as { cause?: { code?: string; constraint?: string } })
@@ -102,6 +128,7 @@ export async function GET() {
   try {
     const u = await currentUser();
     if (!u) return json({ error: "Требуется вход" }, 401);
+    await limit("sync:" + u.id, 1800);
     return json(await snapshot(u));
   } catch (e) {
     return error(e);
@@ -150,6 +177,9 @@ async function handlePost(
   info: { workspace?: string; action?: string },
 ) {
   try {
+    const fetchSite = req.headers.get("sec-fetch-site");
+    if (fetchSite && fetchSite !== "same-origin" && fetchSite !== "none")
+      return json({ error: "Запрос с другого сайта запрещён" }, 403);
     const origin = req.headers.get("origin");
     if (origin) {
       let originHost: string;
@@ -168,9 +198,10 @@ async function handlePost(
         return json({ error: "Запрос с другого сайта запрещён" }, 403);
     }
     const cookiePolicy = sessionCookiePolicy(req);
-    const source = await req.text();
-    if (source.length > 6600000)
+    const declaredLength = Number(req.headers.get("content-length") || 0);
+    if (Number.isFinite(declaredLength) && declaredLength > 6600000)
       fail("Размер файла не должен превышать 4 МБ", 413);
+    const source = await readBody(req, 6600000);
     let b: Record<string, unknown>;
     try {
       b = JSON.parse(source);
@@ -216,13 +247,14 @@ async function handlePost(
         .from(users)
         .where(eq(users.phone, number))
         .limit(1);
-      if (!p || !checkPassword(b.password, p.password))
+      if (!p || !checkPassword(b.password, p.password || DUMMY_PASSWORD_HASH))
         throw new ApiError("Неверный номер телефона или пароль", 401);
       await logout(cookiePolicy);
       await session(p.id, cookiePolicy);
       return json({ ok: true });
     }
     if (action === "register") {
+      await limit("register:" + ip, 35);
       const inviteRaw =
         typeof b.invite === "string" ? b.invite.trim() : "";
       let invite: typeof invites.$inferSelect | undefined;
@@ -246,7 +278,6 @@ async function handlePost(
           "Самостоятельная регистрация закрыта: аккаунт создаёт администратор",
           403,
         );
-      await limit("register:" + ip, 35);
       const number = phone(b.phone),
         password = hashPassword(b.password),
         name = value(b.name, 60, 2);
@@ -536,7 +567,8 @@ async function handlePost(
             ),
           )
           .limit(1);
-        if (!p) throw new ApiError("Контакт с таким номером не найден", 404);
+        if (!p || (p.preferences.hidePhone && me.role !== "admin"))
+          throw new ApiError("Контакт с таким номером не найден", 404);
       } else {
         const handle = raw.replace(/^@+/, "").toLowerCase();
         if (!/^[a-z0-9_]{3,32}$/.test(handle))
@@ -577,9 +609,9 @@ async function handlePost(
       )
         fail("Неверный тип секретного события");
       if (!/^[0-9a-f-]{36}$/.test(chatId)) fail("Неверный секретный чат");
-      if (kind === "message" && !/^enc1\.[A-Za-z0-9+/=]+\.[A-Za-z0-9+/=]+$/.test(text))
+      if (kind === "message" && !ENVELOPE_RE.test(text))
         fail("Секретное сообщение должно быть зашифровано");
-      if (kind === "edit" && !/^enc1\.[A-Za-z0-9+/=]+\.[A-Za-z0-9+/=]+$/.test(text))
+      if (kind === "edit" && !ENVELOPE_RE.test(text))
         fail("Секретное сообщение должно быть зашифровано");
       if ((kind === "edit" || kind === "delete") && !messageId)
         fail("Не указано сообщение");
@@ -593,59 +625,32 @@ async function handlePost(
       if (!target || target.id === uid) fail("Получатель не найден", 404);
       if (me.role !== "admin" && target.role === "admin")
         fail("Получатель не найден", 404);
-      await db.insert(secretRelay).values({
+      // 611/1 envelopes are RAM-only and are removed by the recipient's
+      // fetch. Nothing about a secret chat is written to PostgreSQL.
+      putSecret({
         id: randomUUID(),
-        fromUser: uid,
-        toUser,
-        kind,
+        from: uid,
+        to: toUser,
+        kind: kind as "invite" | "message" | "edit" | "delete" | "chat-delete",
         chatId,
         messageId,
         text,
-        expiresAt: new Date(Date.now() + 7 * 86400000),
+        createdAt: new Date().toISOString(),
       });
       publish(me.workspace);
       return json({ ok: true });
     }
     if (action === "secret-fetch") {
-      await db
-        .delete(secretRelay)
-        .where(
-          and(eq(secretRelay.toUser, uid), lte(secretRelay.expiresAt, new Date())),
-        );
-      const rows = await db
-        .select()
-        .from(secretRelay)
-        .where(eq(secretRelay.toUser, uid));
-      const items = rows
-        .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime())
-        .slice(0, 200);
-      // Envelopes stay until the device acknowledges them: a lost response or
-      // a closed tab must never make a secret message disappear.
-      return json({
-        items: items.map((row) => ({
-          id: row.id,
-          from: row.fromUser,
-          kind: row.kind,
-          chatId: row.chatId,
-          messageId: row.messageId,
-          text: row.text,
-          createdAt: row.createdAt.toISOString(),
-        })),
-      });
+      await limit("secret-fetch:" + uid, 1800);
+      return json({ items: takeSecrets(uid) });
     }
     if (action === "secret-ack") {
-      const ids = Array.isArray(b.ids)
-        ? b.ids.filter((id): id is string => typeof id === "string").slice(0, 200)
-        : [];
-      if (ids.length)
-        await db
-          .delete(secretRelay)
-          .where(
-            and(eq(secretRelay.toUser, uid), inArray(secretRelay.id, ids)),
-          );
+      // Kept for older clients: delivery is already one-shot in takeSecrets().
+      await limit("secret-ack:" + uid, 600);
       return json({ ok: true });
     }
     if (action === "create-chat") {
+      await limit("chat-create:" + uid, 60);
       const kind = value(b.kind, 12);
       if (kind === "secret")
         fail("Секретные чаты создаются только на устройстве");
@@ -669,7 +674,13 @@ async function handlePost(
       const contacts = await db
         .select()
         .from(users)
-        .where(inArray(users.id, ids));
+        .where(
+          and(
+            inArray(users.id, ids),
+            eq(users.workspace, me.workspace),
+            ...(me.role === "admin" ? [] : [ne(users.role, "admin")]),
+          ),
+        );
       if (contacts.length !== ids.length) fail("Участник не найден");
       if (kind !== "group") {
         const rooms = await db
@@ -734,6 +745,7 @@ async function handlePost(
       return json({ ok: true });
     }
     if (action === "chat-edit") {
+      await limit("chat-edit:" + uid, 120);
       const { chat } = await getChat();
       if (chat.owner !== uid || chat.kind !== "group")
         fail("Редактировать группу может её создатель", 403);
@@ -761,7 +773,13 @@ async function handlePost(
           const found = await t
             .select({ id: users.id })
             .from(users)
-            .where(inArray(users.id, ids));
+            .where(
+              and(
+                inArray(users.id, ids),
+                eq(users.workspace, me.workspace),
+                ...(me.role === "admin" ? [] : [ne(users.role, "admin")]),
+              ),
+            );
           if (found.length !== ids.length) fail("Участник не найден");
           const old = await t
             .select()
@@ -802,6 +820,7 @@ async function handlePost(
       return json({ ok: true });
     }
     if (action === "send") {
+      await limit("send:" + uid, 600);
       const { chat } = await getChat();
       if (chat.kind === "secret")
         fail("Секретные сообщения передаются напрямую между устройствами");
@@ -813,11 +832,12 @@ async function handlePost(
         type = value(b.type ?? "text", 20);
       if (!["text", "photo", "file", "voice"].includes(type))
         fail("Неверный формат сообщения");
+      if (type !== "text") await limit("media-send:" + uid, 30);
       if (type === "text" && !text) fail("Введите сообщение");
       if (
         chat.kind === "secret" &&
         (type !== "text" ||
-          !/^enc1\.[A-Za-z0-9+/=]+\.[A-Za-z0-9+/=]+$/.test(text))
+          !ENVELOPE_RE.test(text))
       )
         fail("Секретные сообщения должны быть зашифрованы на устройстве");
       const media = type === "text" ? null : mediaData(b.media);
@@ -890,7 +910,7 @@ async function handlePost(
         const text = value(b.text, chat.kind === "secret" ? 20000 : 6000);
         if (
           chat.kind === "secret" &&
-          !/^enc1\.[A-Za-z0-9+/=]+\.[A-Za-z0-9+/=]+$/.test(text)
+          !ENVELOPE_RE.test(text)
         )
           fail("Требуется шифрование");
         await db
@@ -901,6 +921,7 @@ async function handlePost(
       return json({ ok: true });
     }
     if (action === "delete-messages") {
+      await limit("delete-many:" + uid, 120);
       const { chat } = await getChat();
       if (chat.kind === "secret")
         fail("Секретные сообщения удаляются только на устройстве");
@@ -953,8 +974,7 @@ async function handlePost(
     if (action === "react") {
       const { message: m } = await getMessage();
       const e = value(b.emoji, 12);
-      if (!["🔥", "😍", "❤️", "👍", "🎉", "👏", "😂", "😮", "😢", "🙏", "💯", "🤝"].includes(e))
-        fail("Неизвестная реакция");
+      if (!getReaction(e)) fail("Неизвестная реакция");
       await db.transaction(async (t) => {
         const [r] = await t
           .select({ reactions: messages.reactions })
@@ -990,6 +1010,7 @@ async function handlePost(
       return json({ ok: true });
     }
     if (action === "forward-message") {
+      await limit("forward:" + uid, 300);
       const { message: m } = await getMessage();
       const { chat: dest } = await getChat();
       if (m.encrypted || dest.kind === "secret")
@@ -1028,6 +1049,7 @@ async function handlePost(
       return json({ id });
     }
     if (action === "save-message") {
+      await limit("save:" + uid, 300);
       const { message: m } = await getMessage();
       if (m.encrypted) fail("Секретные сообщения нельзя пересылать");
       const [r] = await db
@@ -1077,12 +1099,21 @@ async function handlePost(
         .split(",")
         .map((url) => url.trim())
         .filter(Boolean);
-      if (turnUrls.length)
-        iceServers.push({
-          urls: turnUrls,
-          username: process.env.TURN_USERNAME || "",
-          credential: process.env.TURN_CREDENTIAL || "",
-        });
+      if (turnUrls.length) {
+        const authSecret = process.env.TURN_AUTH_SECRET || "";
+        let username = process.env.TURN_USERNAME || "";
+        let credential = process.env.TURN_CREDENTIAL || "";
+        if (authSecret) {
+          // TURN REST API: the username embeds an expiry, and the password is
+          // HMAC-SHA1(secret, username). A leaked client credential expires.
+          username = `${Math.floor(Date.now() / 1000) + 3600}:${uid}`;
+          credential = createHmac("sha1", authSecret)
+            .update(username)
+            .digest("base64");
+        }
+        if (credential)
+          iceServers.push({ urls: turnUrls, username, credential });
+      }
       return json({ iceServers });
     }
     if (
@@ -1134,6 +1165,12 @@ async function handlePost(
               c.status === "connected"
                 ? Math.max(0, Math.min(86400, Number(b.duration) || 0))
                 : 0,
+            // Signaling is only needed while the call is alive. Keeping SDP
+            // and ICE candidates after it ends would leave a detailed record
+            // of the call path in the database for no reason.
+            offer: null,
+            answer: null,
+            candidates: [],
           })
           .where(eq(calls.id, id));
       } else {

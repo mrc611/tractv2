@@ -9,6 +9,23 @@ export type ChangelogEntry = {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-signal-reactions",
+    title: "Новый облик Tract",
+    date: "Декабрь 2026",
+    items: [
+      {
+        icon: "sparkles",
+        title: "Больше контраста",
+        text: "Цвета чатов, подписи и состояния обновлены: читать сообщения стало проще.",
+      },
+      {
+        icon: "menu",
+        title: "Живые реакции",
+        text: "Нажмите значок реакции рядом с сообщением или зажмите сообщение. Стрелка открывает весь набор Telemoji.",
+      },
+    ],
+  },
+  {
     id: "2026-12-ios-native-2",
     title: "Фото с iPhone и отклик на касания",
     date: "Декабрь 2026",

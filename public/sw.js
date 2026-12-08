@@ -3,7 +3,7 @@
 // is that path, so derive it here instead of hard-coding "/".
 const BASE = new URL(self.registration.scope).pathname.replace(/\/$/, "");
 const p = (path) => BASE + path;
-const CACHE = "tract-shell-v12";
+const CACHE = "tract-shell-v13";
 const PUBLIC_ASSETS = [
   p("/offline.html"),
   p("/icon-v3.svg"),
@@ -143,6 +143,7 @@ self.addEventListener("fetch", (event) => {
   if (
     url.pathname.startsWith(p("/_next/static/")) ||
     url.pathname.startsWith(p("/fonts/")) ||
+    (url.pathname.startsWith(p("/reactions/v1/")) && url.pathname.endsWith(".webp")) ||
     url.pathname === p("/offline.html") ||
     /\.(svg|png|webmanifest)$/.test(url.pathname)
   ) {

@@ -1,7 +1,6 @@
 "use client";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type TouchEvent } from "react";
 import { createPortal } from "react-dom";
-import gsap from "gsap";
 import {
   CheckCheck,
   Check,
@@ -20,11 +19,17 @@ import {
   LockKeyhole,
   Copy,
   ChevronDown,
+  SmilePlus,
+  X,
 } from "lucide-react";
 import type { Message, Person } from "@/lib/types";
 import { time } from "@/lib/types";
+import { getReaction, MORE_REACTIONS, QUICK_REACTIONS, type Reaction } from "@/lib/reactions";
+import { ReactionEmoji } from "./ReactionEmoji";
 import { Avatar, formatDuration } from "./ui";
 import { decrypt } from "@/lib/secret";
+// The longest one-shot WebP is 2.9s; then use the still in the thread.
+const REACTION_PLAY_MS = 3200;
 const heights = Array.from({ length: 54 }, (_, i) =>
   Math.round(
     4 +
@@ -153,6 +158,7 @@ export default function ChatMessage({
   replyAuthor,
   showAvatar = true,
   read = true,
+  callActive = false,
   selecting = false,
   selected = false,
   onSelect,
@@ -167,30 +173,37 @@ export default function ChatMessage({
   replyAuthor?: string;
   showAvatar?: boolean;
   read?: boolean;
+  callActive?: boolean;
   selecting?: boolean;
   selected?: boolean;
   onSelect?: () => void;
 }) {
   const own = m.senderId === meId,
-    [menu, setMenu] = useState(false),
+    [menu, setMenu] = useState<"pointer" | "keyboard" | null>(null),
     [more, setMore] = useState(false),
+    [playingReaction, setPlayingReaction] = useState<string | null>(null),
     [decoded, setDecoded] = useState<{
       id: string;
       text: string;
       failed: boolean;
     } | null>(null);
-  const menuRef = useRef<HTMLDivElement>(null),
-    barRef = useRef<HTMLDivElement>(null),
-    previewRef = useRef<HTMLDivElement>(null),
-    actionsRef = useRef<HTMLDivElement>(null),
+  const menuRef = useRef<HTMLDialogElement>(null),
     press = useRef<number | undefined>(undefined),
-    openedAt = useRef(0);
-  const beginPress = () => {
-    if (selecting) return;
+    reactionTimer = useRef<number | undefined>(undefined),
+    menuPress = useRef<"content" | "backdrop" | null>(null);
+  const moreId = useId();
+  const canOpenMenu = !selecting && !callActive;
+  // A modal in the browser's top layer must yield to an incoming call.
+  if (menu && !canOpenMenu) setMenu(null);
+  const openMenu = (source: "pointer" | "keyboard") => {
+    if (!canOpenMenu || menu) return;
+    setMore(false);
+    setMenu(source);
+  };
+  const beginPress = (event: TouchEvent<HTMLDivElement>) => {
+    if (!canOpenMenu || (event.target as Element).closest(".reactions, .message-action-trigger")) return;
     window.clearTimeout(press.current);
-    press.current = window.setTimeout(() => {
-      setMenu(true); // the tick comes from NativeFeel (on release on iOS)
-    }, 420);
+    press.current = window.setTimeout(() => openMenu("pointer"), 420);
   };
   const endPress = () => {
     window.clearTimeout(press.current);
@@ -220,52 +233,53 @@ export default function ChatMessage({
     : decoded?.id === m.id
       ? decoded.text
       : "Расшифровка…";
-  useEffect(() => {
-    if (!menu || window.matchMedia("(prefers-reduced-motion: reduce)").matches)
-      return;
-    const timeline = gsap.timeline();
-    timeline
-      .fromTo(
-        barRef.current,
-        { autoAlpha: 0, y: -12, scale: 0.97 },
-        { autoAlpha: 1, y: 0, scale: 1, duration: 0.22, ease: "power2.out" },
-      )
-      .fromTo(
-        previewRef.current,
-        { autoAlpha: 0, y: 10 },
-        { autoAlpha: 1, y: 0, duration: 0.2, ease: "power2.out" },
-        "-=0.1",
-      )
-      .fromTo(
-        actionsRef.current,
-        { autoAlpha: 0, y: 18 },
-        { autoAlpha: 1, y: 0, duration: 0.24, ease: "power2.out" },
-        "-=0.12",
-      );
-    return () => {
-      timeline.kill();
-    };
+  useLayoutEffect(() => {
+    const dialog = menuRef.current;
+    if (!menu || !dialog) return;
+    menuPress.current = null;
+    dialog.showModal();
+    if (menu === "keyboard") {
+      dialog.querySelector<HTMLButtonElement>(".reaction-quick button:not(:disabled)")?.focus({ preventScroll: true });
+    }
+    return () => dialog.close();
   }, [menu]);
-  useEffect(() => {
-    if (!menu) return;
-    openedAt.current = performance.now();
-    const close = (e: MouseEvent) => {
-      if (!menuRef.current?.contains(e.target as Node)) setMenu(false);
-    };
-    const esc = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setMenu(false);
-    };
-    document.addEventListener("mousedown", close);
-    document.addEventListener("keydown", esc);
-    return () => {
-      document.removeEventListener("mousedown", close);
-      document.removeEventListener("keydown", esc);
-    };
-  }, [menu]);
+  useEffect(() => () => {
+    window.clearTimeout(press.current);
+    window.clearTimeout(reactionTimer.current);
+  }, []);
+  const closeMenu = () => {
+    // Close synchronously so Reply/Edit can focus the composer right away.
+    menuRef.current?.close();
+    setMenu(null);
+  };
   const select = (fn: () => void) => {
-    setMenu(false);
+    closeMenu();
     fn();
   };
+  const toggleReaction = (emoji: string) => {
+    if (m.pending) return;
+    window.clearTimeout(reactionTimer.current);
+    if (getReaction(emoji) && !m.reactions[emoji]?.includes(meId)) {
+      setPlayingReaction(emoji);
+      reactionTimer.current = window.setTimeout(() => setPlayingReaction(null), REACTION_PLAY_MS);
+    } else {
+      setPlayingReaction(null);
+    }
+    actions.react(m, emoji);
+  };
+  const reactionButton = (item: Reaction) => (
+    <button
+      key={item.emoji}
+      type="button"
+      aria-label={item.label}
+      aria-pressed={Boolean(m.reactions[item.emoji]?.includes(meId))}
+      title={item.label}
+      disabled={m.pending}
+      onClick={() => select(() => toggleReaction(item.emoji))}
+    >
+      <ReactionEmoji emoji={item.emoji} reaction={item} size={30} play />
+    </button>
+  );
   const rx = Object.entries(m.reactions).filter(([, ids]) => ids.length);
   const author = person?.name || "Удалённый пользователь";
   return (
@@ -298,14 +312,27 @@ export default function ChatMessage({
         className={`bubble ${m.type} ${m.pending ? "pending" : ""}`}
         onContextMenu={(e) => {
           e.preventDefault();
-          if (selecting) return;
-          setMenu(!menu);
+          endPress();
+          openMenu(e.button === 2 ? "pointer" : "keyboard");
         }}
         onTouchStart={beginPress}
         onTouchMove={endPress}
         onTouchEnd={endPress}
         onTouchCancel={endPress}
       >
+        {canOpenMenu && (
+          <button
+            type="button"
+            className="message-action-trigger"
+            title="Реакции и действия"
+            aria-label="Реакции и действия с сообщением"
+            aria-haspopup="dialog"
+            aria-expanded={menu !== null}
+            onClick={(e) => openMenu(e.detail === 0 ? "keyboard" : "pointer")}
+          >
+            <SmilePlus size={17} strokeWidth={1.8} />
+          </button>
+        )}
         {!own && group && (
           <div
             className={
@@ -385,17 +412,24 @@ export default function ChatMessage({
         <div className={`message-meta ${rx.length ? "has-reactions" : ""}`}>
           {rx.length > 0 && (
             <div className="reactions">
-              {rx.map(([emoji, ids]) => (
-                <button
-                  key={emoji}
-                  onClick={() => actions.react(m, emoji)}
-                  className={ids.includes(meId) ? "reacted" : ""}
-                  aria-label={`Реакция ${emoji}: ${ids.length}`}
-                >
-                  <span>{emoji}</span>
-                  {ids.length}
-                </button>
-              ))}
+              {rx.map(([emoji, ids]) => {
+                const item = getReaction(emoji);
+                const reacted = ids.includes(meId);
+                return (
+                  <button
+                    key={emoji}
+                    type="button"
+                    aria-pressed={reacted}
+                    aria-label={`Реакция «${item?.label || emoji}»: ${ids.length}`}
+                    disabled={m.pending}
+                    onClick={() => toggleReaction(emoji)}
+                  >
+                    <ReactionEmoji emoji={emoji} reaction={item} size={20} play={playingReaction === emoji} />
+                    {ids.length}
+                    {reacted && <Check className="reaction-tick" size={11} aria-hidden="true" />}
+                  </button>
+                );
+              })}
             </div>
           )}
           <span className="message-time">
@@ -416,115 +450,121 @@ export default function ChatMessage({
           // Portal: the chat screen is transformed by tab swipes, which would
           // turn position:fixed into "fixed to the swiping screen".
           createPortal(
-            <div
+            <dialog
               ref={menuRef}
-              className={"message-menu " + (own ? "own" : "")}
-              role="menu"
+              className={`message-menu ${own ? "own" : ""}`}
+              data-entry={menu}
+              aria-label="Действия с сообщением"
+              onCancel={(event) => {
+                event.preventDefault();
+                closeMenu();
+              }}
+              onPointerDown={(event) => {
+                menuPress.current = event.target === event.currentTarget ? "backdrop" : "content";
+              }}
+              onPointerCancel={() => { menuPress.current = null; }}
+              onClickCapture={(event) => {
+                // Some browsers retarget the click from lifting a long press
+                // onto the newly opened dialog. Require a new pointer press,
+                // without blocking keyboard or assistive technology clicks.
+                if (event.detail > 0 && !menuPress.current) {
+                  event.preventDefault();
+                  event.stopPropagation();
+                }
+              }}
+              onClick={(event) => {
+                const pressedBackdrop = menuPress.current === "backdrop";
+                menuPress.current = null;
+                if (pressedBackdrop && event.target === event.currentTarget) closeMenu();
+              }}
             >
-              <>
-              <button
-                className="message-scrim"
-                aria-label="Закрыть меню"
-                // The finger that long-pressed lifts onto the scrim; ignore
-                // that synthetic click so the menu doesn't close at once.
-                onClick={() => {
-                  if (performance.now() - openedAt.current > 350)
-                    setMenu(false);
-                }}
-              />
-              <div
-                ref={barRef}
-                className={"reaction-bar " + (more ? "expanded" : "")}
-              >
-                <div className="reaction-scroll">
-                  {["👍", "❤️", "🔥", "😍", "🎉", "👏", "😂", "😮", "😢", "🙏", "💯", "🤝"].map((e) => (
-                    <button
-                      key={e}
-                      onClick={() => select(() => actions.react(m, e))}
-                    >
-                      {e}
+              <div className="message-menu-panel">
+                <div className="reaction-bar">
+                  <div className="reaction-heading">
+                    <span><SmilePlus size={15} aria-hidden="true" /> Реакции</span>
+                    <button type="button" className="message-menu-close" aria-label="Закрыть меню" onClick={closeMenu}>
+                      <X size={18} aria-hidden="true" />
                     </button>
-                  ))}
+                  </div>
+                  <div className="reaction-scroll reaction-quick" role="group" aria-label="Быстрые реакции">
+                    {QUICK_REACTIONS.map(reactionButton)}
+                    <button
+                      type="button"
+                      className="reaction-more"
+                      aria-label={more ? "Свернуть реакции" : "Ещё реакции"}
+                      aria-expanded={more}
+                      aria-controls={moreId}
+                      onClick={() => setMore(!more)}
+                    >
+                      <ChevronDown size={19} aria-hidden="true" />
+                    </button>
+                  </div>
+                  <div id={moreId} className="reaction-scroll reaction-grid" role="group" aria-label="Ещё реакции" hidden={!more}>
+                    {more && MORE_REACTIONS.map(reactionButton)}
+                  </div>
                 </div>
-                <button
-                  className={"reaction-more " + (more ? "open" : "")}
-                  aria-label="Ещё реакции"
-                  onClick={() => setMore(!more)}
-                >
-                  <ChevronDown size={18} />
-                </button>
+                <div className="message-preview">
+                  {m.type === "photo" && m.media ? (
+                    <img src={m.media} alt={m.fileName || "Фотография"} />
+                  ) : m.type === "voice" ? (
+                    <p>Голосовое сообщение · {formatDuration(m.duration)}</p>
+                  ) : m.type === "file" ? (
+                    <p>{m.fileName || "Файл"}</p>
+                  ) : (
+                    <p>{text.length > 280 ? text.slice(0, 280) + "…" : text}</p>
+                  )}
+                </div>
+                <div className="message-actions" role="group" aria-label="Действия">
+                  <button onClick={() => select(() => actions.reply(m, text))}>
+                    <Reply />
+                    Ответить
+                  </button>
+                  {text && (
+                    <button
+                      onClick={() => select(() => {
+                        navigator.clipboard
+                          .writeText(text)
+                          .then(() => actions.notice("Текст скопирован"))
+                          .catch(() => actions.notice("Копирование недоступно в этом браузере"));
+                      })}
+                    >
+                      <Copy />
+                      Копировать
+                    </button>
+                  )}
+                  {!m.encrypted && !m.local && (
+                    <button onClick={() => select(() => actions.save(m))}>
+                      <Bookmark />В избранное
+                    </button>
+                  )}
+                  {!m.encrypted && !m.local && (
+                    <button onClick={() => select(() => actions.forward(m))}>
+                      <Forward />
+                      Переслать
+                    </button>
+                  )}
+                  {!m.local && (
+                    <button onClick={() => select(() => actions.pin(m))}>
+                      <Pin />
+                      Закрепить
+                    </button>
+                  )}
+                  {own && m.type === "text" && (
+                    <button onClick={() => select(() => actions.edit(m, text))}>
+                      <Pencil />
+                      Редактировать
+                    </button>
+                  )}
+                  {/* Any member may remove any message; secret chats stay local. */}
+                  {!m.local && (
+                    <button className="danger" onClick={() => select(() => actions.remove(m))}>
+                      <Trash2 />
+                      Удалить
+                    </button>
+                  )}
+                </div>
               </div>
-              <div className="message-preview" ref={previewRef}>
-                {m.type === "photo" && m.media ? (
-                  <img src={m.media} alt={m.fileName || "Фотография"} />
-                ) : m.type === "voice" ? (
-                  <p>Голосовое сообщение · {formatDuration(m.duration)}</p>
-                ) : m.type === "file" ? (
-                  <p>{m.fileName || "Файл"}</p>
-                ) : (
-                  <p>{text.length > 280 ? text.slice(0, 280) + "…" : text}</p>
-                )}
-              </div>
-              <div className="message-actions" ref={actionsRef}>
-              <button onClick={() => select(() => actions.reply(m, text))}>
-                <Reply />
-                Ответить
-              </button>
-              {text && (
-                <button
-                  onClick={() =>
-                    select(() => {
-                      navigator.clipboard
-                        .writeText(text)
-                        .then(() => actions.notice("Текст скопирован"))
-                        .catch(() =>
-                          actions.notice(
-                            "Копирование недоступно в этом браузере",
-                          ),
-                        );
-                    })
-                  }
-                >
-                  <Copy />
-                  Копировать
-                </button>
-              )}
-              {!m.encrypted && !m.local && (
-                <button onClick={() => select(() => actions.save(m))}>
-                  <Bookmark />В избранное
-                </button>
-              )}
-              {!m.encrypted && !m.local && (
-                <button onClick={() => select(() => actions.forward(m))}>
-                  <Forward />
-                  Переслать
-                </button>
-              )}
-              {!m.local && (
-                <button onClick={() => select(() => actions.pin(m))}>
-                  <Pin />
-                  Закрепить
-                </button>
-              )}
-              {own && m.type === "text" && (
-                <button onClick={() => select(() => actions.edit(m, text))}>
-                  <Pencil />
-                  Редактировать
-                </button>
-              )}
-              {/* Any member may remove any message; secret chats stay local. */}
-              {!m.local && (
-                <button
-                  className="danger"
-                  onClick={() => select(() => actions.remove(m))}
-                >
-                  <Trash2 />
-                  Удалить
-                </button>
-              )}
-              </div>
-              </>
-            </div>,
+            </dialog>,
             document.body,
           )}
       </div>

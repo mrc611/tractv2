@@ -19,6 +19,12 @@ export function Brand({ small = false }: { small?: boolean }) {
     </div>
   );
 }
+function avatarTone(name: string) {
+  let hash = 0;
+  for (const char of name) hash = (hash * 31 + char.codePointAt(0)!) | 0;
+  return hash & 3;
+}
+
 export function Avatar({
   src,
   name,
@@ -99,12 +105,8 @@ export function Avatar({
           draggable={false}
         />
       ) : (
-        <span className="initials" style={{ fontSize: size * 0.32 }}>
-          {name
-            .split(" ")
-            .slice(0, 2)
-            .map((x) => x[0])
-            .join("")}
+        <span className="initials" data-tone={avatarTone(name)} style={{ fontSize: size * 0.32 }}>
+          {name.trim().split(/\s+/).slice(0, 2).map((word) => Array.from(word)[0]).join("")}
         </span>
       )}
       {online && <i className="online-dot" />}

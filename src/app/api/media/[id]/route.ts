@@ -23,10 +23,10 @@ async function markDelivered(
     .select({ value: sql<number>`count(*)::int` })
     .from(mediaDeliveries)
     .where(eq(mediaDeliveries.messageId, message.id));
-  // Voice notes stay on the server: they are small, and a device that has not
-  // cached one yet must still be able to play it later. Photos and files keep
-  // the temporary-relay behaviour.
-  if (message.type !== "voice" && done.value >= total.value)
+  // Every attachment, including voice notes, is only a temporary relay. The
+  // device cache is the durable copy; the server removes its copy as soon as
+  // all members have fetched it (or after the TTL sweep in snapshot()).
+  if (done.value >= total.value)
     await db
       .update(messages)
       .set({ media: "/api/media/" + message.id })
@@ -42,6 +42,10 @@ const MAX_CONVERTED = 24 * 1024 * 1024;
 const CACHE_LIMIT = 32 * 1024 * 1024;
 const converted = new Map<string, Buffer>();
 let convertedSize = 0;
+// Each conversion spawns ffmpeg. A handful of concurrent voice fetches must
+// not turn into an unbounded CPU/memory spike on a small CT.
+const MAX_CONVERSIONS = 2;
+let activeConversions = 0;
 
 function remember(id: string, body: Buffer) {
   if (body.byteLength > CACHE_LIMIT / 2 || converted.has(id)) return;
@@ -211,6 +215,9 @@ export async function GET(
         );
       const cached = converted.get(m.id);
       if (cached) return send(req, cached, "audio/mpeg", "voice.mp3");
+      if (activeConversions >= MAX_CONVERSIONS)
+        return send(req, bytes, mime, "voice");
+      activeConversions += 1;
       try {
         const mp3 = await toMp3(bytes);
         remember(m.id, mp3);
@@ -218,6 +225,8 @@ export async function GET(
       } catch {
         // Never lose the recording because conversion is unavailable.
         return send(req, bytes, mime, "voice");
+      } finally {
+        activeConversions -= 1;
       }
     }
     if (m.type === "photo") return send(req, bytes, mime, "photo");

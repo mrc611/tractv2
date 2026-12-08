@@ -1,4 +1,5 @@
 import { api } from "./types";
+import { ENVELOPE_PREFIX, ENVELOPE_RE, PROTOCOL_NAME } from "./protocol";
 const b64 = (a: ArrayBuffer) => btoa(String.fromCharCode(...new Uint8Array(a)));
 const bytes = (s: string) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
 const ids = new Map<string, Promise<CryptoKeyPair>>();
@@ -119,6 +120,13 @@ export async function publishKey(id: string, existing: string | null) {
   if (!existing) await api("device-key", { publicKey: key });
   return key;
 }
+// 611/1 is the wire protocol for secret chats: X25519 identity keys,
+// HKDF-SHA-256 bound to the chat id, and AES-256-GCM with the chat id as
+// associated data. The same string is documented in docs/611-protocol.md.
+
+const protocolAad = (chat: string) =>
+  new TextEncoder().encode(PROTOCOL_NAME + "|" + chat);
+
 async function shared(id: string, peer: string | null, chat: string) {
   if (!peer)
     throw new Error(
@@ -149,8 +157,8 @@ async function shared(id: string, peer: string | null, chat: string) {
     {
       name: "HKDF",
       hash: "SHA-256",
-      salt: new TextEncoder().encode(chat),
-      info: new TextEncoder().encode("Tract Web Secret Chat v1"),
+      salt: new TextEncoder().encode(PROTOCOL_NAME + ":" + chat),
+      info: new TextEncoder().encode("Tract 611 Secret Chat v1"),
     },
     key,
     { name: "AES-GCM", length: 256 },
@@ -169,11 +177,11 @@ export async function encrypt(
   const key = await shared(id, peer, chat),
     iv = crypto.getRandomValues(new Uint8Array(12)),
     sealed = await crypto.subtle.encrypt(
-      { name: "AES-GCM", iv },
+      { name: "AES-GCM", iv, additionalData: protocolAad(chat) },
       key,
       new TextEncoder().encode(text),
     );
-  return `enc1.${b64(iv.buffer)}.${b64(sealed)}`;
+  return `${ENVELOPE_PREFIX}${b64(iv.buffer)}.${b64(sealed)}`;
 }
 export async function decrypt(
   id: string,
@@ -181,11 +189,13 @@ export async function decrypt(
   chat: string,
   cipher: string,
 ) {
-  const [, iv, body] = cipher.split(".");
+  const match = ENVELOPE_RE.exec(cipher);
+  if (!match) throw new Error("Некорректный формат 611/1");
+  const [, iv, body] = match;
   const key = await shared(id, peer, chat);
   return new TextDecoder().decode(
     await crypto.subtle.decrypt(
-      { name: "AES-GCM", iv: bytes(iv) },
+      { name: "AES-GCM", iv: bytes(iv), additionalData: protocolAad(chat) },
       key,
       bytes(body),
     ),
