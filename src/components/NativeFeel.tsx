@@ -2,7 +2,7 @@
 
 import { useEffect } from "react";
 import { canVibrate, haptic } from "@/lib/haptics";
-import { armTick, disarmTick, settleTick } from "@/lib/ios-tick";
+import { startIosTicks } from "@/lib/ios-tick";
 
 const HOLD_MS = 420;
 const SLOP = 8;
@@ -11,9 +11,6 @@ const SLOP = 8;
 const PRESSABLE =
   'button, a[href], [role="button"], [role="tab"], [role="menuitem"], [role="switch"], label, .chat-row, .avatar';
 const SKIP = "input, textarea, select, [contenteditable='true']";
-// Controls that tick on a plain tap, like their UIKit counterparts.
-const TAP_TICK =
-  '.tg-tab, [role="switch"], .reaction-scroll button, .reaction-more, .message-actions button';
 
 // App-wide behaviours that make the PWA feel native. Mounted once in layout.
 export function NativeFeel() {
@@ -31,14 +28,11 @@ export function NativeFeel() {
       timer = undefined;
       held = false;
     };
-    // iPhone (no navigator.vibrate): ticks come from a real switch slipped
-    // under the finger (lib/ios-tick.ts) - on tap for TAP_TICK controls, and
-    // once a hold is recognised for long presses; it plays as the finger lifts.
+    // iPhone has no navigator.vibrate: ticks come from real switches laid
+    // over the controls in advance (lib/ios-tick.ts). Android vibrates here.
     const ios = !canVibrate();
-    const up = () => {
-      cancel();
-      if (ios) settleTick();
-    };
+    const stopTicks = ios ? startIosTicks() : undefined;
+    const up = () => cancel();
     const down = (e: PointerEvent) => {
       cancel();
       if (e.pointerType !== "touch" || !e.isPrimary) return;
@@ -48,20 +42,16 @@ export function NativeFeel() {
       if (!el || (el as HTMLButtonElement).disabled) return;
       x = e.clientX;
       y = e.clientY;
-      const tap = target.closest(TAP_TICK) as HTMLElement | null;
-      if (ios && tap) armTick(x, y, tap);
+      if (ios) return;
       timer = window.setTimeout(() => {
         timer = undefined;
         held = true;
-        // The long-press action already ran; swallow the release click.
-        if (ios) armTick(x, y, null);
-        else haptic(12);
+        haptic(12);
       }, HOLD_MS);
     };
     const move = (e: PointerEvent) => {
       if (Math.hypot(e.clientX - x, e.clientY - y) <= SLOP) return;
       if (timer) cancel();
-      if (ios && !held) disarmTick();
     };
 
     // Like UIKit: once a touch turns into a scroll or swipe, nothing under the
@@ -100,10 +90,7 @@ export function NativeFeel() {
     document.addEventListener("pointerdown", down, { passive: true });
     document.addEventListener("pointermove", move, { passive: true });
     document.addEventListener("pointerup", up, { passive: true });
-    const interrupted = () => {
-      cancel();
-      if (ios) settleTick();
-    };
+    const interrupted = () => cancel();
     document.addEventListener("pointercancel", interrupted, { passive: true });
     window.addEventListener("scroll", cancel, { passive: true, capture: true });
 
@@ -113,6 +100,7 @@ export function NativeFeel() {
 
     return () => {
       cancel();
+      stopTicks?.();
       document.removeEventListener("pointerdown", down);
       document.removeEventListener("pointermove", move);
       document.removeEventListener("pointerup", up);

@@ -7338,3 +7338,71 @@ html[data-tract-call="1"] .message-menu {
     top: calc(var(--app-h) - 66px - env(safe-area-inset-bottom));
   }
 }
+
+/* ---- Sliding tab pill (MobileTabs.tsx) ----
+   One indicator moves between the four tabs. During a screen swipe
+   Messenger sets --tab-drag (-1..1) so it tracks the finger 1:1, like a
+   UITabBar paired with a paging scroll view; otherwise it springs over. */
+.tg-tab-indicator {
+  display: none;
+}
+@media (max-width: 760px) {
+  .tg-tabs {
+    --tab-pad-x: 10px;
+  }
+  .tg-tab-indicator {
+    display: block;
+    position: absolute;
+    z-index: 0;
+    top: 6px;
+    left: var(--tab-pad-x);
+    width: calc((100% - 2 * var(--tab-pad-x)) / 4);
+    height: 54px;
+    border-radius: 20px;
+    background: #17322b;
+    pointer-events: none;
+    transform: translateX(
+      calc((var(--tab-index, 2) + var(--tab-drag, 0)) * 100%)
+    );
+    transition: transform 0.34s cubic-bezier(0.32, 0.72, 0, 1);
+    will-change: transform;
+  }
+  html.tabs-dragging .tg-tab-indicator {
+    transition: none;
+  }
+  .tg-tab {
+    position: relative;
+    z-index: 1;
+  }
+  .tg-tabs .tg-tab.active {
+    background: transparent;
+  }
+}
+@media (max-width: 760px) and (prefers-reduced-motion: reduce) {
+  .tg-tab-indicator {
+    transition: none;
+  }
+}
+
+/* iPhone tick overlays (lib/ios-tick.ts): a real switch must be what the
+   finger lands on, so it covers the control, invisible. */
+.ios-tick {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  margin: 0;
+  padding: 0;
+  border-radius: inherit;
+  opacity: 0;
+  overflow: hidden;
+  -webkit-tap-highlight-color: transparent;
+  -webkit-touch-callout: none;
+}
+.ios-tick input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  pointer-events: none;
+}

@@ -1,80 +1,85 @@
 // iPhone haptics on iOS 26.5+.
 //
 // Since WebKit bug 309082 the system tick of <input type="checkbox" switch>
-// only plays when a REAL finger toggles the switch (a scripted label.click()
-// is untrusted and silent). So a transparent <label> wrapping a hidden switch
-// is slipped under the finger while it is still down: when it lifts, iOS
-// hit-tests the tap onto the label, the switch toggles for real and plays the
-// tick. The tap is then forwarded to the element that was actually touched.
+// plays only when a REAL tap toggles the switch; scripted clicks are silent.
+// iOS also picks the tap target when the finger lands, so the switch must
+// already be there before the touch. Every tick-able element therefore gets
+// a permanent transparent <label> over it that wraps a hidden switch: a real
+// tap on the label toggles the switch (tick) and the click carries on to the
+// element as usual.
 //
-// Touch and pointer events keep going to the original element (they are bound
-// to the touchstart target), so swipes, long-press timers and scrolling are
-// unaffected; only the compatibility mouse events and the click land on the
-// overlay, and they are swallowed here.
+//  - "tap":  tick on every tap (tab bar, switches, menu actions, reactions).
+//  - "hold": tick only when the press was a long press (message bubbles); a
+//            short tap is cancelled on the switch (no tick) and re-delivered
+//            to whatever sits under the finger (photo, reaction, link…).
 
-const SIZE = 56;
+const HOLD_MS = 400;
+type Mode = "tap" | "hold";
 
-let overlay: HTMLLabelElement | null = null;
-let removeTimer: number | undefined;
+const attached = new WeakSet<Element>();
 
-function remove() {
-  window.clearTimeout(removeTimer);
-  removeTimer = undefined;
-  overlay?.remove();
-  overlay = null;
-}
+function attach(host: HTMLElement, mode: Mode) {
+  if (attached.has(host)) return;
+  attached.add(host);
+  if (getComputedStyle(host).position === "static")
+    host.style.position = "relative";
 
-/**
- * Put a tick-overlay under the finger at (x, y). `forward` is the element the
- * click should reach afterwards (null: swallow the click, e.g. after a long
- * press whose action already ran).
- */
-export function armTick(x: number, y: number, forward: HTMLElement | null) {
-  remove();
   const label = document.createElement("label");
+  label.className = "ios-tick";
   label.setAttribute("aria-hidden", "true");
-  label.style.cssText = `position:fixed;left:${x - SIZE / 2}px;top:${y - SIZE / 2}px;width:${SIZE}px;height:${SIZE}px;z-index:2147483647;opacity:0.011;overflow:hidden;-webkit-tap-highlight-color:transparent;`;
   const input = document.createElement("input");
   input.type = "checkbox";
   input.setAttribute("switch", "");
   input.tabIndex = -1;
-  // Fill the label so wherever the finger lifts, the native switch is hit.
-  input.style.cssText = "position:absolute;inset:0;width:100%;height:100%;margin:0;";
   label.appendChild(input);
 
-  const focused = document.activeElement as HTMLElement | null;
-  const swallow = (e: Event) => e.stopPropagation();
-  // Pointer events must still bubble: NativeFeel ends its hold timer on them.
-  for (const type of ["mousedown", "mouseup"])
-    label.addEventListener(type, swallow);
-  let done = false;
-  label.addEventListener("click", (e) => {
-    e.stopPropagation();
-    // The finger usually hits the switch itself; a hit on the label is
-    // followed by a second click on the switch. Act once either way.
-    if (done) return;
-    done = true;
-    window.setTimeout(() => {
-      remove();
-      // Activating the label focuses the switch; give focus back (keeps the
-      // keyboard up when a button is tapped while typing).
-      if (focused && focused !== document.body && document.contains(focused))
-        focused.focus({ preventScroll: true });
-      forward?.click();
-    }, 0);
+  let downAt = 0;
+  label.addEventListener("pointerdown", () => {
+    downAt = performance.now();
   });
-  document.body.appendChild(label);
-  overlay = label;
+  // The label's activation clicks the switch; that second click must not
+  // reach the host (it would run its onClick twice).
+  input.addEventListener("click", (e) => e.stopPropagation());
+  input.addEventListener("focus", () => input.blur());
+
+  label.addEventListener("click", (e) => {
+    if (mode === "tap") return; // tick + let the click bubble to the host
+    e.stopPropagation();
+    if (performance.now() - downAt >= HOLD_MS) return; // long press: tick
+    // Short tap on a bubble: no tick; hand the tap to what is underneath.
+    e.preventDefault();
+    const under = document
+      .elementsFromPoint(e.clientX, e.clientY)
+      .find((el) => !label.contains(el) && el !== label) as HTMLElement | undefined;
+    if (under && under !== host) under.click();
+  });
+
+  host.appendChild(label);
 }
 
-/** The finger moved (scroll / swipe): no tap will follow. */
-export function disarmTick() {
-  remove();
-}
+const RULES: [string, Mode][] = [
+  ['.tg-tab, [role="switch"], .reaction-scroll button, .reaction-more, .message-actions button', "tap"],
+  [".bubble.text, .bubble.photo", "hold"],
+];
 
-/** Finger lifted: if no click lands within a moment, clean up. */
-export function settleTick() {
-  if (!overlay) return;
-  window.clearTimeout(removeTimer);
-  removeTimer = window.setTimeout(remove, 450);
+/** Start attaching tick overlays (iPhone only). Returns a stop function. */
+export function startIosTicks() {
+  const scan = (root: ParentNode) => {
+    for (const [selector, mode] of RULES)
+      root.querySelectorAll<HTMLElement>(selector).forEach((el) => attach(el, mode));
+  };
+  scan(document);
+  let frame = 0;
+  const observer = new MutationObserver(() => {
+    if (frame) return;
+    frame = requestAnimationFrame(() => {
+      frame = 0;
+      scan(document);
+    });
+  });
+  observer.observe(document.body, { childList: true, subtree: true });
+  return () => {
+    observer.disconnect();
+    cancelAnimationFrame(frame);
+  };
 }

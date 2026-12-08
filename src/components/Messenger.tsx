@@ -81,7 +81,7 @@ import {
 import { startPwa } from "@/lib/pwa";
 import { ensurePush } from "@/lib/push-client";
 import { syncAppBadge } from "@/lib/badge";
-import { MobileTabs, type MobileTab } from "./MobileTabs";
+import { MobileTabs, setTabDrag, type MobileTab } from "./MobileTabs";
 import { MobileSettings } from "./MobileSettings";
 import { useScreenHistory } from "@/lib/nav";
 import { dragX, releaseMs, resetX, slideX } from "@/lib/swipe";
@@ -637,6 +637,10 @@ export default function Messenger({
   useLayoutEffect(() => {
     const element = sidebarRef.current;
     if (!element || !element.dataset.swiping) return;
+    // The tab pill rode along to the next tab; re-base it on the new active
+    // index in the same frame, without animating.
+    setTabDrag(0, true);
+    requestAnimationFrame(() => setTabDrag(0, false));
     resetX(element);
     delete element.dataset.swiping;
   }, [section, mobileSettings]);
@@ -723,11 +727,13 @@ export default function Messenger({
       const shift = edge ? dx * 0.25 : Math.max(-max, Math.min(max, dx));
       swipeState.current = { dx: shift, max, target: swipeState.current.target };
       dragX(element, shift);
+      setTabDrag(-shift / max, true);
       paintPeek(shift);
     };
     const back = () => {
       const peek = peekRef.current,
         state = swipeState.current;
+      setTabDrag(0, false);
       slideX(element, 0, 260, () => {
         resetX(element);
         delete element.dataset.swiping;
@@ -756,6 +762,7 @@ export default function Messenger({
         return;
       }
       element.dataset.swiping = "1";
+      setTabDrag(state.dx < 0 ? 1 : -1, false);
       const target = state.dx < 0 ? -max : max,
         duration = releaseMs(target - state.dx, velocity),
         peek = peekRef.current;

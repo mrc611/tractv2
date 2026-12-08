@@ -1,6 +1,13 @@
 "use client";
+import type { CSSProperties } from "react";
 import { MessageCircle, Phone, Settings, UsersRound } from "lucide-react";
 export type MobileTab = "contacts" | "calls" | "chats" | "settings";
+const TABS = [
+  ["contacts", "Контакты", UsersRound],
+  ["calls", "Звонки", Phone],
+  ["chats", "Чаты", MessageCircle],
+  ["settings", "Настройки", Settings],
+] as const;
 export function MobileTabs({
   active,
   unread,
@@ -10,16 +17,17 @@ export function MobileTabs({
   unread: number;
   onSelect: (tab: MobileTab) => void;
 }) {
+  const index = TABS.findIndex(([tab]) => tab === active);
   return (
-    <nav className="tg-tabs" aria-label="Основная навигация">
-      {(
-        [
-          ["contacts", "Контакты", UsersRound],
-          ["calls", "Звонки", Phone],
-          ["chats", "Чаты", MessageCircle],
-          ["settings", "Настройки", Settings],
-        ] as const
-      ).map(([tab, label, Icon]) => (
+    <nav
+      className="tg-tabs"
+      aria-label="Основная навигация"
+      style={{ "--tab-index": index } as CSSProperties}
+    >
+      {/* One pill that slides between tabs; while the screens are swiped,
+          Messenger drives --tab-drag so it follows the finger like UIKit. */}
+      <span className="tg-tab-indicator" aria-hidden="true" />
+      {TABS.map(([tab, label, Icon]) => (
         <button
           key={tab}
           className={"tg-tab " + (active === tab ? "active" : "")}
@@ -37,4 +45,11 @@ export function MobileTabs({
       ))}
     </nav>
   );
+}
+
+/** Follow a screen swipe: -1..1 of a tab, 0 = resting on the active tab. */
+export function setTabDrag(progress: number, dragging: boolean) {
+  const root = document.documentElement;
+  root.style.setProperty("--tab-drag", String(progress));
+  root.classList.toggle("tabs-dragging", dragging);
 }
