@@ -439,7 +439,9 @@ export function TGExpandableProfileHeader({
     let start: Touch | undefined;
     let pull = 0;
     const morph = (distance: number) => {
-      if (!swipeMotionEnabled(scroll)) return;
+      // Once expanded the header is already full width; a further pull only
+      // measures the distance to the photo viewer.
+      if (expanded || !swipeMotionEnabled(scroll)) return;
       const width = scroll.clientWidth;
       const height = Math.min(window.innerHeight * 0.46, 440);
       const progress = Math.min(1, distance / 120);
@@ -508,7 +510,7 @@ export function TGExpandableProfileHeader({
       scroll.removeEventListener("touchend", end);
       scroll.removeEventListener("touchcancel", cancel);
     };
-  }, [gestures, onExpand, onPhoto, scrollRef]);
+  }, [expanded, gestures, onExpand, onPhoto, scrollRef]);
   return (
     <>
       <div className="tg-hero" ref={hero}>
