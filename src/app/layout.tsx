@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { withBase } from "@/lib/base";
 import { startupImages } from "@/lib/splash";
 import { Splash } from "@/components/Splash";
+import { NativeFeel } from "@/components/NativeFeel";
 import "./globals.css";
 export const metadata: Metadata = {
   title: "Tract — Мессенджер",
@@ -43,6 +44,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
     <html lang="ru">
       <body>
         <Splash />
+        <NativeFeel />
         {children}
       </body>
     </html>

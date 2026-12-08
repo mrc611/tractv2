@@ -9,6 +9,23 @@ export type ChangelogEntry = {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-ios-native-2",
+    title: "Фото с iPhone и отклик на касания",
+    date: "Декабрь 2026",
+    items: [
+      {
+        icon: "sparkles",
+        title: "Любые фото с камеры",
+        text: "Снимки HEIC и большие фото больше не отклоняются: Tract сам уменьшает их до отличного качества и отправляет как фото.",
+      },
+      {
+        icon: "vibrate",
+        title: "Отклик при зажатии",
+        text: "Зажмите чат, кнопку или аватар — почувствуете лёгкий отклик, как в приложениях iOS.",
+      },
+    ],
+  },
+  {
     id: "2026-12-ios-native-1",
     title: "Tract стал ближе к iPhone",
     date: "Декабрь 2026",

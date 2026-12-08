@@ -99,6 +99,7 @@ import { ChatForm, ChatInfo } from "./ChatForms";
 import { Admin } from "./Admin";
 import { CallDialog, type CallTarget } from "./CallDialog";
 import { haptic } from "@/lib/haptics";
+import { isImage, preparePhoto } from "@/lib/image";
 import { markAppReady } from "./Splash";
 import { useKeyboard } from "@/lib/keyboard";
 
@@ -1586,23 +1587,29 @@ export default function Messenger({
   async function fileSelected(file?: File) {
     if (uploadRef.current) uploadRef.current.value = "";
     if (!file) return;
-    if (file.size > 4 * 1024 * 1024) {
-      notify("Максимальный размер вложения — 4 МБ");
-      return;
-    }
     if (chat?.kind === "secret") {
       notify("Вложения в секретных чатах недоступны");
       return;
     }
     try {
-      const isPhoto = /^image\/(png|jpeg|webp|gif)$/.test(file.type);
+      // HEIC and large camera photos are re-encoded first, so the size limit
+      // applies to what is actually sent.
+      const photo = isImage(file)
+        ? await preparePhoto(file).catch(() => null)
+        : null;
+      const isPhoto =
+        !!photo && /^image\/(png|jpeg|webp|gif)$/.test(photo.blob.type);
       const blob = isPhoto
-        ? file
+        ? photo.blob
         : new Blob([file], { type: "application/octet-stream" });
+      if (blob.size > 4 * 1024 * 1024) {
+        notify("Максимальный размер вложения — 4 МБ");
+        return;
+      }
       setAttachment({
         type: isPhoto ? "photo" : "file",
         media: await toData(blob),
-        fileName: file.name,
+        fileName: isPhoto ? photo.name : file.name,
       });
       inputRef.current?.focus();
     } catch (e) {
@@ -1697,7 +1704,6 @@ export default function Messenger({
     },
   };
   const logoutNow = async () => {
-    await api("logout");
     for (let index = localStorage.length - 1; index >= 0; index--) {
       const key = localStorage.key(index);
       if (
