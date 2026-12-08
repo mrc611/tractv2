@@ -4,7 +4,6 @@
 
 const MAX_SIDE = 2560;
 const QUALITY = 0.85;
-const PASSTHROUGH = /^image\/(gif|webp)$/; // keep animation / already small
 
 export function isImage(file: File) {
   return (
@@ -61,19 +60,16 @@ export async function prepareAvatar(file: File): Promise<string> {
   return data;
 }
 
-/** Returns a JPEG (or the original GIF/WebP/small PNG/JPEG) ready to send. */
+// Every picture is redrawn through a canvas, even when it is small enough to
+// send as is. That is what removes EXIF/XMP/IPTC and with them the camera
+// model, timestamps and GPS coordinates. GIF/WebP are flattened for the same
+// reason: their animation frames can carry metadata too.
+/** Returns a metadata-free JPEG ready to send. */
 export async function preparePhoto(file: File): Promise<{ blob: Blob; name: string }> {
-  if (PASSTHROUGH.test(file.type))
-    return { blob: file, name: file.name };
   const img = await load(file);
   const w = img.naturalWidth,
     h = img.naturalHeight;
   if (!w || !h) throw new Error("Не удалось открыть изображение");
-  const small =
-    /^image\/(png|jpeg)$/.test(file.type) &&
-    Math.max(w, h) <= MAX_SIDE &&
-    file.size <= 1.5 * 1024 * 1024;
-  if (small) return { blob: file, name: file.name };
 
   const scale = Math.min(1, MAX_SIDE / Math.max(w, h));
   const canvas = document.createElement("canvas");

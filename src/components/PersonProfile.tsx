@@ -16,6 +16,7 @@ import type { Person, Snapshot } from "@/lib/types";
 import { useScreenHistory } from "@/lib/nav";
 import { Avatar } from "./ui";
 import {
+  TGExpandableProfileHeader,
   TGHeader,
   TGNavigationStack,
   TGPhotoViewer,
@@ -49,7 +50,9 @@ export function PersonProfile({
   onOpenChat: (id: string) => void;
 }) {
   const surface = useRef<HTMLDivElement>(null);
+  const scroll = useRef<HTMLDivElement>(null);
   const [viewer, setViewer] = useState(false);
+  const [expanded, setExpanded] = useState(false);
   useScreenHistory(true, onClose);
   // Telegram shows "Groups in common": the same room must contain both people.
   const shared = data.chats.filter(
@@ -68,7 +71,10 @@ export function PersonProfile({
         allowSwipe={!viewer}
         onClose={onClose}
       >
-        <div ref={surface} className="tg-settings-page">
+        <div
+          ref={surface}
+          className={`tg-settings-page${expanded ? " expanded" : ""}`}
+        >
           <TGHeader className="tg-topbar">
             <button className="tg-circle" onClick={onClose} aria-label="Назад">
               <ChevronLeft size={22} />
@@ -76,26 +82,24 @@ export function PersonProfile({
             <span className="tg-topbar-title">Профиль</span>
             <span className="tg-circle ghost" aria-hidden="true" />
           </TGHeader>
-          <div className="tg-settings-scroll tg-profile-scroll">
-            <div className="tg-hero tg-profile-hero">
-              <button
-                type="button"
-                className="tg-hero-media tg-profile-media"
-                onClick={() => setViewer(true)}
-                aria-label="Открыть фото профиля"
-              >
+          <div className="tg-settings-scroll tg-profile-scroll" ref={scroll}>
+            <TGExpandableProfileHeader
+              name={person.name}
+              subtitle={person.online ? "в сети" : "был(а) недавно"}
+              avatar={
                 <Avatar
                   src={person.avatar}
                   name={person.name}
-                  size={112}
+                  size={104}
                   online={person.online}
                 />
-              </button>
-              <div className="tg-hero-info">
-                <h2>{person.name}</h2>
-                <p>{person.online ? "в сети" : "был(а) недавно"}</p>
-              </div>
-            </div>
+              }
+              expanded={expanded}
+              onExpand={() => setExpanded(true)}
+              onPhoto={() => setViewer(true)}
+              scrollRef={scroll}
+              gestures={!viewer}
+            />
             <div className="tg-profile-actions">
               <button type="button" onClick={onWrite}>
                 <span>

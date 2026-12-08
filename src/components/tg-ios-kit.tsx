@@ -424,14 +424,47 @@ export function TGExpandableProfileHeader({
   scrollRef: RefObject<HTMLDivElement | null>;
   gestures: boolean;
 }) {
-  const scale = useMotionValue(1);
+  const media = useRef<HTMLButtonElement>(null);
+  const hero = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const scroll = scrollRef.current;
-    if (!scroll || !gestures) return;
+    const element = media.current;
+    const container = hero.current;
+    if (!scroll || !element || !container || !gestures) return;
+    // The finger morphs the 104 px circle into a full-width rectangle over the
+    // first 120 px of travel. Releasing past EXPAND_AT keeps the expanded
+    // header; past OPEN_AT the photo opens instead, as in Telegram.
+    const EXPAND_AT = 92;
+    const OPEN_AT = 200;
     let start: Touch | undefined;
     let pull = 0;
+    const morph = (distance: number) => {
+      if (!swipeMotionEnabled(scroll)) return;
+      const width = scroll.clientWidth;
+      const height = Math.min(window.innerHeight * 0.46, 440);
+      const progress = Math.min(1, distance / 120);
+      element.style.width = `${104 + (width - 104) * progress}px`;
+      element.style.height = `${104 + (height - 104) * progress}px`;
+      element.style.borderRadius = `${50 - 50 * progress}%`;
+    };
+    const settle = () => {
+      container.classList.remove("tg-hero-pulling");
+      container.classList.add("tg-hero-settling");
+      requestAnimationFrame(() => {
+        element.style.width = "";
+        element.style.height = "";
+        element.style.borderRadius = "";
+      });
+      window.setTimeout(
+        () => container.classList.remove("tg-hero-settling"),
+        280,
+      );
+    };
     const begin = (event: TouchEvent) => {
-      start = event.touches.length === 1 && scroll.scrollTop <= 0 ? event.touches[0] : undefined;
+      start =
+        event.touches.length === 1 && scroll.scrollTop <= 0
+          ? event.touches[0]
+          : undefined;
       pull = 0;
     };
     const move = (event: TouchEvent) => {
@@ -442,45 +475,49 @@ export function TGExpandableProfileHeader({
       if (dy < -8 || (dx > 8 && dx > Math.abs(dy))) {
         start = undefined;
         pull = 0;
+        settle();
         return;
       }
       if (dy <= 4 || dy <= dx * 1.3 || !event.cancelable) return;
       event.preventDefault();
       pull = dy;
-      if (swipeMotionEnabled(scroll)) scale.set(1 + Math.min(pull / 560, 0.18));
-    };
-    const reset = () => {
-      start = undefined;
-      pull = 0;
-      if (swipeMotionEnabled(scroll)) animate(scale, 1, TG_SPRING);
-      else scale.jump(1);
+      container.classList.add("tg-hero-pulling");
+      morph(pull);
     };
     const end = (event: TouchEvent) => {
-      const open = event.touches.length === 0 && pull >= 84;
-      reset();
-      if (open) onExpand();
+      if (event.touches.length) return;
+      const distance = pull;
+      start = undefined;
+      pull = 0;
+      settle();
+      if (distance >= OPEN_AT && onPhoto) onPhoto();
+      else if (distance >= EXPAND_AT) onExpand();
+    };
+    const cancel = () => {
+      start = undefined;
+      pull = 0;
+      settle();
     };
     scroll.addEventListener("touchstart", begin, { passive: true });
     scroll.addEventListener("touchmove", move, { passive: false });
     scroll.addEventListener("touchend", end);
-    scroll.addEventListener("touchcancel", reset);
+    scroll.addEventListener("touchcancel", cancel);
     return () => {
       scroll.removeEventListener("touchstart", begin);
       scroll.removeEventListener("touchmove", move);
       scroll.removeEventListener("touchend", end);
-      scroll.removeEventListener("touchcancel", reset);
-      scale.jump(1);
+      scroll.removeEventListener("touchcancel", cancel);
     };
-  }, [gestures, onExpand, scale, scrollRef]);
+  }, [gestures, onExpand, onPhoto, scrollRef]);
   return (
     <>
-      <div className="tg-hero">
+      <div className="tg-hero" ref={hero}>
         <motion.button
+          ref={media}
           type="button"
           layout
           transition={{ layout: TG_SPRING }}
           className="tg-hero-media"
-          style={{ scale }}
           onClick={onPhoto ?? onExpand}
           aria-label={onPhoto ? "Открыть фото профиля" : "Фото профиля"}
         >
@@ -499,7 +536,7 @@ export function TGExpandableProfileHeader({
         )}
       </div>
       <div className="tg-hint">
-        {expanded ? "Потяните вниз ещё раз, чтобы открыть фото" : "Потяните вниз, чтобы увеличить фото"}
+        {expanded ? "Тяните вниз, чтобы открыть фото" : "Тяните вниз, чтобы увеличить фото"}
       </div>
     </>
   );

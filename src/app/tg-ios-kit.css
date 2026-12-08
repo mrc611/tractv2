@@ -322,18 +322,6 @@
 .tg-profile-screen {
   z-index: 45;
 }
-.tg-profile-hero {
-  padding-top: 12px;
-}
-.tg-profile-media {
-  width: 112px;
-  height: 112px;
-}
-.tg-profile-media .avatar {
-  width: 100% !important;
-  height: 100% !important;
-  min-width: 0 !important;
-}
 .tg-profile-screen .tg-profile-actions {
   margin: 2px 12px 10px;
   gap: 8px;
@@ -358,4 +346,15 @@
   color: #8b9b95;
   font-size: 12.5px;
   letter-spacing: 0.02em;
+}
+
+/* Pull-to-expand: the avatar follows the finger, then settles into place. */
+.tg-hero-pulling .tg-hero-media {
+  transition: none;
+}
+.tg-hero-settling .tg-hero-media {
+  transition:
+    width 0.26s cubic-bezier(0.32, 0.72, 0, 1),
+    height 0.26s cubic-bezier(0.32, 0.72, 0, 1),
+    border-radius 0.26s cubic-bezier(0.32, 0.72, 0, 1);
 }

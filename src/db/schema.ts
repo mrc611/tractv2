@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
 import {
+  customType,
   pgTable,
   text,
   boolean,
@@ -41,6 +42,24 @@ export const users = pgTable(
       .where(sql`${t.handle} is not null`),
   ],
 );
+// Profile photos live out of line: raw bytes in their own row, addressed by a
+// versioned URL, so snapshots stay small and each photo is cached by the browser.
+const bytea = customType<{ data: Buffer; driverData: Buffer }>({
+  dataType() {
+    return "bytea";
+  },
+});
+export const avatars = pgTable("tract_avatars", {
+  userId: text("user_id")
+    .primaryKey()
+    .references(() => users.id, { onDelete: "cascade" }),
+  mime: text("mime").notNull(),
+  etag: text("etag").notNull(),
+  data: bytea("data").notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true })
+    .notNull()
+    .defaultNow(),
+});
 export const invites = pgTable(
   "tract_invites",
   {

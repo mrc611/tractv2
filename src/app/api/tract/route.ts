@@ -4,10 +4,11 @@ import { publish } from "@/lib/events";
 import { putSecret, takeSecrets } from "@/lib/secret-relay";
 import { ENVELOPE_RE } from "@/lib/protocol";
 import { getReaction } from "@/lib/reactions";
-import { createHmac, randomUUID, randomBytes } from "node:crypto";
+import { createHash, createHmac, randomUUID, randomBytes } from "node:crypto";
 import { db } from "@/db";
 import {
   users,
+  avatars,
   chats,
   members,
   messages,
@@ -489,16 +490,34 @@ async function handlePost(
         changes.discoverable = b.discoverable;
       if (typeof b.avatar === "string") {
         const avatar = b.avatar.trim();
-        if (avatar) {
-          // The client sends an already squared, re-encoded JPEG data URL;
-          // anything larger or in another format is a bug or an abuse attempt.
-          if (
-            !/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/i.test(avatar) ||
-            avatar.length > 700000
-          )
+        if (!avatar) {
+          await db.delete(avatars).where(eq(avatars.userId, uid));
+          changes.avatar = "";
+        } else {
+          // The client sends an already squared JPEG data URL. Keep the bytes,
+          // not the base64 copy, so a photo costs 25% less than the data URL.
+          const match =
+            /^data:image\/(jpeg|png|webp);base64,([A-Za-z0-9+/=]+)$/i.exec(
+              avatar,
+            );
+          if (!match) fail("Фото профиля не подходит — выберите другое");
+          const data = Buffer.from(match![2], "base64");
+          if (!data.byteLength || data.byteLength > 512 * 1024)
             fail("Фото профиля не подходит — выберите другое", 413);
+          const mime = "image/" + match![1].toLowerCase();
+          const etag = createHash("sha256")
+            .update(data)
+            .digest("hex")
+            .slice(0, 12);
+          await db
+            .insert(avatars)
+            .values({ userId: uid, mime, data, etag })
+            .onConflictDoUpdate({
+              target: avatars.userId,
+              set: { mime, data, etag, updatedAt: new Date() },
+            });
+          changes.avatar = `/api/avatar/${uid}?v=${etag}`;
         }
-        changes.avatar = avatar;
       }
       if (!Object.keys(changes).length) fail("Нет изменений профиля");
       await db.update(users).set(changes).where(eq(users.id, uid));

@@ -1,8 +1,8 @@
 import "dotenv/config";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { and, eq, inArray, or, sql } from "drizzle-orm";
 import { db } from "../src/db";
-import { users, chats, members } from "../src/db/schema";
+import { users, avatars, chats, members } from "../src/db/schema";
 import { hashPassword } from "../src/lib/password";
 
 function normalizePhone(value: string) {
@@ -69,6 +69,40 @@ async function main() {
       workspace,
       avatar: sql`case when ${users.avatar} in ('/media/max.jpg','/media/sofia.jpg','/media/artem.jpg','/media/anna.jpg','/media/denis.jpg','/media/lena.jpg','/media/ivan.jpg','/media/masha.jpg') then '' else ${users.avatar} end`,
     });
+
+    // Older builds kept base64 profile photos inline in users.avatar. Move
+    // them out of line once, so snapshots stop carrying the picture bytes.
+    const legacyAvatars = await tx
+      .select({ id: users.id, avatar: users.avatar })
+      .from(users)
+      .where(sql`${users.avatar} like 'data:image/%'`);
+    for (const row of legacyAvatars) {
+      const match =
+        /^data:image\/(jpeg|png|webp);base64,([A-Za-z0-9+/=]+)$/i.exec(
+          row.avatar,
+        );
+      const data = match ? Buffer.from(match[2], "base64") : null;
+      if (!match || !data?.byteLength) {
+        await tx.update(users).set({ avatar: "" }).where(eq(users.id, row.id));
+        continue;
+      }
+      const mime = "image/" + match[1].toLowerCase();
+      const etag = createHash("sha256")
+        .update(data)
+        .digest("hex")
+        .slice(0, 12);
+      await tx
+        .insert(avatars)
+        .values({ userId: row.id, mime, data, etag })
+        .onConflictDoUpdate({
+          target: avatars.userId,
+          set: { mime, data, etag, updatedAt: new Date() },
+        });
+      await tx
+        .update(users)
+        .set({ avatar: `/api/avatar/${row.id}?v=${etag}` })
+        .where(eq(users.id, row.id));
+    }
 
     const saved = await tx
       .select({ userId: members.userId })
