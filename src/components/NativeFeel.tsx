@@ -94,6 +94,34 @@ export function NativeFeel() {
     document.addEventListener("pointercancel", interrupted, { passive: true });
     window.addEventListener("scroll", cancel, { passive: true, capture: true });
 
+    // iOS 26 standalone: the window is short by the status-bar height
+    // (WebKit 313800) and env(safe-area-inset-top) can read 0 (WebKit
+    // 301994), so headers slid under the clock. The missing height is
+    // exactly the status bar: 100lvh − innerHeight. Expose it as --sat-js;
+    // CSS uses max(env(safe-area-inset-top), --sat-js).
+    const standalone =
+      window.matchMedia("(display-mode: standalone)").matches ||
+      (navigator as Navigator & { standalone?: boolean }).standalone === true;
+    const probe = document.createElement("div");
+    probe.style.cssText =
+      "position:fixed;top:0;left:0;width:0;height:100lvh;visibility:hidden;pointer-events:none";
+    const measureTop = () => {
+      if (!standalone || !ios || window.innerWidth > window.innerHeight) {
+        root.style.removeProperty("--sat-js");
+        return;
+      }
+      document.body.appendChild(probe);
+      const gap = Math.round(probe.getBoundingClientRect().height - window.innerHeight);
+      probe.remove();
+      if (gap >= 20 && gap <= 80) root.style.setProperty("--sat-js", gap + "px");
+      else root.style.removeProperty("--sat-js");
+    };
+    measureTop();
+    // iOS settles the window size about a second after launch.
+    const settle = window.setTimeout(measureTop, 1200);
+    window.addEventListener("orientationchange", measureTop);
+    window.addEventListener("resize", measureTop);
+
     // Ask the browser not to evict local data (secret-chat keys, media cache)
     // under storage pressure. Installed PWAs are usually granted silently.
     void navigator.storage?.persist?.().catch(() => {});
@@ -101,6 +129,9 @@ export function NativeFeel() {
     return () => {
       cancel();
       stopTicks?.();
+      window.clearTimeout(settle);
+      window.removeEventListener("orientationchange", measureTop);
+      window.removeEventListener("resize", measureTop);
       document.removeEventListener("pointerdown", down);
       document.removeEventListener("pointermove", move);
       document.removeEventListener("pointerup", up);

@@ -2487,7 +2487,7 @@ kbd {
 .call-screen .call-surface {
   flex: 1;
   justify-content: center;
-  padding-top: calc(env(safe-area-inset-top) + 34px);
+  padding-top: calc(var(--sat) + 34px);
   padding-bottom: calc(env(safe-area-inset-bottom) + 24px);
 }
 .call-surface {
@@ -2950,7 +2950,7 @@ kbd {
     grid-template-columns: 67px minmax(0, 1fr);
   }
   .rail {
-    padding-top: max(19px, env(safe-area-inset-top));
+    padding-top: max(19px, var(--sat));
     padding-bottom: max(14px, env(safe-area-inset-bottom));
     z-index: 3;
   }
@@ -2982,7 +2982,7 @@ kbd {
     border-right: 0;
   }
   .sidebar-top {
-    padding: calc(21px + env(safe-area-inset-top)) 17px 15px;
+    padding: calc(21px + var(--sat)) 17px 15px;
   }
   .sidebar-heading h1 {
     font-size: 25px;
@@ -3055,8 +3055,8 @@ kbd {
     color: #abc5df;
   }
   .conversation-header {
-    height: calc(67px + env(safe-area-inset-top));
-    padding: env(safe-area-inset-top) 12px 0 6px;
+    height: calc(67px + var(--sat));
+    padding: var(--sat) 12px 0 6px;
     gap: 7px;
   }
   .chat-identity {
@@ -3825,7 +3825,7 @@ kbd {
     padding-right: 21px;
   }
   .auth-brand {
-    margin-top: max(20px, env(safe-area-inset-top));
+    margin-top: max(20px, var(--sat));
     font-size: 18px;
   }
   .auth-brand .brand {
@@ -3968,7 +3968,7 @@ kbd {
   overflow-y: auto;
   overscroll-behavior-y: contain;
   touch-action: pan-y;
-  padding: calc(env(safe-area-inset-top) + 58px) 0 56px;
+  padding: calc(var(--sat) + 58px) 0 56px;
 }
 .tg-sub {
   animation: tg-slide 0.22s ease;
@@ -3995,7 +3995,7 @@ kbd {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: calc(env(safe-area-inset-top) + 8px) 12px 8px;
+  padding: calc(var(--sat) + 8px) 12px 8px;
   pointer-events: none;
 }
 .tg-topbar > * {
@@ -4220,7 +4220,7 @@ kbd {
 }
 .tg-avatar-close {
   position: absolute;
-  top: calc(env(safe-area-inset-top) + 14px);
+  top: calc(var(--sat) + 14px);
   right: 14px;
   width: 40px;
   height: 40px;
@@ -4303,7 +4303,7 @@ kbd {
     display: none;
   }
   .sidebar-top {
-    padding: calc(14px + env(safe-area-inset-top)) 12px 10px;
+    padding: calc(14px + var(--sat)) 12px 10px;
   }
   .sidebar-heading {
     margin-bottom: 10px;
@@ -4564,7 +4564,7 @@ kbd {
   margin: 0 auto;
 }
 .dialog-heading {
-  padding: calc(env(safe-area-inset-top) + 14px) 16px 13px;
+  padding: calc(var(--sat) + 14px) 16px 13px;
   background: #17191d;
   position: sticky;
   top: 0;
@@ -4678,8 +4678,8 @@ kbd {
     grid-template-columns: 44px minmax(0, 1fr) 44px;
     align-items: center;
     gap: 6px;
-    height: calc(64px + env(safe-area-inset-top));
-    padding: env(safe-area-inset-top) 10px 0;
+    height: calc(64px + var(--sat));
+    padding: var(--sat) 10px 0;
   }
   .mobile-back {
     width: 40px;
@@ -4781,7 +4781,7 @@ kbd {
   align-items: center;
   justify-content: center;
   gap: 10px;
-  margin-top: calc(env(safe-area-inset-top) + 34px);
+  margin-top: calc(var(--sat) + 34px);
   font-size: 20px;
   font-weight: 700;
   letter-spacing: -0.6px;
@@ -4838,7 +4838,7 @@ kbd {
   }
   .auth-simple-brand {
     justify-content: flex-start;
-    margin-top: calc(env(safe-area-inset-top) + 22px);
+    margin-top: calc(var(--sat) + 22px);
   }
   .auth-simple-form {
     margin: 18px auto auto;
@@ -4865,7 +4865,7 @@ kbd {
 .reaction-bar {
   position: fixed;
   z-index: 2;
-  top: calc(env(safe-area-inset-top) + 72px);
+  top: calc(var(--sat) + 72px);
   left: 14px;
   right: 14px;
   height: 56px;
@@ -4966,7 +4966,7 @@ kbd {
 }
 @media (max-width: 760px) {
   .reaction-bar {
-    top: calc(env(safe-area-inset-top) + 76px);
+    top: calc(var(--sat) + 76px);
     left: 10px;
     right: 10px;
   }
@@ -5011,7 +5011,7 @@ kbd {
 .message-preview {
   position: fixed;
   z-index: 2;
-  top: calc(env(safe-area-inset-top) + 144px);
+  top: calc(var(--sat) + 144px);
   left: 50%;
   transform: translateX(-50%);
   width: min(360px, calc(100% - 28px));
@@ -5046,7 +5046,7 @@ kbd {
 }
 @media (max-width: 760px) {
   .message-preview {
-    top: calc(env(safe-area-inset-top) + 142px);
+    top: calc(var(--sat) + 142px);
   }
 }
 
@@ -5078,7 +5078,7 @@ kbd {
 .call-mini {
   position: fixed;
   z-index: 120;
-  top: calc(env(safe-area-inset-top) + 8px);
+  top: calc(var(--sat) + 8px);
   left: 50%;
   transform: translateX(-50%);
   width: min(370px, calc(100% - 20px));
@@ -5144,7 +5144,7 @@ kbd {
   }
   .video-live .local-video {
     position: fixed;
-    top: calc(env(safe-area-inset-top) + 14px);
+    top: calc(var(--sat) + 14px);
     right: 14px;
     width: 104px;
     height: 146px;
@@ -5186,7 +5186,7 @@ kbd {
   max-width: none;
   min-height: 100dvh;
   justify-content: center;
-  padding: calc(env(safe-area-inset-top) + 32px) 22px
+  padding: calc(var(--sat) + 32px) 22px
     calc(env(safe-area-inset-bottom) + 32px);
 }
 .auth-form-brand {
@@ -5216,7 +5216,7 @@ kbd {
 @media (max-width: 760px) {
   .auth-simple-form {
     justify-content: flex-start;
-    padding: calc(env(safe-area-inset-top) + 26px) 18px
+    padding: calc(var(--sat) + 26px) 18px
       calc(env(safe-area-inset-bottom) + 26px);
   }
   .auth-simple-form h1 {
@@ -5484,7 +5484,7 @@ body {
 .message-preview {
   position: fixed;
   z-index: 2;
-  top: calc(env(safe-area-inset-top) + 136px);
+  top: calc(var(--sat) + 136px);
   left: 14px;
   right: 14px;
   max-height: 32vh;
@@ -5507,7 +5507,7 @@ body {
 }
 @media (max-width: 760px) {
   .message-preview {
-    top: calc(env(safe-area-inset-top) + 140px);
+    top: calc(var(--sat) + 140px);
     left: 10px;
     right: 10px;
   }
@@ -6242,7 +6242,7 @@ textarea:-webkit-autofill {
 .call-screen .call-surface {
   background: none;
   justify-content: space-between;
-  padding: calc(env(safe-area-inset-top) + 52px) 24px
+  padding: calc(var(--sat) + 52px) 24px
     calc(env(safe-area-inset-bottom) + 26px);
   overflow: hidden;
 }
@@ -6440,8 +6440,8 @@ textarea:-webkit-autofill {
     box-shadow: -24px 0 60px #000000b3;
   }
   .conversation-header {
-    height: calc(64px + env(safe-area-inset-top));
-    padding: env(safe-area-inset-top) 14px 0;
+    height: calc(64px + var(--sat));
+    padding: var(--sat) 14px 0;
     backdrop-filter: blur(22px) saturate(150%);
     -webkit-backdrop-filter: blur(22px) saturate(150%);
   }
@@ -7227,7 +7227,7 @@ html[data-tract-call="1"] .message-menu {
   justify-content: center;
   align-items: flex-start;
   gap: 8px;
-  padding: calc(env(safe-area-inset-top) + 16px) 14px
+  padding: calc(var(--sat) + 16px) 14px
     calc(env(safe-area-inset-bottom) + 16px);
 }
 .message-menu.own {
@@ -7405,4 +7405,12 @@ html[data-tract-call="1"] .message-menu {
   height: 100%;
   margin: 0;
   pointer-events: none;
+}
+
+/* Top safe area. iOS 26 standalone can report env(safe-area-inset-top) as 0
+   while the page still runs under the status bar; NativeFeel.tsx measures
+   the real status-bar height into --sat-js there. Always use var(--sat) over
+   env(safe-area-inset-top) everywhere. */
+:root {
+  --sat: max(env(safe-area-inset-top), var(--sat-js, 0px));
 }
