@@ -28,13 +28,16 @@ function start() {
   let wasOpen = false;
   let lastHeight = -1;
   let lastTop = -1;
+  // Height of the visible area with no keyboard. iOS 26 standalone may shrink
+  // innerHeight along with the keyboard, so innerHeight alone cannot tell.
+  let baseline = 0;
 
   const update = () => {
     frame = 0;
-    const layoutHeight = window.innerHeight;
     const height = Math.round(vv.height);
-    const hidden = layoutHeight - vv.height;
     const editing = isEditable(document.activeElement);
+    if (!editing || vv.height > baseline) baseline = vv.height;
+    const hidden = Math.max(window.innerHeight, baseline) - vv.height;
     const open = editing && hidden > OPEN_THRESHOLD;
     // iOS scrolls the layout viewport to bring the input into view; the app is
     // a fixed-height shell, so pin it back to the top.
