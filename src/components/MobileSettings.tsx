@@ -40,6 +40,7 @@ import { disablePush, enablePush, pushAvailable } from "@/lib/push-client";
 import { forcePwaUpdate } from "@/lib/pwa";
 import { AvatarCropper } from "./AvatarCropper";
 import { useScreenHistory } from "@/lib/nav";
+import { haptic } from "@/lib/haptics";
 type InstallPrompt = Event & {
   prompt: () => Promise<void>;
   userChoice: Promise<{ outcome: string }>;
@@ -702,9 +703,11 @@ export function MobileSettings({
           <TGSectionGroup>
             <button
               className="tg-row danger"
-              onClick={() =>
-                confirmLogout ? onLogout() : setConfirmLogout(true)
-              }
+              onClick={() => {
+                haptic();
+                if (confirmLogout) onLogout();
+                else setConfirmLogout(true);
+              }}
             >
               <span className="tg-icon red">
                 <LogOut size={17} />
@@ -934,9 +937,11 @@ export function MobileSettings({
                     <button
                       className="tg-row danger"
                       disabled={busy}
-                      onClick={() =>
-                        confirmEnd ? void endOthers() : setConfirmEnd(true)
-                      }
+                      onClick={() => {
+                        haptic();
+                        if (confirmEnd) void endOthers();
+                        else setConfirmEnd(true);
+                      }}
                     >
                       <span className="tg-icon red">
                         <LogOut size={17} />
@@ -1047,9 +1052,11 @@ export function MobileSettings({
                   <button
                     className="tg-row danger"
                     disabled={busy}
-                    onClick={() =>
-                      confirmClear ? void clearData() : setConfirmClear(true)
-                    }
+                    onClick={() => {
+                      haptic();
+                      if (confirmClear) void clearData();
+                      else setConfirmClear(true);
+                    }}
                   >
                     <span className="tg-icon red">
                       <Trash2 size={17} />

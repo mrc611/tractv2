@@ -2562,21 +2562,23 @@ export default function Messenger({
               </button>
               <button
                 className="secondary-btn"
-                onClick={() =>
+                onClick={() => {
+                  haptic();
                   void deleteMessages("me").catch((e) =>
                     notify((e as Error).message),
-                  )
-                }
+                  );
+                }}
               >
                 Только у меня
               </button>
               <button
                 className="danger-btn"
-                onClick={() =>
+                onClick={() => {
+                  haptic();
                   void deleteMessages("everyone").catch((e) =>
                     notify((e as Error).message),
-                  )
-                }
+                  );
+                }}
               >
                 Удалить у всех
               </button>
@@ -2604,6 +2606,7 @@ export default function Messenger({
                 className="danger-btn"
                 disabled={confirmBusy}
                 onClick={async () => {
+                  haptic();
                   setConfirmBusy(true);
                   try {
                     await confirm.run();

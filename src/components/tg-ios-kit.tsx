@@ -24,6 +24,7 @@ import {
 import { createPortal } from "react-dom";
 import { X } from "lucide-react";
 import { swipeActionAt } from "@/lib/action-swipe";
+import { haptic } from "@/lib/haptics";
 import { animateX, bindHorizontalSwipe, swipeMotionEnabled } from "@/lib/swipe";
 
 export const TG_SPRING = { type: "spring", stiffness: 420, damping: 32, mass: 0.8 } as const;
@@ -79,7 +80,15 @@ export function TGNavigationStack({
       viewport: surface.parentElement ?? undefined,
       leftEdgeOnly: true,
       canStart: () => !entry.current,
-      destination: (direction) => direction === 1 ? { commit: onClose } : undefined,
+      destination: (direction) =>
+        direction === 1
+          ? {
+              commit: () => {
+                haptic();
+                onClose();
+              },
+            }
+          : undefined,
     });
   }, [allowSwipe, mobile, onClose, open, surfaceRef]);
 
@@ -170,9 +179,12 @@ export function TGTabBar<Id extends string>({
           aria-current={id === activeTab ? "page" : undefined}
           onClick={(event) => {
             const element = indicator.current;
-            if (event.detail > 0 && id !== activeTab && element) {
-              const from = getComputedStyle(element).transform || `translateX(${index * 100}%)`;
-              tap.current = { from, to: id };
+            if (event.detail > 0 && id !== activeTab) {
+              haptic();
+              if (element) {
+                const from = getComputedStyle(element).transform || `translateX(${index * 100}%)`;
+                tap.current = { from, to: id };
+              }
             }
             onChange(id);
           }}
@@ -210,7 +222,10 @@ export function TGPillTabs<Id extends string>({
             key={option.id}
             className={option.id === activeId ? "active" : ""}
             aria-pressed={option.id === activeId}
-            onClick={() => onSelect(option.id)}
+            onClick={(event) => {
+              if (event.detail > 0 && option.id !== activeId) haptic();
+              onSelect(option.id);
+            }}
           >
             {option.id === activeId && <motion.i className="tg-filter-pill" layoutId="filter" transition={TG_SPRING} aria-hidden="true" />}
             {option.label}
