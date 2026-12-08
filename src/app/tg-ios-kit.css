@@ -473,3 +473,44 @@ html.tg-cropping body {
   font-size: 13px;
   color: rgba(255, 255, 255, 0.55);
 }
+
+/* Profile photo viewer with actions: "Сменить фото" and "Удалить". */
+.tg-photo-viewer.has-actions .tg-photo-stage {
+  padding-bottom: 92px;
+}
+.tg-photo-viewer.has-actions .tg-photo-image {
+  max-height: min(70vh, 640px);
+}
+.tg-photo-actions {
+  position: absolute;
+  z-index: 3;
+  left: 50%;
+  bottom: calc(env(safe-area-inset-bottom) + 20px);
+  transform: translateX(-50%);
+  display: flex;
+  gap: 10px;
+}
+.tg-photo-actions button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 46px;
+  padding: 0 18px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 23px;
+  background: rgba(255, 255, 255, 0.14);
+  backdrop-filter: blur(20px) saturate(160%);
+  -webkit-backdrop-filter: blur(20px) saturate(160%);
+  color: #fff;
+  font-size: 15px;
+  font-weight: 500;
+  white-space: nowrap;
+  transition: transform 0.12s ease, background 0.15s ease;
+}
+.tg-photo-actions button:active {
+  background: rgba(255, 255, 255, 0.26);
+  transform: scale(0.97);
+}
+.tg-photo-actions button.danger {
+  color: #ff7b7b;
+}

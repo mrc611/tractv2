@@ -559,13 +559,6 @@ export function MobileSettings({
               UserRound,
               "red",
             )}
-            {navRow(
-              "password",
-              "Сменить пароль",
-              "Безопасность аккаунта",
-              KeyRound,
-              "grey",
-            )}
           </TGSectionGroup>
           <TGSectionGroup>
             {navRow(
@@ -578,7 +571,7 @@ export function MobileSettings({
             {navRow(
               "privacy",
               "Конфиденциальность и безопасность",
-              "Номер телефона, поиск по @ID и сеансы",
+              "Пароль, номер телефона и поиск по @ID",
               ShieldCheck,
               "grey",
             )}
@@ -1028,6 +1021,13 @@ export function MobileSettings({
                 </TGSectionGroup>
                 <TGSectionGroup>
                   {navRow(
+                    "password",
+                    "Сменить пароль",
+                    "Безопасность аккаунта",
+                    KeyRound,
+                    "grey",
+                  )}
+                  {navRow(
                     "edit",
                     "Изменить имя и @ID",
                     "Профиль видят собеседники",
@@ -1293,6 +1293,31 @@ export function MobileSettings({
         open={full}
         src={data.me.avatar}
         name={data.me.name}
+        actions={
+          <>
+            <button
+              type="button"
+              onClick={() => {
+                setFull(false);
+                pickPhoto();
+              }}
+            >
+              <Camera size={17} />
+              Сменить фото
+            </button>
+            <button
+              type="button"
+              className="danger"
+              onClick={() => {
+                setFull(false);
+                void removeAvatar();
+              }}
+            >
+              <Trash2 size={17} />
+              Удалить
+            </button>
+          </>
+        }
         onClose={() => setFull(false)}
       />
     </section>

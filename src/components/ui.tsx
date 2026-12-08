@@ -1,5 +1,6 @@
 "use client";
 import { withBase } from "@/lib/base";
+import { haptic } from "@/lib/haptics";
 import { useEffect, useId, useRef, type ReactNode } from "react";
 import { useScreenHistory } from "@/lib/nav";
 import { TGHeader } from "./tg-ios-kit";
@@ -298,7 +299,14 @@ export function Toggle({
       role="switch"
       aria-checked={on}
       aria-label={label}
-      onClick={onClick}
+      onClick={(event) => {
+        // The iOS tick overlay already ticks a real tap (lib/ios-tick.ts).
+        // Elsewhere one short vibration matches the tab bar's feedback and
+        // ignores keyboard activation. haptic() also covers iOS without the
+        // Vibration API.
+        if (event.detail > 0) haptic();
+        onClick();
+      }}
     >
       <span />
     </button>

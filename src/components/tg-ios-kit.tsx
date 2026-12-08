@@ -574,11 +574,13 @@ export function TGPhotoViewer({
   open,
   src,
   name,
+  actions,
   onClose,
 }: {
   open: boolean;
   src?: string;
   name: string;
+  actions?: ReactNode;
   onClose: () => void;
 }) {
   const stage = useRef<HTMLDivElement>(null);
@@ -755,7 +757,12 @@ export function TGPhotoViewer({
   // Portal to the body: the settings tab panel has its own stacking context,
   // and the tab bar sits above it.
   return createPortal(
-    <div className="tg-photo-viewer" role="dialog" aria-modal="true" aria-label={"Фото " + name}>
+    <div
+      className={"tg-photo-viewer" + (actions ? " has-actions" : "")}
+      role="dialog"
+      aria-modal="true"
+      aria-label={"Фото " + name}
+    >
       <div
         ref={backdrop}
         className="tg-photo-backdrop"
@@ -782,6 +789,7 @@ export function TGPhotoViewer({
           </span>
         )}
       </div>
+      {actions && <div className="tg-photo-actions">{actions}</div>}
     </div>,
     document.body,
   );
