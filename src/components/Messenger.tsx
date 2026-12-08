@@ -689,7 +689,9 @@ export default function Messenger({
     const panel = conversationRef.current;
     if (!panel || !mobileChat || !mobileViewport || overlayOpen) return;
     return bindHorizontalSwipe(panel, {
-      canStart: (event) => event.clientX < 46 && !conversationEntry.current,
+      viewport: messengerRef.current ?? undefined,
+      leftEdgeOnly: true,
+      canStart: () => !conversationEntry.current,
       destination: (direction) => direction === 1 ? {
         commit: () => {
           setMobileChat(false);

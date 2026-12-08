@@ -11,6 +11,8 @@ import {
 // compositor animations start on the same timeline tick.
 const IOS_EASE = "cubic-bezier(0.32, 0.72, 0, 1)";
 const SLOP = 10;
+const BACK_EDGE_WIDTH = 46;
+const WEBKIT_EDGE_WIDTH = 20;
 const EDITABLE = "input, textarea, select, [contenteditable]:not([contenteditable='false'])";
 
 type Direction = -1 | 1;
@@ -84,18 +86,20 @@ export function bindHorizontalSwipe(
   {
     destination,
     canStart,
-    animate = true,
+    leftEdgeOnly = false,
     indicator,
     viewport,
   }: {
     destination: (direction: Direction) => Destination | undefined;
-    canStart?: (event: PointerEvent) => boolean;
-    animate?: boolean;
+    canStart?: () => boolean;
+    leftEdgeOnly?: boolean;
     indicator?: Indicator;
     viewport?: HTMLElement;
   },
 ) {
   const input = viewport ?? element;
+  const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) ||
+    (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
   let gesture: Gesture | undefined;
   let frame = 0;
   let settling: Animation[] = [];
@@ -196,12 +200,8 @@ export function bindHorizontalSwipe(
     frame = 0;
     if (!cancelled) updateOffset(g, event.clientX);
     const velocity = cancelled ? 0 : swipeVelocity(g.samples, event.timeStamp);
-    const flick = velocity * g.direction > 0.5 && Math.abs(g.offset) > 30;
     const projected = projectedSwipeOffset(g.offset, velocity) * g.direction;
-    const advances = viewport
-      ? projected >= g.width / 2
-      : Math.abs(g.offset) >= g.width * 0.3 || flick;
-    const commit = !cancelled && advances ? g.destination?.commit : undefined;
+    const commit = !cancelled && projected >= g.width / 2 ? g.destination?.commit : undefined;
     if (!g.motion) {
       commit?.();
       return;
@@ -238,13 +238,24 @@ export function bindHorizontalSwipe(
     // panel. The layout-effect cleanup then removes the transform and underlay.
     settling[0].onfinish = commit ?? reset;
   };
+  const acceptsTarget = (target: EventTarget | null) => {
+    if (!(target instanceof Node) || (canStart && !canStart())) return false;
+    const grabbingUnderlay = settling.length > 0 && target === viewport;
+    if (!grabbingUnderlay && !element.contains(target)) return false;
+    return !(target instanceof Element && target.closest(EDITABLE) && !target.closest(".ios-tick"));
+  };
+  const reserveBrowserEdge = (event: TouchEvent) => {
+    if (!event.cancelable || event.touches.length !== 1) return;
+    const { clientX } = event.touches[0];
+    if (clientX > WEBKIT_EDGE_WIDTH && clientX < window.innerWidth - WEBKIT_EDGE_WIDTH) return;
+    // Safari can start its history gesture despite touch-action. Claim only
+    // this surface's edge before it does; pointer events still drive the swipe.
+    if (acceptsTarget(event.target)) event.preventDefault();
+  };
   const down = (event: PointerEvent) => {
     if (event.pointerType !== "touch" || !event.isPrimary) return;
-    const target = event.target;
-    if (canStart && !canStart(event)) return;
-    if (!(target instanceof Node) || (!element.contains(target) &&
-        !(settling.length && target === viewport))) return;
-    if (target instanceof Element && target.closest(EDITABLE) && !target.closest(".ios-tick")) return;
+    if (leftEdgeOnly && !settling.length && event.clientX >= BACK_EDGE_WIDTH) return;
+    if (!acceptsTarget(event.target)) return;
     gesture = {
       id: event.pointerId,
       x: event.clientX,
@@ -285,7 +296,7 @@ export function bindHorizontalSwipe(
       if (x <= SLOP || x <= y * 1.3) return;
       g.width = element.clientWidth;
       if (!g.width) return;
-      g.motion = animate && swipeMotionEnabled(element);
+      g.motion = swipeMotionEnabled(element);
       g.x += Math.sign(event.clientX - g.x) * SLOP;
       if (settling.length) {
         // Pick up a settling swipe from its current onscreen position.
@@ -346,7 +357,8 @@ export function bindHorizontalSwipe(
   window.addEventListener("pointerup", up, { passive: true, capture: true });
   window.addEventListener("pointercancel", cancel, { passive: true, capture: true });
   window.addEventListener("blur", abort);
-  viewport?.setAttribute("data-tab-paging", "");
+  viewport?.setAttribute("data-swipe-viewport", "");
+  if (ios) input.addEventListener("touchstart", reserveBrowserEdge, { passive: false });
   input.addEventListener("pointerdown", down, { passive: true });
   input.addEventListener("pointermove", move, { passive: true });
   input.addEventListener("lostpointercapture", lostCapture);
@@ -355,7 +367,8 @@ export function bindHorizontalSwipe(
     window.removeEventListener("pointerup", up, { capture: true });
     window.removeEventListener("pointercancel", cancel, { capture: true });
     window.removeEventListener("blur", abort);
-    viewport?.removeAttribute("data-tab-paging");
+    viewport?.removeAttribute("data-swipe-viewport");
+    if (ios) input.removeEventListener("touchstart", reserveBrowserEdge);
     input.removeEventListener("pointerdown", down);
     input.removeEventListener("pointermove", move);
     input.removeEventListener("lostpointercapture", lostCapture);

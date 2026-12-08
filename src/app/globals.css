@@ -4006,10 +4006,17 @@ kbd {
   position: fixed;
   inset: 0;
   z-index: 30;
-  display: flex;
-  flex-direction: column;
+  overflow: hidden;
   background: #17191d;
   color: #eef1f6;
+}
+.tg-settings-page {
+  position: absolute;
+  inset: 0;
+  isolation: isolate;
+  display: flex;
+  flex-direction: column;
+  background: inherit;
 }
 .tg-settings-scroll {
   flex: 1;
@@ -4034,7 +4041,7 @@ kbd {
     transform: none;
   }
 }
-.tg-settings.expanded .tg-settings-scroll {
+.tg-settings-page.expanded .tg-settings-scroll {
   padding-top: 0;
 }
 .tg-topbar {
@@ -4076,7 +4083,7 @@ kbd {
   text-shadow: 0 1px 10px #0009;
   transition: opacity 0.2s ease;
 }
-.tg-settings.expanded .tg-topbar-title {
+.tg-settings-page.expanded .tg-topbar-title {
   opacity: 0;
 }
 .tg-hero {
@@ -4119,21 +4126,21 @@ kbd {
   color: #8e9aa7;
   font-size: 13.5px;
 }
-.tg-settings.expanded .tg-hero {
+.tg-settings-page.expanded .tg-hero {
   padding: 0 0 10px;
   align-items: stretch;
   gap: 0;
 }
-.tg-settings.expanded .tg-hero-media {
+.tg-settings-page.expanded .tg-hero-media {
   width: 100%;
   height: min(46vh, 440px);
   border-radius: 0;
 }
-.tg-settings.expanded .tg-hero-info {
+.tg-settings-page.expanded .tg-hero-info {
   text-align: left;
   padding: 14px 16px 0;
 }
-.tg-settings.expanded .tg-hero-info h2 {
+.tg-settings-page.expanded .tg-hero-info h2 {
   font-size: 28px;
 }
 .tg-hint {
@@ -4147,7 +4154,7 @@ kbd {
     display: none;
   }
 }
-.tg-settings.expanded .tg-hint {
+.tg-settings-page.expanded .tg-hint {
   display: none;
 }
 .tg-card {
@@ -4346,8 +4353,8 @@ kbd {
   .chat-row.selected + .chat-row {
     margin-top: 0;
   }
-  .tg-settings.expanded .tg-hero-media .avatar > img,
-  .tg-settings.expanded .tg-hero-media .avatar > .initials {
+  .tg-settings-page.expanded .tg-hero-media .avatar > img,
+  .tg-settings-page.expanded .tg-hero-media .avatar > .initials {
     border-radius: 0;
   }
   html.tg-viewing-avatar .tg-tabs {
@@ -6676,7 +6683,7 @@ a:focus-visible {
   .messenger > [data-tab-inactive]:not([data-swipe-reveal]) {
     visibility: hidden;
   }
-  .messenger[data-tab-paging],
+  [data-swipe-viewport],
   .messenger > [data-tab-panel],
   .sidebar-scroll,
   .tg-settings-scroll,

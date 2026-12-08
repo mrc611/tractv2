@@ -188,7 +188,7 @@ export function MobileSettings({
     const timer = window.setTimeout(() => void refreshPush(), 0);
     return () => window.clearTimeout(timer);
   }, [screen, refreshPush]);
-  const rootRef = useRef<HTMLElement>(null),
+  const subpageRef = useRef<HTMLDivElement>(null),
     scroll = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const timer = window.setTimeout(
@@ -244,12 +244,12 @@ export function MobileSettings({
   }, [screen, confirmClear]);
   // Inside settings an edge swipe returns to the root, never to another tab.
   useLayoutEffect(() => {
-    const panel = rootRef.current;
+    const panel = subpageRef.current;
     if (!panel || !active || !gestures || !screen) return;
     return bindHorizontalSwipe(panel, {
-      canStart: (event) => event.clientX < 46,
+      viewport: panel.parentElement ?? undefined,
+      leftEdgeOnly: true,
       destination: (direction) => direction === 1 ? { commit: () => setScreen(null) } : undefined,
-      animate: false,
     });
   }, [active, gestures, screen]);
 
@@ -474,7 +474,15 @@ export function MobileSettings({
       setPasswordBusy(false);
     }
   }
-  const back = () => (screen ? setScreen(null) : onClose());
+  const topbar = (title: string, back: () => void) => (
+    <header className="tg-topbar">
+      <button className="tg-circle" onClick={back} aria-label="Назад">
+        <ChevronLeft size={22} />
+      </button>
+      <span className="tg-topbar-title">{title}</span>
+      <span className="tg-circle ghost" aria-hidden="true" />
+    </header>
+  );
   const navRow = (
     id: Exclude<Screen, null>,
     title: string,
@@ -520,669 +528,667 @@ export function MobileSettings({
   const others = sessions?.filter((session) => !session.current).length || 0;
   return (
     <section
-      ref={rootRef}
-      className={
-        "tg-settings " + (expanded && screen === null ? "expanded" : "")
-      }
+      className="tg-settings"
       data-tab-panel="settings"
       data-tab-inactive={!active || undefined}
       data-tab-swipe-disabled={Boolean(screen || full) || undefined}
       inert={!active}
     >
-      <header className="tg-topbar">
-        <button className="tg-circle" onClick={back} aria-label="Назад">
-          <ChevronLeft size={22} />
-        </button>
-        <span className="tg-topbar-title">
-          {screen ? TITLES[screen] : "Настройки"}
-        </span>
-        <span className="tg-circle ghost" aria-hidden="true" />
-      </header>
-      <div className="tg-settings-scroll" ref={scroll}>
-        {screen === null ? (
-          <>
-            <div className="tg-hero">
-              <button
-                className="tg-hero-media"
-                onClick={() => (expanded ? setFull(true) : setExpanded(true))}
-                aria-label="Фото профиля"
-              >
-                <Avatar src={data.me.avatar} name={data.me.name} size={104} />
-              </button>
-              <div className="tg-hero-info">
-                <h2>{name}</h2>
-                <p>
-                  {data.me.phone
-                    ? new AsYouType().input(data.me.phone)
-                    : "Номер не указан"}
-                  {handle ? " · @" + handle : ""}
-                </p>
-              </div>
+      <div
+        className={`tg-settings-page${expanded ? " expanded" : ""}`}
+        inert={screen !== null || full}
+      >
+        {topbar("Настройки", onClose)}
+        <div className="tg-settings-scroll" ref={scroll}>
+          <div className="tg-hero">
+            <button
+              className="tg-hero-media"
+              onClick={() => (expanded ? setFull(true) : setExpanded(true))}
+              aria-label="Фото профиля"
+            >
+              <Avatar src={data.me.avatar} name={data.me.name} size={104} />
+            </button>
+            <div className="tg-hero-info">
+              <h2>{name}</h2>
+              <p>
+                {data.me.phone
+                  ? new AsYouType().input(data.me.phone)
+                  : "Номер не указан"}
+                {handle ? " · @" + handle : ""}
+              </p>
             </div>
-            <div className="tg-hint">
-              {expanded
-                ? "Потяните вниз ещё раз, чтобы открыть фото"
-                : "Потяните вниз, чтобы увеличить фото"}
-            </div>
+          </div>
+          <div className="tg-hint">
+            {expanded
+              ? "Потяните вниз ещё раз, чтобы открыть фото"
+              : "Потяните вниз, чтобы увеличить фото"}
+          </div>
 
+          <div className="tg-card">
+            {navRow(
+              "edit",
+              "Мой профиль",
+              "Имя, @ID и описание",
+              UserRound,
+              "red",
+            )}
+            {navRow(
+              "password",
+              "Сменить пароль",
+              "Безопасность аккаунта",
+              KeyRound,
+              "grey",
+            )}
+          </div>
+          <div className="tg-card">
+            {navRow(
+              "devices",
+              "Устройства",
+              "Активные сеансы",
+              MonitorSmartphone,
+              "orange",
+            )}
+            {navRow(
+              "notifications",
+              "Уведомления и звуки",
+              "Push и сигналы сообщений",
+              Bell,
+              "red",
+            )}
+            {navRow(
+              "privacy",
+              "Конфиденциальность",
+              "Номер телефона и поиск по @ID",
+              ShieldCheck,
+              "grey",
+            )}
+            {navRow(
+              "data",
+              "Данные и память",
+              "Кеш, черновики и хранилище",
+              Database,
+              "green",
+            )}
+            {navRow(
+              "appearance",
+              "Оформление",
+              "Тема и анимации",
+              Palette,
+              "blue",
+            )}
+          </div>
+
+          <div className="tg-card">
+            <button
+              className="tg-row"
+              onClick={async () => {
+                if (install) {
+                  await install.prompt();
+                  const result = await install.userChoice;
+                  if (result.outcome === "accepted") setInstalled(true);
+                } else setInstallHelp(!installHelp);
+              }}
+              disabled={installed}
+            >
+              <span className="tg-icon blue">
+                <Download size={17} />
+              </span>
+              <span className="tg-row-copy">
+                {installed
+                  ? "Приложение установлено"
+                  : "Установить приложение"}
+                <small>Отдельное окно и быстрый запуск</small>
+              </span>
+              {installed ? (
+                <Check size={17} className="tg-chevron" />
+              ) : (
+                <ChevronRight size={17} className="tg-chevron" />
+              )}
+            </button>
+            {installHelp && (
+              <p className="tg-help">
+                В Chrome откройте меню → «Установить приложение». На iPhone:
+                Safari → «Поделиться» → «На экран Домой».
+              </p>
+            )}
+          </div>
+
+          <div className="tg-card">
+            <button
+              className="tg-row"
+              onClick={() => void runUpdate()}
+              disabled={
+                updateState === "checking" || updateState === "reloading"
+              }
+            >
+              <span
+                className={
+                  "tg-icon " +
+                  (updateState === "offline" ||
+                  updateState === "unsupported"
+                    ? "red"
+                    : "green")
+                }
+              >
+                {updateState === "checking" ||
+                updateState === "reloading" ? (
+                  <LoaderCircle size={17} className="spin" />
+                ) : (
+                  <RefreshCw size={17} />
+                )}
+              </span>
+              <span className="tg-row-copy">
+                {updateState === "checking"
+                  ? "Проверяем обновления…"
+                  : updateState === "reloading"
+                    ? "Перезапуск…"
+                    : updateState === "offline"
+                      ? "Нет сети"
+                      : updateState === "unsupported"
+                        ? "Обновление недоступно"
+                        : "Обновить приложение"}
+                <small>
+                  {updateState === "offline"
+                    ? "Подключитесь к интернету и повторите"
+                    : updateState === "unsupported"
+                      ? "Откройте Tract в браузере с поддержкой PWA"
+                      : "Сбросить кеш и загрузить свежую версию"}
+                </small>
+              </span>
+              {updateState === "idle" && (
+                <ChevronRight size={17} className="tg-chevron" />
+              )}
+            </button>
+          </div>
+
+          {data.me.role === "admin" && (
             <div className="tg-card">
               {navRow(
-                "edit",
-                "Мой профиль",
-                "Имя, @ID и описание",
-                UserRound,
-                "red",
-              )}
-              {navRow(
-                "password",
-                "Сменить пароль",
-                "Безопасность аккаунта",
-                KeyRound,
-                "grey",
-              )}
-            </div>
-            <div className="tg-card">
-              {navRow(
-                "devices",
-                "Устройства",
-                "Активные сеансы",
-                MonitorSmartphone,
-                "orange",
-              )}
-              {navRow(
-                "notifications",
-                "Уведомления и звуки",
-                "Push и сигналы сообщений",
-                Bell,
-                "red",
-              )}
-              {navRow(
-                "privacy",
-                "Конфиденциальность",
-                "Номер телефона и поиск по @ID",
+                "admin",
+                "Администрирование",
+                "Приглашения и регистрация пользователей",
                 ShieldCheck,
-                "grey",
-              )}
-              {navRow(
-                "data",
-                "Данные и память",
-                "Кеш, черновики и хранилище",
-                Database,
-                "green",
-              )}
-              {navRow(
-                "appearance",
-                "Оформление",
-                "Тема и анимации",
-                Palette,
                 "blue",
               )}
             </div>
+          )}
 
-            <div className="tg-card">
-              <button
-                className="tg-row"
-                onClick={async () => {
-                  if (install) {
-                    await install.prompt();
-                    const result = await install.userChoice;
-                    if (result.outcome === "accepted") setInstalled(true);
-                  } else setInstallHelp(!installHelp);
-                }}
-                disabled={installed}
-              >
-                <span className="tg-icon blue">
-                  <Download size={17} />
-                </span>
-                <span className="tg-row-copy">
-                  {installed
-                    ? "Приложение установлено"
-                    : "Установить приложение"}
-                  <small>Отдельное окно и быстрый запуск</small>
-                </span>
-                {installed ? (
-                  <Check size={17} className="tg-chevron" />
-                ) : (
-                  <ChevronRight size={17} className="tg-chevron" />
-                )}
-              </button>
-              {installHelp && (
-                <p className="tg-help">
-                  В Chrome откройте меню → «Установить приложение». На iPhone:
-                  Safari → «Поделиться» → «На экран Домой».
-                </p>
-              )}
-            </div>
-
-            <div className="tg-card">
-              <button
-                className="tg-row"
-                onClick={() => void runUpdate()}
-                disabled={
-                  updateState === "checking" || updateState === "reloading"
-                }
-              >
-                <span
-                  className={
-                    "tg-icon " +
-                    (updateState === "offline" ||
-                    updateState === "unsupported"
-                      ? "red"
-                      : "green")
-                  }
-                >
-                  {updateState === "checking" ||
-                  updateState === "reloading" ? (
-                    <LoaderCircle size={17} className="spin" />
-                  ) : (
-                    <RefreshCw size={17} />
-                  )}
-                </span>
-                <span className="tg-row-copy">
-                  {updateState === "checking"
-                    ? "Проверяем обновления…"
-                    : updateState === "reloading"
-                      ? "Перезапуск…"
-                      : updateState === "offline"
-                        ? "Нет сети"
-                        : updateState === "unsupported"
-                          ? "Обновление недоступно"
-                          : "Обновить приложение"}
-                  <small>
-                    {updateState === "offline"
-                      ? "Подключитесь к интернету и повторите"
-                      : updateState === "unsupported"
-                        ? "Откройте Tract в браузере с поддержкой PWA"
-                        : "Сбросить кеш и загрузить свежую версию"}
-                  </small>
-                </span>
-                {updateState === "idle" && (
-                  <ChevronRight size={17} className="tg-chevron" />
-                )}
-              </button>
-            </div>
-
-            {data.me.role === "admin" && (
-              <div className="tg-card">
-                {navRow(
-                  "admin",
-                  "Администрирование",
-                  "Приглашения и регистрация пользователей",
-                  ShieldCheck,
-                  "blue",
-                )}
-              </div>
-            )}
-
-            <div className="tg-card">
-              <button
-                className="tg-row danger"
-                onClick={() =>
-                  confirmLogout ? onLogout() : setConfirmLogout(true)
-                }
-              >
-                <span className="tg-icon red">
-                  <LogOut size={17} />
-                </span>
-                <span className="tg-row-copy">
-                  {confirmLogout
-                    ? "Нажмите ещё раз, чтобы выйти"
-                    : "Выйти из аккаунта"}
-                </span>
-                <ChevronRight size={17} className="tg-chevron" />
-              </button>
-            </div>
-            <div className="tg-note">
-              <Smartphone size={15} />
-              Tract Web {version || "1.0.0"}
-              {build ? ` · сборка ${build.slice(0, 7)}` : ""}
-            </div>
-            <FormError error={error} />
-          </>
-        ) : screen === "edit" ? (
-          <form className="tg-card tg-form tg-sub" onSubmit={saveProfile}>
-            <label className="field">
-              Имя
-              <input
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                required
-                minLength={2}
-                maxLength={60}
-              />
-            </label>
-            <label className="field">
-              О себе
-              <textarea
-                value={bio}
-                onChange={(e) => setBio(e.target.value)}
-                maxLength={180}
-                rows={2}
-              />
-            </label>
-            <label className="field">
-              ID для поиска
-              <span className="handle-input">
-                <span>@</span>
-                <input
-                  value={handle}
-                  onChange={(e) =>
-                    setHandle(
-                      e.target.value
-                        .replace(/^@+/, "")
-                        .toLowerCase()
-                        .replace(/[^a-z0-9_]/g, ""),
-                    )
-                  }
-                  placeholder="username"
-                  maxLength={32}
-                  autoCapitalize="none"
-                  autoCorrect="off"
-                  spellCheck={false}
-                />
+          <div className="tg-card">
+            <button
+              className="tg-row danger"
+              onClick={() =>
+                confirmLogout ? onLogout() : setConfirmLogout(true)
+              }
+            >
+              <span className="tg-icon red">
+                <LogOut size={17} />
               </span>
-            </label>
-            <div className="tg-row static">
-              <AtSign size={19} />
               <span className="tg-row-copy">
-                Можно найти по @ID
-                <small>Если выключить, поиск по ID вас не найдёт</small>
+                {confirmLogout
+                  ? "Нажмите ещё раз, чтобы выйти"
+                  : "Выйти из аккаунта"}
               </span>
-              <Toggle
-                on={discoverable}
-                label="Можно найти по ID"
-                onClick={() => void toggleDiscoverable(!discoverable)}
-              />
-            </div>
-            <div className="tg-form-actions">
-              <button
-                type="button"
-                className="secondary-btn"
-                onClick={() => setScreen(null)}
-              >
-                Отмена
-              </button>
-              <button className="primary-btn" disabled={busy}>
-                {busy ? (
-                  <LoaderCircle size={16} className="spin" />
-                ) : (
-                  <Check size={16} />
-                )}
-                Сохранить
-              </button>
-            </div>
-            <FormError error={error} />
-          </form>
-        ) : screen === "devices" ? (
-          <div className="tg-sub">
-            <div className="tg-card">
-              {sessions === null ? (
-                <div className="tg-row static">
-                  <LoaderCircle size={17} className="spin" />
-                  <span className="tg-row-copy">Загружаем устройства…</span>
-                </div>
-              ) : (
-                sessions.map((session, index) => (
-                  <div className="tg-row static" key={index}>
-                    <span className="tg-icon orange">
-                      <MonitorSmartphone size={17} />
-                    </span>
-                    <span className="tg-row-copy">
-                      {deviceName(session.agent)}
-                      <small>
-                        {session.current
-                          ? "Это устройство"
-                          : new Date(session.createdAt).toLocaleDateString(
-                              "ru-RU",
-                              { day: "numeric", month: "long" },
-                            )}
-                      </small>
-                    </span>
-                    {session.current && (
-                      <Check size={17} className="tg-chevron" />
-                    )}
-                  </div>
-                ))
-              )}
-            </div>
-            {others > 0 && (
-              <div className="tg-card">
-                <button
-                  className="tg-row danger"
-                  disabled={busy}
-                  onClick={() =>
-                    confirmEnd ? void endOthers() : setConfirmEnd(true)
-                  }
-                >
-                  <span className="tg-icon red">
-                    <LogOut size={17} />
-                  </span>
-                  <span className="tg-row-copy">
-                    {confirmEnd
-                      ? "Нажмите ещё раз, чтобы завершить"
-                      : "Завершить другие сеансы"}
-                    <small>
-                      {confirmEnd
-                        ? `${others} устройств(а) выйдут из аккаунта`
-                        : "Останутся только вы"}
-                    </small>
-                  </span>
-                  {busy && <LoaderCircle size={17} className="spin" />}
-                </button>
-              </div>
-            )}
-            <FormError error={error} />
-          </div>
-        ) : screen === "notifications" ? (
-          <div className="tg-sub">
-            <div className="tg-card">
-              <div className="tg-row static">
-                <span className="tg-icon red">
-                  <Bell size={17} />
-                </span>
-                <span className="tg-row-copy">
-                  Уведомления
-                  <small>
-                    {pushState === "checking"
-                      ? "Проверяем разрешение…"
-                      : pushState === "unsupported"
-                        ? "Не поддерживаются на этом устройстве"
-                        : pushState === "blocked"
-                          ? "Запрещены в настройках браузера"
-                          : pushOn
-                            ? "Push включён на этом устройстве"
-                            : "Нажмите, чтобы разрешить уведомления"}
-                  </small>
-                </span>
-                <Toggle
-                  on={pushOn}
-                  label="Уведомления"
-                  onClick={() => void togglePush()}
-                />
-              </div>
-              {toggleRow(
-                "sounds",
-                "Звуки",
-                "Сигнал входящего сообщения",
-                Volume2,
-                "orange",
-                false,
-              )}
-            </div>
-            <FormError error={error} />
-          </div>
-        ) : screen === "privacy" ? (
-          <div className="tg-sub">
-            <div className="tg-card">
-              {toggleRow(
-                "hidePhone",
-                "Скрыть номер телефона",
-                "Другие увидят только ваш @ID",
-                EyeOff,
-                "grey",
-                false,
-              )}
-              <div className="tg-row static">
-                <span className="tg-icon blue">
-                  <AtSign size={17} />
-                </span>
-                <span className="tg-row-copy">
-                  Поиск по @ID
-                  <small>{handle ? "@" + handle : "ID не задан"}</small>
-                </span>
-                <Toggle
-                  on={discoverable}
-                  label="Можно найти по ID"
-                  onClick={() => void toggleDiscoverable(!discoverable)}
-                />
-              </div>
-            </div>
-            <div className="tg-card">
-              {navRow(
-                "edit",
-                "Изменить имя и @ID",
-                "Профиль видят собеседники",
-                UserRound,
-                "red",
-              )}
-            </div>
-            <FormError error={error} />
-          </div>
-        ) : screen === "data" ? (
-          <div className="tg-sub">
-            <div className="tg-card">
-              <div className="tg-row static">
-                <span className="tg-icon green">
-                  <Database size={17} />
-                </span>
-                <span className="tg-row-copy">
-                  Занято на устройстве
-                  <small>{formatBytes(usage)}</small>
-                </span>
-              </div>
-              <button
-                className="tg-row danger"
-                disabled={busy}
-                onClick={() =>
-                  confirmClear ? void clearData() : setConfirmClear(true)
-                }
-              >
-                <span className="tg-icon red">
-                  <Trash2 size={17} />
-                </span>
-                <span className="tg-row-copy">
-                  {confirmClear
-                    ? "Нажмите ещё раз, чтобы очистить"
-                    : "Очистить кеш и черновики"}
-                  <small>
-                    Сообщения и аккаунт останутся, неотправленные не пропадут
-                  </small>
-                </span>
-                {busy && <LoaderCircle size={17} className="spin" />}
-              </button>
-            </div>
-            <p className="tg-help">
-              Кеш ускоряет запуск и работу без сети. Черновики хранятся только
-              на этом устройстве.
-            </p>
-            <FormError error={error} />
-          </div>
-        ) : screen === "password" ? (
-          <form className="tg-card tg-form tg-sub" onSubmit={changePassword}>
-            <div className="form-section-heading">Смена пароля</div>
-            <label className="field">
-              Текущий пароль
-              <input
-                type="password"
-                autoComplete="current-password"
-                required
-                value={currentPassword}
-                onChange={(e) => setCurrentPassword(e.target.value)}
-              />
-            </label>
-            <label className="field">
-              Новый пароль
-              <input
-                type="password"
-                autoComplete="new-password"
-                minLength={8}
-                maxLength={128}
-                required
-                value={newPassword}
-                onChange={(e) => setNewPassword(e.target.value)}
-              />
-            </label>
-            <label className="field">
-              Повторите новый пароль
-              <input
-                type="password"
-                autoComplete="new-password"
-                minLength={8}
-                maxLength={128}
-                required
-                value={repeatPassword}
-                onChange={(e) => setRepeatPassword(e.target.value)}
-              />
-            </label>
-            <button className="primary-btn" disabled={passwordBusy}>
-              {passwordBusy ? (
-                <LoaderCircle size={16} className="spin" />
-              ) : (
-                <Check size={16} />
-              )}
-              Сохранить пароль
+              <ChevronRight size={17} className="tg-chevron" />
             </button>
-            <FormError error={adminError} />
-          </form>
-        ) : screen === "admin" ? (
-          <div className="tg-sub">
-            <div className="tg-card">
-              <div className="tg-row static">
-                <span className="tg-icon blue">
-                  <Link2 size={17} />
-                </span>
-                <span className="tg-row-copy">
-                  Ссылка-приглашение
-                  <small>Одноразовая, действует 7 дней</small>
-                </span>
-                <button
-                  type="button"
-                  className="secondary-btn"
-                  disabled={inviteBusy}
-                  onClick={() => void createInvite()}
-                >
-                  {inviteBusy ? (
-                    <LoaderCircle size={15} className="spin" />
-                  ) : (
-                    "Создать"
-                  )}
-                </button>
-              </div>
-              {inviteUrl && (
-                <div className="tg-invite">
+          </div>
+          <div className="tg-note">
+            <Smartphone size={15} />
+            Tract Web {version || "1.0.0"}
+            {build ? ` · сборка ${build.slice(0, 7)}` : ""}
+          </div>
+          <FormError error={error} />
+        </div>
+      </div>
+      {screen && (
+        <div key={screen} ref={subpageRef} className="tg-settings-page">
+          {topbar(TITLES[screen], () => setScreen(null))}
+          <div className="tg-settings-scroll">
+            {screen === "edit" ? (
+              <form className="tg-card tg-form tg-sub" onSubmit={saveProfile}>
+                <label className="field">
+                  Имя
                   <input
-                    readOnly
-                    value={inviteUrl}
-                    onFocus={(e) => e.currentTarget.select()}
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                    required
+                    minLength={2}
+                    maxLength={60}
                   />
+                </label>
+                <label className="field">
+                  О себе
+                  <textarea
+                    value={bio}
+                    onChange={(e) => setBio(e.target.value)}
+                    maxLength={180}
+                    rows={2}
+                  />
+                </label>
+                <label className="field">
+                  ID для поиска
+                  <span className="handle-input">
+                    <span>@</span>
+                    <input
+                      value={handle}
+                      onChange={(e) =>
+                        setHandle(
+                          e.target.value
+                            .replace(/^@+/, "")
+                            .toLowerCase()
+                            .replace(/[^a-z0-9_]/g, ""),
+                        )
+                      }
+                      placeholder="username"
+                      maxLength={32}
+                      autoCapitalize="none"
+                      autoCorrect="off"
+                      spellCheck={false}
+                    />
+                  </span>
+                </label>
+                <div className="tg-row static">
+                  <AtSign size={19} />
+                  <span className="tg-row-copy">
+                    Можно найти по @ID
+                    <small>Если выключить, поиск по ID вас не найдёт</small>
+                  </span>
+                  <Toggle
+                    on={discoverable}
+                    label="Можно найти по ID"
+                    onClick={() => void toggleDiscoverable(!discoverable)}
+                  />
+                </div>
+                <div className="tg-form-actions">
                   <button
                     type="button"
                     className="secondary-btn"
-                    onClick={async () => {
-                      try {
-                        await navigator.clipboard.writeText(inviteUrl);
-                        notify("Ссылка скопирована");
-                      } catch {
-                        notify("Скопируйте ссылку вручную");
-                      }
-                    }}
+                    onClick={() => setScreen(null)}
                   >
-                    Копировать
+                    Отмена
+                  </button>
+                  <button className="primary-btn" disabled={busy}>
+                    {busy ? (
+                      <LoaderCircle size={16} className="spin" />
+                    ) : (
+                      <Check size={16} />
+                    )}
+                    Сохранить
                   </button>
                 </div>
-              )}
-            </div>
-            <form className="tg-card tg-form" onSubmit={createUser}>
-              <div className="form-section-heading">
-                Зарегистрировать пользователя
-              </div>
-              <label className="field">
-                Имя
-                <input
-                  value={adminName}
-                  onChange={(e) => setAdminName(e.target.value)}
-                  minLength={2}
-                  maxLength={60}
-                  placeholder="Имя и фамилия"
-                  required
-                />
-              </label>
-              <label className="field">
-                Телефон
-                <PhoneInput
-                  value={adminPhone}
-                  onChange={setAdminPhone}
-                  required
-                />
-              </label>
-              <label className="field">
-                Пароль
-                <input
-                  type="password"
-                  value={adminPassword}
-                  onChange={(e) => setAdminPassword(e.target.value)}
-                  minLength={8}
-                  maxLength={128}
-                  autoComplete="new-password"
-                  placeholder="Не менее 8 символов"
-                  required
-                />
-              </label>
-              <div className="segmented-tabs">
-                <button
-                  type="button"
-                  className={adminRole === "user" ? "selected" : ""}
-                  onClick={() => setAdminRole("user")}
-                >
-                  Пользователь
-                </button>
-                <button
-                  type="button"
-                  className={adminRole === "admin" ? "selected" : ""}
-                  onClick={() => setAdminRole("admin")}
-                >
-                  Администратор
-                </button>
-              </div>
-              <button className="primary-btn" disabled={adminBusy}>
-                {adminBusy ? (
-                  <LoaderCircle size={16} className="spin" />
-                ) : (
-                  <Check size={16} />
+                <FormError error={error} />
+              </form>
+            ) : screen === "devices" ? (
+              <div className="tg-sub">
+                <div className="tg-card">
+                  {sessions === null ? (
+                    <div className="tg-row static">
+                      <LoaderCircle size={17} className="spin" />
+                      <span className="tg-row-copy">Загружаем устройства…</span>
+                    </div>
+                  ) : (
+                    sessions.map((session, index) => (
+                      <div className="tg-row static" key={index}>
+                        <span className="tg-icon orange">
+                          <MonitorSmartphone size={17} />
+                        </span>
+                        <span className="tg-row-copy">
+                          {deviceName(session.agent)}
+                          <small>
+                            {session.current
+                              ? "Это устройство"
+                              : new Date(session.createdAt).toLocaleDateString(
+                                  "ru-RU",
+                                  { day: "numeric", month: "long" },
+                                )}
+                          </small>
+                        </span>
+                        {session.current && (
+                          <Check size={17} className="tg-chevron" />
+                        )}
+                      </div>
+                    ))
+                  )}
+                </div>
+                {others > 0 && (
+                  <div className="tg-card">
+                    <button
+                      className="tg-row danger"
+                      disabled={busy}
+                      onClick={() =>
+                        confirmEnd ? void endOthers() : setConfirmEnd(true)
+                      }
+                    >
+                      <span className="tg-icon red">
+                        <LogOut size={17} />
+                      </span>
+                      <span className="tg-row-copy">
+                        {confirmEnd
+                          ? "Нажмите ещё раз, чтобы завершить"
+                          : "Завершить другие сеансы"}
+                        <small>
+                          {confirmEnd
+                            ? `${others} устройств(а) выйдут из аккаунта`
+                            : "Останутся только вы"}
+                        </small>
+                      </span>
+                      {busy && <LoaderCircle size={17} className="spin" />}
+                    </button>
+                  </div>
                 )}
-                Создать аккаунт
-              </button>
-              <FormError error={adminError} />
-            </form>
-            <div className="tg-card">
-              <button className="tg-row" onClick={onAdmin}>
-                <span className="tg-icon grey">
-                  <UsersRound size={17} />
-                </span>
-                <span className="tg-row-copy">
-                  Все пользователи
-                  <small>Редактирование и удаление</small>
-                </span>
-                <ChevronRight size={17} className="tg-chevron" />
-              </button>
-            </div>
-          </div>
-        ) : (
-          <div className="tg-sub">
-            <div className="tg-card">
-              <div className="tg-row static">
-                <span className="tg-icon blue">
-                  <Palette size={17} />
-                </span>
-                <span className="tg-row-copy">
-                  Тема
-                  <small>Tract Classic</small>
-                </span>
-                <Check size={17} className="tg-chevron" />
+                <FormError error={error} />
               </div>
-              {toggleRow(
-                "animations",
-                "Плавные анимации",
-                "Переходы между экранами",
-                Smartphone,
-                "teal",
-                true,
-              )}
-            </div>
-            <FormError error={error} />
+            ) : screen === "notifications" ? (
+              <div className="tg-sub">
+                <div className="tg-card">
+                  <div className="tg-row static">
+                    <span className="tg-icon red">
+                      <Bell size={17} />
+                    </span>
+                    <span className="tg-row-copy">
+                      Уведомления
+                      <small>
+                        {pushState === "checking"
+                          ? "Проверяем разрешение…"
+                          : pushState === "unsupported"
+                            ? "Не поддерживаются на этом устройстве"
+                            : pushState === "blocked"
+                              ? "Запрещены в настройках браузера"
+                              : pushOn
+                                ? "Push включён на этом устройстве"
+                                : "Нажмите, чтобы разрешить уведомления"}
+                      </small>
+                    </span>
+                    <Toggle
+                      on={pushOn}
+                      label="Уведомления"
+                      onClick={() => void togglePush()}
+                    />
+                  </div>
+                  {toggleRow(
+                    "sounds",
+                    "Звуки",
+                    "Сигнал входящего сообщения",
+                    Volume2,
+                    "orange",
+                    false,
+                  )}
+                </div>
+                <FormError error={error} />
+              </div>
+            ) : screen === "privacy" ? (
+              <div className="tg-sub">
+                <div className="tg-card">
+                  {toggleRow(
+                    "hidePhone",
+                    "Скрыть номер телефона",
+                    "Другие увидят только ваш @ID",
+                    EyeOff,
+                    "grey",
+                    false,
+                  )}
+                  <div className="tg-row static">
+                    <span className="tg-icon blue">
+                      <AtSign size={17} />
+                    </span>
+                    <span className="tg-row-copy">
+                      Поиск по @ID
+                      <small>{handle ? "@" + handle : "ID не задан"}</small>
+                    </span>
+                    <Toggle
+                      on={discoverable}
+                      label="Можно найти по ID"
+                      onClick={() => void toggleDiscoverable(!discoverable)}
+                    />
+                  </div>
+                </div>
+                <div className="tg-card">
+                  {navRow(
+                    "edit",
+                    "Изменить имя и @ID",
+                    "Профиль видят собеседники",
+                    UserRound,
+                    "red",
+                  )}
+                </div>
+                <FormError error={error} />
+              </div>
+            ) : screen === "data" ? (
+              <div className="tg-sub">
+                <div className="tg-card">
+                  <div className="tg-row static">
+                    <span className="tg-icon green">
+                      <Database size={17} />
+                    </span>
+                    <span className="tg-row-copy">
+                      Занято на устройстве
+                      <small>{formatBytes(usage)}</small>
+                    </span>
+                  </div>
+                  <button
+                    className="tg-row danger"
+                    disabled={busy}
+                    onClick={() =>
+                      confirmClear ? void clearData() : setConfirmClear(true)
+                    }
+                  >
+                    <span className="tg-icon red">
+                      <Trash2 size={17} />
+                    </span>
+                    <span className="tg-row-copy">
+                      {confirmClear
+                        ? "Нажмите ещё раз, чтобы очистить"
+                        : "Очистить кеш и черновики"}
+                      <small>
+                        Сообщения и аккаунт останутся, неотправленные не пропадут
+                      </small>
+                    </span>
+                    {busy && <LoaderCircle size={17} className="spin" />}
+                  </button>
+                </div>
+                <p className="tg-help">
+                  Кеш ускоряет запуск и работу без сети. Черновики хранятся только
+                  на этом устройстве.
+                </p>
+                <FormError error={error} />
+              </div>
+            ) : screen === "password" ? (
+              <form className="tg-card tg-form tg-sub" onSubmit={changePassword}>
+                <div className="form-section-heading">Смена пароля</div>
+                <label className="field">
+                  Текущий пароль
+                  <input
+                    type="password"
+                    autoComplete="current-password"
+                    required
+                    value={currentPassword}
+                    onChange={(e) => setCurrentPassword(e.target.value)}
+                  />
+                </label>
+                <label className="field">
+                  Новый пароль
+                  <input
+                    type="password"
+                    autoComplete="new-password"
+                    minLength={8}
+                    maxLength={128}
+                    required
+                    value={newPassword}
+                    onChange={(e) => setNewPassword(e.target.value)}
+                  />
+                </label>
+                <label className="field">
+                  Повторите новый пароль
+                  <input
+                    type="password"
+                    autoComplete="new-password"
+                    minLength={8}
+                    maxLength={128}
+                    required
+                    value={repeatPassword}
+                    onChange={(e) => setRepeatPassword(e.target.value)}
+                  />
+                </label>
+                <button className="primary-btn" disabled={passwordBusy}>
+                  {passwordBusy ? (
+                    <LoaderCircle size={16} className="spin" />
+                  ) : (
+                    <Check size={16} />
+                  )}
+                  Сохранить пароль
+                </button>
+                <FormError error={adminError} />
+              </form>
+            ) : screen === "admin" ? (
+              <div className="tg-sub">
+                <div className="tg-card">
+                  <div className="tg-row static">
+                    <span className="tg-icon blue">
+                      <Link2 size={17} />
+                    </span>
+                    <span className="tg-row-copy">
+                      Ссылка-приглашение
+                      <small>Одноразовая, действует 7 дней</small>
+                    </span>
+                    <button
+                      type="button"
+                      className="secondary-btn"
+                      disabled={inviteBusy}
+                      onClick={() => void createInvite()}
+                    >
+                      {inviteBusy ? (
+                        <LoaderCircle size={15} className="spin" />
+                      ) : (
+                        "Создать"
+                      )}
+                    </button>
+                  </div>
+                  {inviteUrl && (
+                    <div className="tg-invite">
+                      <input
+                        readOnly
+                        value={inviteUrl}
+                        onFocus={(e) => e.currentTarget.select()}
+                      />
+                      <button
+                        type="button"
+                        className="secondary-btn"
+                        onClick={async () => {
+                          try {
+                            await navigator.clipboard.writeText(inviteUrl);
+                            notify("Ссылка скопирована");
+                          } catch {
+                            notify("Скопируйте ссылку вручную");
+                          }
+                        }}
+                      >
+                        Копировать
+                      </button>
+                    </div>
+                  )}
+                </div>
+                <form className="tg-card tg-form" onSubmit={createUser}>
+                  <div className="form-section-heading">
+                    Зарегистрировать пользователя
+                  </div>
+                  <label className="field">
+                    Имя
+                    <input
+                      value={adminName}
+                      onChange={(e) => setAdminName(e.target.value)}
+                      minLength={2}
+                      maxLength={60}
+                      placeholder="Имя и фамилия"
+                      required
+                    />
+                  </label>
+                  <label className="field">
+                    Телефон
+                    <PhoneInput
+                      value={adminPhone}
+                      onChange={setAdminPhone}
+                      required
+                    />
+                  </label>
+                  <label className="field">
+                    Пароль
+                    <input
+                      type="password"
+                      value={adminPassword}
+                      onChange={(e) => setAdminPassword(e.target.value)}
+                      minLength={8}
+                      maxLength={128}
+                      autoComplete="new-password"
+                      placeholder="Не менее 8 символов"
+                      required
+                    />
+                  </label>
+                  <div className="segmented-tabs">
+                    <button
+                      type="button"
+                      className={adminRole === "user" ? "selected" : ""}
+                      onClick={() => setAdminRole("user")}
+                    >
+                      Пользователь
+                    </button>
+                    <button
+                      type="button"
+                      className={adminRole === "admin" ? "selected" : ""}
+                      onClick={() => setAdminRole("admin")}
+                    >
+                      Администратор
+                    </button>
+                  </div>
+                  <button className="primary-btn" disabled={adminBusy}>
+                    {adminBusy ? (
+                      <LoaderCircle size={16} className="spin" />
+                    ) : (
+                      <Check size={16} />
+                    )}
+                    Создать аккаунт
+                  </button>
+                  <FormError error={adminError} />
+                </form>
+                <div className="tg-card">
+                  <button className="tg-row" onClick={onAdmin}>
+                    <span className="tg-icon grey">
+                      <UsersRound size={17} />
+                    </span>
+                    <span className="tg-row-copy">
+                      Все пользователи
+                      <small>Редактирование и удаление</small>
+                    </span>
+                    <ChevronRight size={17} className="tg-chevron" />
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="tg-sub">
+                <div className="tg-card">
+                  <div className="tg-row static">
+                    <span className="tg-icon blue">
+                      <Palette size={17} />
+                    </span>
+                    <span className="tg-row-copy">
+                      Тема
+                      <small>Tract Classic</small>
+                    </span>
+                    <Check size={17} className="tg-chevron" />
+                  </div>
+                  {toggleRow(
+                    "animations",
+                    "Плавные анимации",
+                    "Переходы между экранами",
+                    Smartphone,
+                    "teal",
+                    true,
+                  )}
+                </div>
+                <FormError error={error} />
+              </div>
+            )}
           </div>
-        )}
-      </div>
+        </div>
+      )}
 
       {full && (
         <div className="tg-avatar-view" onClick={() => setFull(false)}>
