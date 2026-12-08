@@ -662,6 +662,7 @@ export default function Messenger({
     const index = MOBILE_TABS.indexOf(activeTab);
     const indicator = root.querySelector<HTMLElement>(".tg-tab-indicator");
     return bindHorizontalSwipe(panel, {
+      viewport: root,
       indicator: indicator ? { element: indicator, index } : undefined,
       canStart: () => !panel.hasAttribute("data-tab-swipe-disabled"),
       destination: (direction) => {

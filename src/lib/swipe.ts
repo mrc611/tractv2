@@ -1,8 +1,16 @@
+import {
+  edgeSwipeOffset,
+  projectedSwipeOffset,
+  recordSwipeSample,
+  swipeSpring,
+  swipeVelocity,
+  type SwipeSample,
+} from "./swipe-motion";
+
 // The finger drives the panels and indicator together. At release, their
 // compositor animations start on the same timeline tick.
 const IOS_EASE = "cubic-bezier(0.32, 0.72, 0, 1)";
 const SLOP = 10;
-const FLICK_MAX_AGE = 80;
 const EDITABLE = "input, textarea, select, [contenteditable]:not([contenteditable='false'])";
 
 type Direction = -1 | 1;
@@ -12,16 +20,16 @@ type Gesture = {
   id: number;
   x: number;
   y: number;
-  lastX: number;
-  lastAt: number;
-  velocity: number;
+  samples: SwipeSample[];
   width: number;
   motion: boolean;
   direction: Direction | 0;
   destination?: Destination;
+  rawOffset: number;
   offset: number;
   captured: boolean;
-  painted: boolean;
+  paintedOffset?: number;
+  pausedAt?: number;
 };
 
 export function swipeMotionEnabled(element: HTMLElement) {
@@ -78,13 +86,16 @@ export function bindHorizontalSwipe(
     canStart,
     animate = true,
     indicator,
+    viewport,
   }: {
     destination: (direction: Direction) => Destination | undefined;
     canStart?: (event: PointerEvent) => boolean;
     animate?: boolean;
     indicator?: Indicator;
+    viewport?: HTMLElement;
   },
 ) {
+  const input = viewport ?? element;
   let gesture: Gesture | undefined;
   let frame = 0;
   let settling: Animation[] = [];
@@ -121,74 +132,105 @@ export function bindHorizontalSwipe(
     gesture = undefined;
     cancelAnimationFrame(frame);
     frame = 0;
-    if (pointerId !== undefined && element.hasPointerCapture(pointerId)) {
-      element.releasePointerCapture(pointerId);
+    if (pointerId !== undefined && input.hasPointerCapture(pointerId)) {
+      input.releasePointerCapture(pointerId);
     }
     reset();
   };
-  const tracks = (g: Gesture, offset: number) => {
-    const transforms = [{ element, transform: translateX(offset) }];
+  const resumeSettling = (g: Gesture) => {
+    if (g.pausedAt === undefined) return;
+    const now = document.timeline.currentTime;
+    for (const animation of settling) {
+      animation.play();
+      if (typeof now === "number") animation.startTime = now - g.pausedAt;
+    }
+  };
+  const tracks = (g: Gesture) => {
+    const tracks = [{ element, transform: (offset: number) => translateX(offset) }];
     const next = g.destination?.underlay;
     if (next) {
-      transforms.push({ element: next, transform: translateX(offset - g.direction * g.width) });
+      tracks.push({
+        element: next,
+        transform: (offset) => translateX(offset - g.direction * g.width),
+      });
     }
     if (indicator) {
-      const progress = indicator.index - offset / g.width;
-      transforms.push({ element: indicator.element, transform: translateX(progress * 100, "%") });
+      tracks.push({
+        element: indicator.element,
+        transform: (offset) => {
+          const progress = indicator.index - (g.destination ? offset / g.width : 0);
+          return translateX(progress * 100, "%");
+        },
+      });
     }
-    return transforms;
+    return tracks;
   };
-  const paint = (g: Gesture) => {
+  const paint = (g: Gesture, offset = g.offset) => {
     reveal(g.destination?.underlay);
-    for (const track of tracks(g, g.offset)) track.element.style.transform = track.transform;
+    for (const track of tracks(g)) track.element.style.transform = track.transform(offset);
     translated = true;
-    g.painted = true;
+    g.paintedOffset = offset;
   };
   const updateOffset = (g: Gesture, x: number) => {
     const dx = x - g.x;
+    g.rawOffset = dx;
     const direction = dx < 0 ? -1 : dx > 0 ? 1 : 0;
     if (direction !== g.direction) {
       g.direction = direction;
       g.destination = direction ? destination(direction) : undefined;
     }
-    g.offset = g.destination ? Math.max(-g.width, Math.min(g.width, dx)) : 0;
+    g.offset = g.destination
+      ? Math.max(-g.width, Math.min(g.width, dx))
+      : viewport ? edgeSwipeOffset(dx, g.width) : 0;
   };
   const finish = (event: PointerEvent, cancelled: boolean) => {
     const g = gesture;
     if (!g) return;
     gesture = undefined;
-    if (!g.width) return; // A tap or a native scroll, not a swipe.
+    if (!g.width) {
+      resumeSettling(g);
+      return;
+    }
 
     cancelAnimationFrame(frame);
     frame = 0;
     if (!cancelled) updateOffset(g, event.clientX);
-    const velocity = event.timeStamp - g.lastAt <= FLICK_MAX_AGE ? g.velocity : 0;
+    const velocity = cancelled ? 0 : swipeVelocity(g.samples, event.timeStamp);
     const flick = velocity * g.direction > 0.5 && Math.abs(g.offset) > 30;
-    const commit = !cancelled && (Math.abs(g.offset) >= g.width * 0.3 || flick)
-      ? g.destination?.commit
-      : undefined;
+    const projected = projectedSwipeOffset(g.offset, velocity) * g.direction;
+    const advances = viewport
+      ? projected >= g.width / 2
+      : Math.abs(g.offset) >= g.width * 0.3 || flick;
+    const commit = !cancelled && advances ? g.destination?.commit : undefined;
     if (!g.motion) {
       commit?.();
       return;
     }
 
-    // A gesture toward a missing neighbour never painted anything; leave the
-    // surface and any native scrolling exactly as they were.
-    if (!g.painted && !g.destination) return;
-    paint(g);
+    if (!translated && g.offset === 0) return;
+    // Start from the last presented position when a move and release arrive
+    // together, without jumping over the frame that still had to be painted.
+    const painted = g.paintedOffset;
+    const from = painted !== undefined && (Math.sign(painted) === g.direction || painted === 0)
+      ? painted
+      : g.offset;
+    paint(g, from);
     const to = commit ? g.direction * g.width : 0;
-    if (to === g.offset) {
+    if (to === from) {
       if (commit) commit();
       else reset();
       return;
     }
-    const duration = commit
-      ? Math.min(260, Math.max(160, Math.abs(to - g.offset) / Math.max(Math.abs(velocity), 1.4)))
-      : 200;
-    const from = tracks(g, g.offset);
+    const initialVelocity = g.destination
+      ? velocity
+      : edgeSwipeOffset(g.rawOffset + velocity, g.width) - g.offset;
+    const { positions, duration } = swipeSpring(from, to, initialVelocity);
     const startTime = document.timeline.currentTime;
-    settling = tracks(g, to).map((track, index) => {
-      const animation = animateTransform(track.element, from[index].transform, track.transform, duration);
+    settling = tracks(g).map((track) => {
+      const animation = track.element.animate(
+        positions.map((position) => ({ transform: track.transform(position) })),
+        { duration, fill: "forwards", easing: "linear" },
+      );
       if (startTime !== null) animation.startTime = startTime;
       return animation;
     });
@@ -200,29 +242,43 @@ export function bindHorizontalSwipe(
     if (event.pointerType !== "touch" || !event.isPrimary) return;
     const target = event.target;
     if (canStart && !canStart(event)) return;
+    if (!(target instanceof Node) || (!element.contains(target) &&
+        !(settling.length && target === viewport))) return;
     if (target instanceof Element && target.closest(EDITABLE) && !target.closest(".ios-tick")) return;
     gesture = {
       id: event.pointerId,
       x: event.clientX,
       y: event.clientY,
-      lastX: event.clientX,
-      lastAt: event.timeStamp,
-      velocity: 0,
+      samples: [{ x: event.clientX, time: event.timeStamp }],
       width: 0,
       motion: false,
       direction: 0,
+      rawOffset: 0,
       offset: 0,
       captured: false,
-      painted: false,
     };
+    if (settling.length) {
+      const time = settling[0].currentTime;
+      gesture.pausedAt = typeof time === "number" ? time : 0;
+      for (const animation of settling) {
+        animation.pause();
+        animation.currentTime = gesture.pausedAt;
+      }
+      suppressSwipeClick(event.pointerId);
+    }
   };
   const move = (event: PointerEvent) => {
     const g = gesture;
     if (!g || event.pointerId !== g.id) return;
+    for (const sample of event.getCoalescedEvents?.() ?? []) {
+      recordSwipeSample(g.samples, sample.clientX, sample.timeStamp);
+    }
+    recordSwipeSample(g.samples, event.clientX, event.timeStamp);
     if (!g.width) {
       const x = Math.abs(event.clientX - g.x);
       const y = Math.abs(event.clientY - g.y);
       if (y > SLOP && x <= y * 1.3) {
+        resumeSettling(g);
         gesture = undefined;
         return;
       }
@@ -230,36 +286,31 @@ export function bindHorizontalSwipe(
       g.width = element.clientWidth;
       if (!g.width) return;
       g.motion = animate && swipeMotionEnabled(element);
+      g.x += Math.sign(event.clientX - g.x) * SLOP;
       if (settling.length) {
         // Pick up a settling swipe from its current onscreen position.
         const transform = getComputedStyle(element).transform;
         if (g.motion && transform !== "none") {
-          g.x -= new DOMMatrixReadOnly(transform).m41;
-          g.painted = true;
+          const offset = new DOMMatrixReadOnly(transform).m41;
+          g.x -= offset;
+          g.paintedOffset = offset;
           cancelSettling();
         } else {
           reset();
         }
       }
-      suppressSwipeClick(event.pointerId);
+      if (g.pausedAt === undefined) suppressSwipeClick(event.pointerId);
     }
     updateOffset(g, event.clientX);
-    if (event.clientX !== g.lastX && event.timeStamp > g.lastAt) {
-      g.velocity = (event.clientX - g.lastX) / (event.timeStamp - g.lastAt);
-      g.lastX = event.clientX;
-      g.lastAt = event.timeStamp;
-    }
-    // Capture and paint only once there is somewhere to go. A drag past the
-    // first/last tab can still reverse into a valid neighbour later.
-    if ((g.destination || g.painted) && !g.captured) {
+    if ((g.offset || translated) && !g.captured) {
       g.captured = true;
       try {
-        element.setPointerCapture(event.pointerId);
+        input.setPointerCapture(event.pointerId);
       } catch {
         // The global release listeners also cover a lost contact.
       }
     }
-    if (g.motion && (g.destination || g.painted) && !frame) {
+    if (g.motion && (g.offset || translated) && !frame) {
       frame = requestAnimationFrame(() => {
         frame = 0;
         paint(g);
@@ -274,7 +325,7 @@ export function bindHorizontalSwipe(
   };
   const lostCapture = (event: PointerEvent) => {
     // Moving implicit capture from a child to this panel isn't cancellation.
-    if (event.target === element) cancel(event);
+    if (event.target === input) cancel(event);
   };
   // A second finger may land on the revealed underlay, outside this panel,
   // so element listeners never see it. Any extra touch cancels the swipe
@@ -285,7 +336,8 @@ export function bindHorizontalSwipe(
     }
     // A deliberate press outside the moving panel (e.g. on the tab bar)
     // takes priority over an animation that has yet to select its destination.
-    if (settling.length && event.isPrimary && event.target instanceof Node && !element.contains(event.target)) {
+    if (settling.length && event.isPrimary && event.target instanceof Node &&
+        !element.contains(event.target) && !(event.pointerType === "touch" && event.target === viewport)) {
       reset();
     }
   };
@@ -294,17 +346,19 @@ export function bindHorizontalSwipe(
   window.addEventListener("pointerup", up, { passive: true, capture: true });
   window.addEventListener("pointercancel", cancel, { passive: true, capture: true });
   window.addEventListener("blur", abort);
-  element.addEventListener("pointerdown", down, { passive: true });
-  element.addEventListener("pointermove", move, { passive: true });
-  element.addEventListener("lostpointercapture", lostCapture);
+  viewport?.setAttribute("data-tab-paging", "");
+  input.addEventListener("pointerdown", down, { passive: true });
+  input.addEventListener("pointermove", move, { passive: true });
+  input.addEventListener("lostpointercapture", lostCapture);
   return () => {
     window.removeEventListener("pointerdown", outsideDown, { capture: true });
     window.removeEventListener("pointerup", up, { capture: true });
     window.removeEventListener("pointercancel", cancel, { capture: true });
     window.removeEventListener("blur", abort);
-    element.removeEventListener("pointerdown", down);
-    element.removeEventListener("pointermove", move);
-    element.removeEventListener("lostpointercapture", lostCapture);
+    viewport?.removeAttribute("data-tab-paging");
+    input.removeEventListener("pointerdown", down);
+    input.removeEventListener("pointermove", move);
+    input.removeEventListener("lostpointercapture", lostCapture);
     abort();
   };
 }

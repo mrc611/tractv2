@@ -6676,6 +6676,7 @@ a:focus-visible {
   .messenger > [data-tab-inactive]:not([data-swipe-reveal]) {
     visibility: hidden;
   }
+  .messenger[data-tab-paging],
   .messenger > [data-tab-panel],
   .sidebar-scroll,
   .tg-settings-scroll,
