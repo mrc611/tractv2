@@ -13,7 +13,7 @@ import {
   AlertCircle,
   Volume2,
   VolumeX,
-  Minimize2,
+  ChevronDown,
 } from "lucide-react";
 import { api, type Person } from "@/lib/types";
 import { haptic, stopHaptic } from "@/lib/haptics";
@@ -350,29 +350,54 @@ export function CallDialog({
       aria-modal="true"
       aria-label={target.video ? "Видеозвонок" : "Аудиозвонок"}
     >
+      <div
+        className="call-bg"
+        aria-hidden="true"
+        style={
+          target.person.avatar
+            ? { backgroundImage: `url("${target.person.avatar}")` }
+            : undefined
+        }
+      />
       <div className="call-surface">
-        <div
-          className={
-            "call-avatar " +
-            (phase === "ringing" || phase === "incoming" ? "ringing" : "")
-          }
-        >
-          <Avatar
-            src={target.person.avatar}
-            name={target.person.name}
-            size={94}
-          />
+        <div className="call-topbar">
+          <button
+            type="button"
+            className="call-topbar-btn"
+            aria-label="Свернуть звонок"
+            disabled={!active}
+            onClick={() => setMinimized(true)}
+          >
+            <ChevronDown size={26} />
+          </button>
+          <span className="call-topbar-title">
+            {target.video ? "Видеозвонок" : "Аудиозвонок"}
+          </span>
+          <span className="call-topbar-btn" aria-hidden="true" />
         </div>
-        <h3>{target.person.name}</h3>
-        <p className="call-status">
+        <div className="call-person">
+          <div
+            className={
+              "call-avatar " +
+              (phase === "ringing" || phase === "incoming" ? "ringing" : "")
+            }
+          >
+            <Avatar
+              src={target.person.avatar}
+              name={target.person.name}
+              size={132}
+            />
+          </div>
+          <h3>{target.person.name}</h3>
+          <p className="call-status">
           {phase === "incoming"
-            ? "Входящий вызов…"
+            ? "Входящий звонок"
             : phase === "preparing"
               ? "Подключаем устройства…"
               : phase === "ringing"
-                ? "Идёт вызов…"
+                ? "Звоним…"
                 : phase === "connecting"
-                  ? "Устанавливаем соединение…"
+                  ? "Соединяем…"
                   : phase === "active"
                     ? formatDuration(seconds)
                     : phase === "ready"
@@ -380,7 +405,8 @@ export function CallDialog({
                       : phase === "ended"
                         ? error
                         : "Не удалось начать звонок"}
-        </p>
+          </p>
+        </div>
         <div
           className={
             "video-area " +
@@ -410,88 +436,166 @@ export function CallDialog({
           </div>
         )}
         <div className="call-controls">
-          {(phase === "ready" || phase === "incoming" || phase === "error") && (
-            <button
-              className="call-accept"
-              aria-label={
-                phase === "incoming"
-                  ? "Принять звонок"
-                  : phase === "error"
-                    ? "Повторить звонок"
-                    : "Позвонить"
-              }
-              onClick={start}
-            >
-              {phase === "error" ? (
-                <RotateCcw />
-              ) : target.video ? (
-                <Video />
-              ) : (
-                <Phone />
-              )}
-              <span>
-                {phase === "incoming"
-                  ? "Принять"
-                  : phase === "error"
-                    ? "Повторить"
-                    : "Позвонить"}
-              </span>
-            </button>
-          )}
-          {active && (
+          {phase === "incoming" && (
             <>
               <button
-                className={speaker ? "" : "control-off"}
-                aria-label={speaker ? "Выключить громкую связь" : "Включить громкую связь"}
+                type="button"
+                className="call-btn decline"
+                aria-label="Отклонить звонок"
                 onClick={() => {
-                  const next = !speaker;
-                  setSpeaker(next);
-                  if (remoteRef.current) remoteRef.current.volume = next ? 1 : 0.35;
+                  haptic();
+                  close();
                 }}
               >
-                {speaker ? <Volume2 /> : <VolumeX />}
+                <span className="call-btn-icon">
+                  <PhoneOff size={26} />
+                </span>
+                <small>Отклонить</small>
               </button>
               <button
-                aria-label="Свернуть звонок"
-                onClick={() => setMinimized(true)}
+                type="button"
+                className="call-btn accept"
+                aria-label="Принять звонок"
+                onClick={() => {
+                  haptic();
+                  void start();
+                }}
               >
-                <Minimize2 />
+                <span className="call-btn-icon">
+                  <Phone size={26} />
+                </span>
+                <small>Принять</small>
               </button>
+            </>
+          )}
+          {active && phase !== "incoming" && (
+            <>
               <button
-                className={muted ? "control-off" : ""}
+                type="button"
+                className={"call-btn" + (muted ? " off" : "")}
                 aria-label={muted ? "Включить микрофон" : "Выключить микрофон"}
                 onClick={() => {
+                  haptic();
                   local.current
                     ?.getAudioTracks()
                     .forEach((t) => (t.enabled = muted));
                   setMuted(!muted);
                 }}
               >
-                {muted ? <MicOff /> : <Mic />}
+                <span className="call-btn-icon">
+                  {muted ? <MicOff size={24} /> : <Mic size={24} />}
+                </span>
+                <small>Микрофон</small>
+              </button>
+              <button
+                type="button"
+                className={"call-btn" + (speaker ? "" : " off")}
+                aria-label={
+                  speaker
+                    ? "Выключить громкую связь"
+                    : "Включить громкую связь"
+                }
+                onClick={() => {
+                  haptic();
+                  const next = !speaker;
+                  setSpeaker(next);
+                  if (remoteRef.current)
+                    remoteRef.current.volume = next ? 1 : 0.35;
+                }}
+              >
+                <span className="call-btn-icon">
+                  {speaker ? <Volume2 size={24} /> : <VolumeX size={24} />}
+                </span>
+                <small>Динамик</small>
               </button>
               {target.video && (
                 <button
-                  className={!camera ? "control-off" : ""}
+                  type="button"
+                  className={"call-btn" + (camera ? "" : " off")}
                   aria-label="Переключить камеру"
                   onClick={() => {
+                    haptic();
                     local.current
                       ?.getVideoTracks()
                       .forEach((t) => (t.enabled = !camera));
                     setCamera(!camera);
                   }}
                 >
-                  {camera ? <Video /> : <VideoOff />}
+                  <span className="call-btn-icon">
+                    {camera ? <Video size={24} /> : <VideoOff size={24} />}
+                  </span>
+                  <small>Камера</small>
                 </button>
               )}
+              <button
+                type="button"
+                className="call-btn hangup"
+                aria-label="Завершить звонок"
+                onClick={() => {
+                  haptic();
+                  close();
+                }}
+              >
+                <span className="call-btn-icon">
+                  <PhoneOff size={26} />
+                </span>
+                <small>Завершить</small>
+              </button>
             </>
           )}
-          <button
-            className="hangup"
-            aria-label="Завершить звонок"
-            onClick={close}
-          >
-            <PhoneOff />
-          </button>
+          {(phase === "ready" || phase === "error") && (
+            <>
+              <button
+                type="button"
+                className="call-btn accept"
+                aria-label={
+                  phase === "error" ? "Повторить звонок" : "Позвонить"
+                }
+                onClick={() => {
+                  haptic();
+                  void start();
+                }}
+              >
+                <span className="call-btn-icon">
+                  {phase === "error" ? (
+                    <RotateCcw size={26} />
+                  ) : target.video ? (
+                    <Video size={26} />
+                  ) : (
+                    <Phone size={26} />
+                  )}
+                </span>
+                <small>{phase === "error" ? "Повторить" : "Позвонить"}</small>
+              </button>
+              <button
+                type="button"
+                className="call-btn hangup"
+                aria-label="Закрыть"
+                onClick={() => {
+                  haptic();
+                  close();
+                }}
+              >
+                <span className="call-btn-icon">
+                  <PhoneOff size={26} />
+                </span>
+                <small>Закрыть</small>
+              </button>
+            </>
+          )}
+          {phase === "ended" && (
+            <button
+              type="button"
+              className="call-btn accept"
+              aria-label="Закрыть"
+              onClick={onClose}
+            >
+              <span className="call-btn-icon">
+                <Phone size={26} />
+              </span>
+              <small>Закрыть</small>
+            </button>
+          )}
         </div>
         <div className="call-security">
           <ShieldCheck size={13} /> Прямое соединение WebRTC

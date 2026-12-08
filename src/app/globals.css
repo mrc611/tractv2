@@ -7624,3 +7624,197 @@ html[data-keyboard="open"] .message-menu {
   opacity: 0 !important;
   pointer-events: none !important;
 }
+
+/* Telegram-style call screen: blurred photo, big avatar, labelled round keys. */
+.call-screen {
+  background: #0b0b0d;
+}
+.call-bg {
+  position: absolute;
+  inset: -70px;
+  background-size: cover;
+  background-position: center;
+  filter: blur(70px) saturate(150%);
+  transform: scale(1.12);
+  opacity: 0.55;
+  pointer-events: none;
+}
+.call-screen .call-surface {
+  position: relative;
+  z-index: 1;
+  justify-content: space-between;
+  align-items: stretch;
+  padding: 0 20px calc(env(safe-area-inset-bottom) + 16px);
+  background: linear-gradient(
+    180deg,
+    rgba(0, 0, 0, 0.28),
+    rgba(0, 0, 0, 0.46) 48%,
+    rgba(0, 0, 0, 0.88)
+  );
+  overflow: hidden;
+  color: #fff;
+}
+.call-topbar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 44px;
+  padding-top: calc(var(--sat) + 4px);
+}
+.call-topbar-btn {
+  width: 44px;
+  height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 22px;
+  background: none;
+  color: #fff;
+}
+.call-topbar-btn:disabled {
+  opacity: 0;
+  pointer-events: none;
+}
+.call-topbar-btn:active {
+  opacity: 0.5;
+}
+.call-topbar-title {
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: 0.2px;
+  color: rgba(255, 255, 255, 0.8);
+}
+.call-person {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  margin-top: 7vh;
+}
+.call-avatar {
+  margin: 0 0 18px;
+  box-shadow: none;
+}
+.call-avatar .avatar {
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.08);
+}
+.call-surface h3 {
+  font-size: 27px;
+  font-weight: 600;
+  letter-spacing: -0.6px;
+  color: #fff;
+  text-align: center;
+}
+.call-status {
+  margin-top: 7px;
+  font-size: 15px;
+  color: rgba(255, 255, 255, 0.6);
+  letter-spacing: 0.2px;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+.call-screen .call-controls {
+  flex: none;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 20px;
+  margin: auto 0 0;
+  padding: 26px 0 10px;
+}
+.call-screen .call-controls > button.call-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  width: 68px;
+  min-width: 0;
+  height: auto;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  color: #fff;
+}
+.call-btn-icon {
+  width: 64px;
+  height: 64px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 32px;
+  background: rgba(255, 255, 255, 0.16);
+  backdrop-filter: blur(20px) saturate(140%);
+  transition: transform 0.12s ease, background 0.15s ease;
+}
+.call-screen .call-controls > button.call-btn:active .call-btn-icon {
+  transform: scale(0.92);
+  background: rgba(255, 255, 255, 0.26);
+}
+.call-btn small {
+  font-size: 11px;
+  font-weight: 400;
+  color: rgba(255, 255, 255, 0.7);
+  white-space: nowrap;
+}
+.call-btn.accept .call-btn-icon {
+  background: #34c759;
+}
+.call-btn.decline .call-btn-icon,
+.call-btn.hangup .call-btn-icon {
+  background: #ff3b30;
+}
+.call-btn.off .call-btn-icon {
+  background: #fff;
+  color: #111;
+}
+.call-btn svg {
+  width: 26px;
+  height: 26px;
+}
+.call-screen .call-security {
+  flex: none;
+  justify-content: center;
+  margin-top: 12px;
+  color: rgba(255, 255, 255, 0.34);
+  font-size: 11px;
+}
+.call-screen.video-live .call-bg {
+  display: none;
+}
+.call-screen.video-live .call-surface {
+  background: none;
+  padding: 0;
+}
+.call-screen.video-live .call-person {
+  display: none;
+}
+.call-screen.video-live .call-topbar {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 5;
+  padding: calc(var(--sat) + 6px) 10px 0;
+}
+.call-screen.video-live .call-topbar-title {
+  display: none;
+}
+.call-screen.video-live .call-btn-icon {
+  background: rgba(0, 0, 0, 0.5);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+}
+.call-screen.video-live .call-controls {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: calc(env(safe-area-inset-bottom) + 14px);
+  z-index: 6;
+  padding: 0;
+}
+.call-screen.video-live .call-security {
+  display: none;
+}
