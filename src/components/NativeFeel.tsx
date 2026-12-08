@@ -50,6 +50,40 @@ export function NativeFeel() {
     const move = (e: PointerEvent) => {
       if (timer && Math.hypot(e.clientX - x, e.clientY - y) > SLOP) cancel();
     };
+
+    // Like UIKit: once a touch turns into a scroll or swipe, nothing under the
+    // finger stays "pressed" (CSS :active rules are scoped to
+    // html:not(.tract-panning) by postcss-touch-states.mjs).
+    const root = document.documentElement;
+    let tx = 0,
+      ty = 0,
+      release: number | undefined;
+    const touchStart = (e: TouchEvent) => {
+      const t = e.touches[0];
+      if (!t) return;
+      window.clearTimeout(release);
+      root.classList.remove("tract-panning");
+      tx = t.clientX;
+      ty = t.clientY;
+    };
+    const touchMove = (e: TouchEvent) => {
+      const t = e.touches[0];
+      if (!t || root.classList.contains("tract-panning")) return;
+      if (Math.hypot(t.clientX - tx, t.clientY - ty) > SLOP)
+        root.classList.add("tract-panning");
+    };
+    const touchEnd = (e: TouchEvent) => {
+      if (e.touches.length) return;
+      // Hold the class through the momentum frame that follows the lift.
+      release = window.setTimeout(
+        () => root.classList.remove("tract-panning"),
+        80,
+      );
+    };
+    document.addEventListener("touchstart", touchStart, { passive: true });
+    document.addEventListener("touchmove", touchMove, { passive: true });
+    document.addEventListener("touchend", touchEnd, { passive: true });
+    document.addEventListener("touchcancel", touchEnd, { passive: true });
     document.addEventListener("pointerdown", down, { passive: true });
     document.addEventListener("pointermove", move, { passive: true });
     document.addEventListener("pointerup", up, { passive: true });
@@ -74,6 +108,12 @@ export function NativeFeel() {
       document.removeEventListener("pointerup", up);
       document.removeEventListener("touchend", up);
       document.removeEventListener("pointercancel", interrupted);
+      document.removeEventListener("touchstart", touchStart);
+      document.removeEventListener("touchmove", touchMove);
+      document.removeEventListener("touchend", touchEnd);
+      document.removeEventListener("touchcancel", touchEnd);
+      window.clearTimeout(release);
+      root.classList.remove("tract-panning");
       window.removeEventListener("scroll", cancel, { capture: true });
     };
   }, []);

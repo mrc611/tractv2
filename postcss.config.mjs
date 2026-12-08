@@ -1,7 +1,11 @@
+import touchStates from "./postcss-touch-states.mjs";
+
 const postcssConfig = {
-  plugins: {
-    "@tailwindcss/postcss": {},
-  },
+  plugins: [
+    ["@tailwindcss/postcss", {}],
+    // After Tailwind, so it sees the final CSS.
+    touchStates,
+  ],
 };
 
 export default postcssConfig;

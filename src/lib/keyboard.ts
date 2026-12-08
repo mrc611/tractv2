@@ -27,6 +27,7 @@ function start() {
   let frame = 0;
   let wasOpen = false;
   let lastHeight = -1;
+  let lastTop = -1;
 
   const update = () => {
     frame = 0;
@@ -40,14 +41,24 @@ function start() {
     if (window.scrollY !== 0 || window.scrollX !== 0) window.scrollTo(0, 0);
     if (document.scrollingElement && document.scrollingElement.scrollTop)
       document.scrollingElement.scrollTop = 0;
+    // iOS often leaves the visual viewport scrolled down (offsetTop > 0)
+    // even after the page scroll is reset, so the shell must follow it or the
+    // composer ends up hidden behind the keyboard.
+    const top = Math.max(0, Math.round(vv.offsetTop));
     if (open) {
       if (height !== lastHeight) {
         root.style.setProperty("--app-height", height + "px");
         lastHeight = height;
       }
-    } else if (lastHeight !== -1) {
+      if (top !== lastTop) {
+        root.style.setProperty("--app-top", top + "px");
+        lastTop = top;
+      }
+    } else if (lastHeight !== -1 || lastTop !== -1) {
       root.style.removeProperty("--app-height");
+      root.style.removeProperty("--app-top");
       lastHeight = -1;
+      lastTop = -1;
     }
     if (open !== wasOpen) {
       wasOpen = open;
