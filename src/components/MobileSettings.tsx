@@ -1,7 +1,7 @@
 "use client";
 import { withBase } from "@/lib/base";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { bindHorizontalSwipe } from "@/lib/swipe";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { TGExpandableProfileHeader, TGHeader, TGNavigationStack, TGSectionGroup } from "./tg-ios-kit";
 import {
   AtSign,
   Bell,
@@ -48,7 +48,6 @@ type Screen =
   | "admin"
   | "password";
 type DeviceSession = { current: boolean; agent: string; createdAt: string };
-const PULL = 84;
 const TITLES: Record<Exclude<Screen, null>, string> = {
   edit: "Мой профиль",
   devices: "Устройства",
@@ -95,6 +94,7 @@ export function MobileSettings({
   data,
   action,
   active,
+  mobile,
   gestures,
   onClose,
   onLogout,
@@ -107,6 +107,7 @@ export function MobileSettings({
   data: Snapshot;
   action: Action;
   active: boolean;
+  mobile: boolean;
   gestures: boolean;
   onClose: () => void;
   onLogout: () => void;
@@ -151,7 +152,12 @@ export function MobileSettings({
       "checking" | "on" | "off" | "blocked" | "unsupported"
     >("checking");
 
-  useScreenHistory(active && screen !== null, () => setScreen(null));
+  const closeSubpage = useCallback(() => setScreen(null), []);
+  const expandProfile = useCallback(() => {
+    if (expanded) setFull(true);
+    else setExpanded(true);
+  }, [expanded]);
+  useScreenHistory(active && screen !== null, closeSubpage);
   const runUpdate = async () => {
     if (updateState === "checking" || updateState === "reloading") return;
     setUpdateState("checking");
@@ -242,54 +248,6 @@ export function MobileSettings({
       .then((estimate) => setUsage(estimate.usage || 0))
       .catch(() => {});
   }, [screen, confirmClear]);
-  // Inside settings an edge swipe returns to the root, never to another tab.
-  useLayoutEffect(() => {
-    const panel = subpageRef.current;
-    if (!panel || !active || !gestures || !screen) return;
-    return bindHorizontalSwipe(panel, {
-      viewport: panel.parentElement ?? undefined,
-      leftEdgeOnly: true,
-      destination: (direction) => direction === 1 ? { commit: () => setScreen(null) } : undefined,
-    });
-  }, [active, gestures, screen]);
-
-  // Pulling down at the top of the root settings page expands the avatar.
-  // Leave horizontal movement and normal vertical scrolling alone.
-  useEffect(() => {
-    const element = scroll.current;
-    if (!element || !active || !gestures || screen || full) return;
-    let start: Touch | undefined;
-    const began = (event: TouchEvent) => {
-      start = event.touches.length === 1 && element.scrollTop <= 0 ? event.touches[0] : undefined;
-    };
-    const moved = (event: TouchEvent) => {
-      if (!start || event.touches.length !== 1) return;
-      const touch = event.touches[0];
-      const dx = Math.abs(touch.clientX - start.clientX);
-      const dy = touch.clientY - start.clientY;
-      if (dy < -10 || (dx > 10 && dx > Math.abs(dy))) {
-        start = undefined;
-        return;
-      }
-      if (dy <= 4 || dy <= dx * 1.3 || !event.cancelable) return;
-      event.preventDefault();
-      if (dy < PULL) return;
-      start = undefined;
-      if (expanded) setFull(true);
-      else setExpanded(true);
-    };
-    const ended = () => { start = undefined; };
-    element.addEventListener("touchstart", began, { passive: true });
-    element.addEventListener("touchmove", moved, { passive: false });
-    element.addEventListener("touchend", ended);
-    element.addEventListener("touchcancel", ended);
-    return () => {
-      element.removeEventListener("touchstart", began);
-      element.removeEventListener("touchmove", moved);
-      element.removeEventListener("touchend", ended);
-      element.removeEventListener("touchcancel", ended);
-    };
-  }, [active, expanded, full, gestures, screen]);
   const pref = data.me.preferences;
   const pushOn = pushState === "on" && pref.notifications !== false;
   async function setPref(key: string, enabled: boolean) {
@@ -475,13 +433,13 @@ export function MobileSettings({
     }
   }
   const topbar = (title: string, back: () => void) => (
-    <header className="tg-topbar">
+    <TGHeader className="tg-topbar">
       <button className="tg-circle" onClick={back} aria-label="Назад">
         <ChevronLeft size={22} />
       </button>
       <span className="tg-topbar-title">{title}</span>
       <span className="tg-circle ghost" aria-hidden="true" />
-    </header>
+    </TGHeader>
   );
   const navRow = (
     id: Exclude<Screen, null>,
@@ -540,31 +498,20 @@ export function MobileSettings({
       >
         {topbar("Настройки", onClose)}
         <div className="tg-settings-scroll" ref={scroll}>
-          <div className="tg-hero">
-            <button
-              className="tg-hero-media"
-              onClick={() => (expanded ? setFull(true) : setExpanded(true))}
-              aria-label="Фото профиля"
-            >
-              <Avatar src={data.me.avatar} name={data.me.name} size={104} />
-            </button>
-            <div className="tg-hero-info">
-              <h2>{name}</h2>
-              <p>
-                {data.me.phone
-                  ? new AsYouType().input(data.me.phone)
-                  : "Номер не указан"}
-                {handle ? " · @" + handle : ""}
-              </p>
-            </div>
-          </div>
-          <div className="tg-hint">
-            {expanded
-              ? "Потяните вниз ещё раз, чтобы открыть фото"
-              : "Потяните вниз, чтобы увеличить фото"}
-          </div>
+          <TGExpandableProfileHeader
+            name={name}
+            subtitle={<>
+              {data.me.phone ? new AsYouType().input(data.me.phone) : "Номер не указан"}
+              {handle ? " · @" + handle : ""}
+            </>}
+            avatar={<Avatar src={data.me.avatar} name={data.me.name} size={104} />}
+            expanded={expanded}
+            onExpand={expandProfile}
+            scrollRef={scroll}
+            gestures={active && gestures && screen === null && !full}
+          />
 
-          <div className="tg-card">
+          <TGSectionGroup>
             {navRow(
               "edit",
               "Мой профиль",
@@ -579,8 +526,8 @@ export function MobileSettings({
               KeyRound,
               "grey",
             )}
-          </div>
-          <div className="tg-card">
+          </TGSectionGroup>
+          <TGSectionGroup>
             {navRow(
               "devices",
               "Устройства",
@@ -616,9 +563,9 @@ export function MobileSettings({
               Palette,
               "blue",
             )}
-          </div>
+          </TGSectionGroup>
 
-          <div className="tg-card">
+          <TGSectionGroup>
             <button
               className="tg-row"
               onClick={async () => {
@@ -651,9 +598,9 @@ export function MobileSettings({
                 Safari → «Поделиться» → «На экран Домой».
               </p>
             )}
-          </div>
+          </TGSectionGroup>
 
-          <div className="tg-card">
+          <TGSectionGroup>
             <button
               className="tg-row"
               onClick={() => void runUpdate()}
@@ -699,10 +646,10 @@ export function MobileSettings({
                 <ChevronRight size={17} className="tg-chevron" />
               )}
             </button>
-          </div>
+          </TGSectionGroup>
 
           {data.me.role === "admin" && (
-            <div className="tg-card">
+            <TGSectionGroup>
               {navRow(
                 "admin",
                 "Администрирование",
@@ -710,10 +657,10 @@ export function MobileSettings({
                 ShieldCheck,
                 "blue",
               )}
-            </div>
+            </TGSectionGroup>
           )}
 
-          <div className="tg-card">
+          <TGSectionGroup>
             <button
               className="tg-row danger"
               onClick={() =>
@@ -730,7 +677,7 @@ export function MobileSettings({
               </span>
               <ChevronRight size={17} className="tg-chevron" />
             </button>
-          </div>
+          </TGSectionGroup>
           <div className="tg-note">
             <Smartphone size={15} />
             Tract Web {version || "1.0.0"}
@@ -740,8 +687,16 @@ export function MobileSettings({
         </div>
       </div>
       {screen && (
+        <TGNavigationStack
+          key={screen}
+          surfaceRef={subpageRef}
+          open={active}
+          mobile={mobile}
+          allowSwipe={gestures}
+          onClose={closeSubpage}
+        >
         <div key={screen} ref={subpageRef} className="tg-settings-page">
-          {topbar(TITLES[screen], () => setScreen(null))}
+          {topbar(TITLES[screen], closeSubpage)}
           <div className="tg-settings-scroll">
             {screen === "edit" ? (
               <form className="tg-card tg-form tg-sub" onSubmit={saveProfile}>
@@ -819,7 +774,7 @@ export function MobileSettings({
               </form>
             ) : screen === "devices" ? (
               <div className="tg-sub">
-                <div className="tg-card">
+                <TGSectionGroup>
                   {sessions === null ? (
                     <div className="tg-row static">
                       <LoaderCircle size={17} className="spin" />
@@ -848,9 +803,9 @@ export function MobileSettings({
                       </div>
                     ))
                   )}
-                </div>
+                </TGSectionGroup>
                 {others > 0 && (
-                  <div className="tg-card">
+                  <TGSectionGroup>
                     <button
                       className="tg-row danger"
                       disabled={busy}
@@ -873,13 +828,13 @@ export function MobileSettings({
                       </span>
                       {busy && <LoaderCircle size={17} className="spin" />}
                     </button>
-                  </div>
+                  </TGSectionGroup>
                 )}
                 <FormError error={error} />
               </div>
             ) : screen === "notifications" ? (
               <div className="tg-sub">
-                <div className="tg-card">
+                <TGSectionGroup>
                   <div className="tg-row static">
                     <span className="tg-icon red">
                       <Bell size={17} />
@@ -912,12 +867,12 @@ export function MobileSettings({
                     "orange",
                     false,
                   )}
-                </div>
+                </TGSectionGroup>
                 <FormError error={error} />
               </div>
             ) : screen === "privacy" ? (
               <div className="tg-sub">
-                <div className="tg-card">
+                <TGSectionGroup>
                   {toggleRow(
                     "hidePhone",
                     "Скрыть номер телефона",
@@ -940,8 +895,8 @@ export function MobileSettings({
                       onClick={() => void toggleDiscoverable(!discoverable)}
                     />
                   </div>
-                </div>
-                <div className="tg-card">
+                </TGSectionGroup>
+                <TGSectionGroup>
                   {navRow(
                     "edit",
                     "Изменить имя и @ID",
@@ -949,12 +904,12 @@ export function MobileSettings({
                     UserRound,
                     "red",
                   )}
-                </div>
+                </TGSectionGroup>
                 <FormError error={error} />
               </div>
             ) : screen === "data" ? (
               <div className="tg-sub">
-                <div className="tg-card">
+                <TGSectionGroup>
                   <div className="tg-row static">
                     <span className="tg-icon green">
                       <Database size={17} />
@@ -984,7 +939,7 @@ export function MobileSettings({
                     </span>
                     {busy && <LoaderCircle size={17} className="spin" />}
                   </button>
-                </div>
+                </TGSectionGroup>
                 <p className="tg-help">
                   Кеш ускоряет запуск и работу без сети. Черновики хранятся только
                   на этом устройстве.
@@ -1040,7 +995,7 @@ export function MobileSettings({
               </form>
             ) : screen === "admin" ? (
               <div className="tg-sub">
-                <div className="tg-card">
+                <TGSectionGroup>
                   <div className="tg-row static">
                     <span className="tg-icon blue">
                       <Link2 size={17} />
@@ -1085,7 +1040,7 @@ export function MobileSettings({
                       </button>
                     </div>
                   )}
-                </div>
+                </TGSectionGroup>
                 <form className="tg-card tg-form" onSubmit={createUser}>
                   <div className="form-section-heading">
                     Зарегистрировать пользователя
@@ -1148,7 +1103,7 @@ export function MobileSettings({
                   </button>
                   <FormError error={adminError} />
                 </form>
-                <div className="tg-card">
+                <TGSectionGroup>
                   <button className="tg-row" onClick={onAdmin}>
                     <span className="tg-icon grey">
                       <UsersRound size={17} />
@@ -1159,11 +1114,11 @@ export function MobileSettings({
                     </span>
                     <ChevronRight size={17} className="tg-chevron" />
                   </button>
-                </div>
+                </TGSectionGroup>
               </div>
             ) : (
               <div className="tg-sub">
-                <div className="tg-card">
+                <TGSectionGroup>
                   <div className="tg-row static">
                     <span className="tg-icon blue">
                       <Palette size={17} />
@@ -1182,12 +1137,13 @@ export function MobileSettings({
                     "teal",
                     true,
                   )}
-                </div>
+                </TGSectionGroup>
                 <FormError error={error} />
               </div>
             )}
           </div>
         </div>
+        </TGNavigationStack>
       )}
 
       {full && (

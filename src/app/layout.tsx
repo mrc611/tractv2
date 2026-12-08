@@ -5,6 +5,7 @@ import { startupImages } from "@/lib/splash";
 import { Splash } from "@/components/Splash";
 import { NativeFeel } from "@/components/NativeFeel";
 import "./globals.css";
+import "./tg-ios-kit.css";
 export const metadata: Metadata = {
   title: "Tract — Мессенджер",
   description:

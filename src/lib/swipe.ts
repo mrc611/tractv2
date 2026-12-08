@@ -6,6 +6,7 @@ import {
   swipeVelocity,
   type SwipeSample,
 } from "./swipe-motion";
+import { swipeActionAt } from "./action-swipe";
 
 // The finger drives the panels and indicator together. At release, their
 // compositor animations start on the same timeline tick.
@@ -32,6 +33,7 @@ type Gesture = {
   captured: boolean;
   paintedOffset?: number;
   pausedAt?: number;
+  actionSwipe?: string;
 };
 
 export function swipeMotionEnabled(element: HTMLElement) {
@@ -170,6 +172,9 @@ export function bindHorizontalSwipe(
     return tracks;
   };
   const paint = (g: Gesture, offset = g.offset) => {
+    if (!translated && indicator) {
+      indicator.element.getAnimations?.().find((animation) => animation.id === "tract-tab-tap")?.cancel();
+    }
     reveal(g.destination?.underlay);
     for (const track of tracks(g)) track.element.style.transform = track.transform(offset);
     translated = true;
@@ -267,6 +272,7 @@ export function bindHorizontalSwipe(
       rawOffset: 0,
       offset: 0,
       captured: false,
+      actionSwipe: swipeActionAt(event.target, event.clientX)?.dataset.tgSwipe,
     };
     if (settling.length) {
       const time = settling[0].currentTime;
@@ -294,6 +300,11 @@ export function bindHorizontalSwipe(
         return;
       }
       if (x <= SLOP || x <= y * 1.3) return;
+      if (g.actionSwipe && (event.clientX < g.x || g.actionSwipe === "open-row")) {
+        resumeSettling(g);
+        gesture = undefined;
+        return;
+      }
       g.width = element.clientWidth;
       if (!g.width) return;
       g.motion = swipeMotionEnabled(element);

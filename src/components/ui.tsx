@@ -2,6 +2,7 @@
 import { withBase } from "@/lib/base";
 import { useEffect, useId, useRef, type ReactNode } from "react";
 import { useScreenHistory } from "@/lib/nav";
+import { TGHeader } from "./tg-ios-kit";
 import {
   X,
   Search,
@@ -215,13 +216,13 @@ export function Dialog({
         aria-modal="true"
         aria-labelledby={id}
       >
-        <header className="dialog-heading">
+        <TGHeader className="dialog-heading">
           <div>
             {kicker && <div className="eyebrow">{kicker}</div>}
             <h2 id={id}>{title}</h2>
           </div>
           <IconButton icon={X} label="Закрыть" onClick={onClose} />
-        </header>
+        </TGHeader>
         {children}
       </div>
     </div>

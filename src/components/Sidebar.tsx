@@ -40,6 +40,7 @@ import {
 } from "./ui";
 import type { Snapshot, Chat, Person, Call } from "@/lib/types";
 import { preview, time } from "@/lib/types";
+import { TGHeader, TGPillTabs, TGSwipeableRow } from "./tg-ios-kit";
 export type Section = "chats" | "calls" | "contacts" | "saved";
 export function Rail({
   section,
@@ -123,6 +124,7 @@ export function Sidebar({
   onPerson,
   onContact,
   onCall,
+  onPinChat,
   connected,
   search,
   setSearch,
@@ -138,6 +140,7 @@ export function Sidebar({
   onPerson: (p: Person) => void;
   onContact: (p: Person) => void;
   onCall: (c: Call) => void;
+  onPinChat: (id: string) => void;
   connected: boolean;
   search: string;
   setSearch: (s: string) => void;
@@ -148,7 +151,8 @@ export function Sidebar({
   const [filter, setFilter] = useState("all"),
     [more, setMore] = useState(false),
     [pinnedOpen, setPinnedOpen] = useState(true),
-    [callFilter, setCallFilter] = useState("all");
+    [callFilter, setCallFilter] = useState<"all" | "missed">("all"),
+    [revealed, setRevealed] = useState<string | null>(null);
   const mode = section === "saved" ? "chats" : section;
   const last = useMemo(() => {
     const map = new Map<string, Snapshot["messages"][0]>();
@@ -211,6 +215,17 @@ export function Sidebar({
           new Date(last.get(a.id)?.createdAt || a.createdAt).getTime(),
       );
   }, [data.chats, data.messages, mode, q, filter, last]);
+  const swipeRow = (id: string, label: string, onAction: () => void, children: React.ReactNode) => (
+    <TGSwipeableRow
+      key={id}
+      label={label}
+      onAction={onAction}
+      open={revealed === id && !inactive && !covered}
+      onOpenChange={(open) => setRevealed(open ? id : null)}
+    >
+      {children}
+    </TGSwipeableRow>
+  );
   const renderChat = (c: Chat) => {
     const m = last.get(c.id),
       p = c.memberIds
@@ -229,7 +244,7 @@ export function Sidebar({
         ? time(m!.createdAt)
         : d.toLocaleDateString("ru-RU", { day: "numeric", month: "short" })
       : "";
-    return (
+    const row = (
       <button
         key={c.id}
         onClick={() => onSelect(c.id)}
@@ -287,6 +302,12 @@ export function Sidebar({
         </span>
       </button>
     );
+    return c.kind === "secret" ? row : swipeRow(
+      c.id,
+      c.pinned ? "Открепить" : "Закрепить",
+      () => onPinChat(c.id),
+      row,
+    );
   };
   const sectionLabel = (label: string, count?: number) => (
     <div className="list-label">
@@ -301,16 +322,11 @@ export function Sidebar({
       data-tab-inactive={inactive || undefined}
       inert={inactive || covered}
     >
-      <div className="sidebar-top">
-        <div className="sidebar-heading">
-          <h1>
-            {mode === "chats"
-              ? "Сообщения"
-              : mode === "contacts"
-                ? "Контакты"
-                : "Звонки"}
-          </h1>
-          <div className="heading-actions">
+      <TGHeader
+        className="sidebar-top"
+        title={mode === "chats" ? "Сообщения" : mode === "contacts" ? "Контакты" : "Звонки"}
+        scrollRef={listRef}
+        rightAction={
             <IconButton
               icon={
                 mode === "contacts"
@@ -330,8 +346,8 @@ export function Sidebar({
               className="compose-new"
               size={18}
             />
-          </div>
-        </div>
+        }
+      >
         <SearchBox
           value={search}
           onChange={setSearch}
@@ -346,26 +362,16 @@ export function Sidebar({
           inputRef={searchRef}
         />
         {mode === "chats" ? (
-          <div className="filter-row">
-            {[
-              ["all", "Все чаты"],
-              ["direct", "Личные"],
-              ["group", "Группы"],
-            ].map(([v, l]) => (
-              <button
-                key={v}
-                onClick={() => setFilter(v)}
-                className={filter === v ? "active" : ""}
-                aria-pressed={filter === v}
-              >
-                {l}
-                {v === "all" && (
-                  <span>
-                    {data.chats.filter((c) => c.kind !== "saved").length}
-                  </span>
-                )}
-              </button>
-            ))}
+          <TGPillTabs
+            label="Фильтры чатов"
+            options={[
+              { id: "all", label: "Все чаты", count: data.chats.filter((c) => c.kind !== "saved").length },
+              { id: "direct", label: "Личные" },
+              { id: "group", label: "Группы" },
+            ]}
+            activeId={filter}
+            onSelect={setFilter}
+          >
             <div className="filter-menu-wrap">
               <button
                 className={
@@ -410,29 +416,21 @@ export function Sidebar({
                 </>
               )}
             </div>
-          </div>
+          </TGPillTabs>
         ) : mode === "calls" ? (
-          <div className="filter-row">
-            <button
-              className={callFilter === "all" ? "active" : ""}
-              onClick={() => setCallFilter("all")}
-            >
-              Все звонки
-            </button>
-            <button
-              className={callFilter === "missed" ? "active" : ""}
-              onClick={() => setCallFilter("missed")}
-            >
-              Пропущенные
-            </button>
-          </div>
+          <TGPillTabs
+            label="Фильтры звонков"
+            options={[{ id: "all", label: "Все звонки" }, { id: "missed", label: "Пропущенные" }] as const}
+            activeId={callFilter}
+            onSelect={setCallFilter}
+          />
         ) : (
           <div className="contacts-total">
             {data.people.filter((p) => p.id !== data.me.id).length} контактов в
             Tract
           </div>
         )}
-      </div>
+      </TGHeader>
       <div className="sidebar-scroll" ref={listRef}>
         {mode === "chats" ? (
           <>
@@ -485,10 +483,9 @@ export function Sidebar({
             {contactLetters.map((letter) => (
               <div key={letter} data-letter={letter}>
                 <div className="contact-letter">{letter}</div>
-                {contactGroups.get(letter)!.map((p) => (
+                {contactGroups.get(letter)!.map((p) => swipeRow(p.id, "Профиль", () => onPerson(p), (
                   <button
                     className="person-row contact"
-                    key={p.id}
                     onClick={() => onContact(p)}
                   >
                     <Avatar
@@ -504,7 +501,7 @@ export function Sidebar({
                       </small>
                     </span>
                   </button>
-                ))}
+                )))}
               </div>
             ))}
             {!contactLetters.length && (
@@ -543,10 +540,9 @@ export function Sidebar({
                 const p = persons.get(
                   c.caller === data.me.id ? c.callee : c.caller,
                 );
-                return (
+                return swipeRow(c.id, "Перезвонить", () => onCall(c), (
                   <button
                     className="person-row call-row"
-                    key={c.id}
                     onClick={() => onCall(c)}
                   >
                     <Avatar
@@ -591,7 +587,7 @@ export function Sidebar({
                     </span>
                     {c.video && <Video size={14} className="call-video" />}
                   </button>
-                );
+                ));
               })}
             {!data.calls.length && (
               <Empty

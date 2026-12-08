@@ -1,0 +1,142 @@
+.tg-header-heading {
+  position: relative;
+  min-height: 46px;
+}
+.tg-header-compact {
+  position: absolute;
+  inset-inline: 52px;
+  top: 50%;
+  transform: translateY(-50%);
+  text-align: center;
+  font-size: 17px;
+  font-weight: 650;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.tg-header .heading-actions {
+  position: relative;
+  z-index: 1;
+}
+.no-motion .tg-header-heading h1 { opacity: 1 !important; }
+.no-motion .tg-header-compact { opacity: 0 !important; }
+
+.filter-row.tg-pill-tabs > button {
+  position: relative;
+  isolation: isolate;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+.filter-row.tg-pill-tabs > button.active {
+  background: transparent;
+  border-color: transparent;
+}
+.tg-filter-pill {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  background: var(--accent-wash);
+}
+
+.tg-swipeable-row {
+  position: relative;
+  overflow: hidden;
+  border-radius: var(--r-row);
+  background: var(--accent-wash);
+}
+.tg-row-action {
+  position: absolute;
+  inset: 0 0 0 auto;
+  padding: 0 4px;
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+.tg-row-action[aria-hidden="true"] { pointer-events: none; }
+.tg-row-front {
+  position: relative;
+  display: flow-root;
+  background: var(--sidebar);
+}
+.tg-row-front:focus-within { outline-offset: -2px; }
+.tg-row-front::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 0 68px;
+  height: 0.5px;
+  background: var(--border);
+  pointer-events: none;
+}
+
+.thread-content.tg-thread-content:has(.message-group) {
+  justify-content: flex-end;
+}
+.tg-thread-content .bubble {
+  border-radius: var(--r-bubble);
+  --tg-bubble-fill: var(--surface);
+}
+.tg-thread-content .outgoing .bubble {
+  border-radius: var(--r-bubble);
+  --tg-bubble-fill: var(--sent);
+  background-image: none;
+}
+.tg-thread-content .incoming .bubble.has-tail { border-bottom-left-radius: 5px; }
+.tg-thread-content .outgoing .bubble.has-tail { border-bottom-right-radius: 5px; }
+.tg-bubble-tail {
+  position: absolute;
+  inline-size: 10px;
+  block-size: 11px;
+  inset: auto auto -1px -8px;
+  fill: var(--tg-bubble-fill);
+  pointer-events: none;
+}
+.outgoing .tg-bubble-tail {
+  inset: auto -8px -1px auto;
+  transform: scaleX(-1);
+}
+.tg-reply-gesture {
+  position: absolute;
+  right: 3px;
+  bottom: 4px;
+  width: 32px;
+  height: 32px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--accent-wash);
+  color: var(--accent);
+  pointer-events: none;
+}
+.tg-section-group > .tg-row + .tg-row {
+  position: relative;
+}
+.tg-section-group > .tg-row + .tg-row::before {
+  content: "";
+  position: absolute;
+  inset: 0 12px auto 54px;
+  height: 0.5px;
+  background: var(--border);
+  pointer-events: none;
+}
+
+@media (max-width: 760px) {
+  .tg-header.sidebar-top,
+  .tg-header.conversation-header,
+  .tg-tabs,
+  .composer-area {
+    background: color-mix(in srgb, var(--ink) 88%, transparent);
+    backdrop-filter: blur(24px) saturate(130%);
+    -webkit-backdrop-filter: blur(24px) saturate(130%);
+  }
+  .tg-header.sidebar-top,
+  .tg-header.conversation-header { border-bottom: 0.5px solid var(--border); }
+  .tg-tabs,
+  .composer-area { border-top: 0.5px solid var(--border); }
+  .sidebar .chat-row.selected { background: var(--accent-wash); }
+  .sidebar .tg-header-heading h1 { font-size: clamp(26px, 7vw, 32px); }
+  .sidebar .tg-pill-tabs > button { min-height: 36px; }
+  .mobile-conversation .tg-thread-content { padding-inline: 15px; }
+}

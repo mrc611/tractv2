@@ -7,8 +7,8 @@ import {
   useMemo,
   useRef,
   useState,
-  useSyncExternalStore,
 } from "react";
+import { MotionConfig } from "framer-motion";
 import {
   Phone,
   Video,
@@ -86,7 +86,8 @@ import { syncAppBadge } from "@/lib/badge";
 import { MOBILE_TABS, MobileTabs, type MobileTab } from "./MobileTabs";
 import { MobileSettings } from "./MobileSettings";
 import { useScreenHistory } from "@/lib/nav";
-import { animateX, bindHorizontalSwipe, swipeMotionEnabled } from "@/lib/swipe";
+import { bindHorizontalSwipe } from "@/lib/swipe";
+import { isTGMobileViewport, TGChatRoom, TGHeader, TGNavigationStack, useTGMobileViewport } from "./tg-ios-kit";
 import {
   Avatar,
   Dialog,
@@ -162,14 +163,6 @@ const readQueue = (uid: string): Record<string, unknown>[] => {
     return [];
   }
 };
-const MOBILE_VIEWPORT = "(max-width: 760px)";
-const isMobileViewport = () => window.matchMedia(MOBILE_VIEWPORT).matches;
-const subscribeMobileViewport = (onChange: () => void) => {
-  const query = window.matchMedia(MOBILE_VIEWPORT);
-  query.addEventListener("change", onChange);
-  return () => query.removeEventListener("change", onChange);
-};
-const desktopSnapshot = () => false;
 const LIST_TABS = MOBILE_TABS.filter((tab) => tab !== "settings");
 
 export default function Messenger({
@@ -241,7 +234,6 @@ export default function Messenger({
     uploadRef = useRef<HTMLInputElement>(null),
     threadRef = useRef<HTMLDivElement>(null),
     conversationRef = useRef<HTMLElement>(null),
-    conversationEntry = useRef<Animation | null>(null),
     messengerRef = useRef<HTMLElement>(null),
     rec = useRef<MediaRecorder | null>(null),
     recordStream = useRef<MediaStream | null>(null),
@@ -258,7 +250,7 @@ export default function Messenger({
     deliveredIds = useRef(new Set<string>()),
     dismissedCalls = useRef(new Set<string>()),
     pendingCall = useRef("");
-  const mobileViewport = useSyncExternalStore(subscribeMobileViewport, isMobileViewport, desktopSnapshot);
+  const mobileViewport = useTGMobileViewport();
   const mobileSettings = settings.open;
   const activeTab = mobileSettings ? "settings" : section === "saved" ? "chats" : section;
   const overlayOpen = Boolean(modal || person || callTarget || forward || photo || confirm || deleteTarget);
@@ -281,7 +273,11 @@ export default function Messenger({
     }
   }, [closeSettings]);
 
-  useScreenHistory(Boolean(mobileChat), () => setMobileChat(false));
+  const closeConversation = useCallback(() => {
+    setMobileChat(false);
+    setChatSearch(null);
+  }, []);
+  useScreenHistory(mobileChat, closeConversation);
   useScreenHistory(mobileSettings, closeSettings);
   useScreenHistory(Boolean(callTarget), () => setCallTarget(null));
   // Keep the newest message in view while the keyboard resizes the thread.
@@ -673,33 +669,6 @@ export default function Messenger({
       },
     });
   }, [activeTab, mobileViewport, mobileChat, overlayOpen, switchTab]);
-  useLayoutEffect(() => {
-    const panel = conversationRef.current;
-    if (!panel || !mobileChat || !mobileViewport || !swipeMotionEnabled(panel)) return;
-    const entry = animateX(panel, panel.clientWidth, 0, 220);
-    conversationEntry.current = entry;
-    const clear = () => {
-      entry.cancel();
-      conversationEntry.current = null;
-    };
-    entry.onfinish = clear;
-    return clear;
-  }, [mobileChat, mobileViewport]);
-  useLayoutEffect(() => {
-    const panel = conversationRef.current;
-    if (!panel || !mobileChat || !mobileViewport || overlayOpen) return;
-    return bindHorizontalSwipe(panel, {
-      viewport: messengerRef.current ?? undefined,
-      leftEdgeOnly: true,
-      canStart: () => !conversationEntry.current,
-      destination: (direction) => direction === 1 ? {
-        commit: () => {
-          setMobileChat(false);
-          setChatSearch(null);
-        },
-      } : undefined,
-    });
-  }, [mobileChat, mobileViewport, overlayOpen]);
   // Push updates from the server. The 3.2 s poll above stays as a fallback,
   // but normally a change on one device reaches the others immediately.
   useEffect(() => {
@@ -802,7 +771,7 @@ export default function Messenger({
     const element = threadRef.current;
     if (!element || !nearBottom.current) return;
     element.scrollTop = element.scrollHeight;
-  }, [activeChatId, allMessages.length]);
+  }, [activeChatId, allMessages.length, mobileChat]);
   useEffect(() => {
     if (!activeChatId || !ready) return;
     const timer = window.setTimeout(() => {
@@ -1011,7 +980,7 @@ export default function Messenger({
         setData((current) => mergeSecretStore(current, data.me.id));
       }
     }
-    if (isMobileViewport()) setMobileChat(true);
+    if (isTGMobileViewport()) setMobileChat(true);
     closeSettings();
     setModal(null);
     setPerson(null);
@@ -1577,6 +1546,7 @@ export default function Messenger({
             ? "в сети"
             : "был(а) недавно";
   return (
+    <MotionConfig reducedMotion={data.me.preferences.animations === false ? "always" : "user"}>
     <main
       ref={messengerRef}
       className={`messenger ${mobileChat ? "mobile-conversation" : ""} ${
@@ -1610,6 +1580,7 @@ export default function Messenger({
             onPerson={setPerson}
             onContact={direct}
             onCall={callFromLog}
+            onPinChat={(chatId) => void doAct("chat-pin", { chatId })}
             connected={connected}
             search={inactive ? "" : search}
             setSearch={setSearch}
@@ -1617,6 +1588,13 @@ export default function Messenger({
           />
         );
       })}
+      <TGNavigationStack
+        surfaceRef={conversationRef}
+        open={mobileChat}
+        mobile={mobileViewport}
+        allowSwipe={!overlayOpen}
+        onClose={closeConversation}
+      >
       <section
         className="conversation"
         aria-label="Переписка"
@@ -1625,7 +1603,7 @@ export default function Messenger({
       >
         {chat ? (
           <>
-            <header className="conversation-header">
+            <TGHeader className="conversation-header">
               <IconButton
                 icon={ArrowLeft}
                 label="К списку чатов"
@@ -1817,7 +1795,7 @@ export default function Messenger({
                   />
                 </button>
               )}
-            </header>
+            </TGHeader>
             {chatSearch !== null ? (
               <div className="in-chat-search">
                 <Search size={17} />
@@ -1869,9 +1847,10 @@ export default function Messenger({
               </div>
             )}
             <div className="chat-canvas">
-              <div
-                className="thread-scroll"
-                ref={threadRef}
+              <TGChatRoom
+                threadRef={threadRef}
+                chatKey={chat.id}
+                messages={allMessages}
                 onScroll={() => {
                   const e = threadRef.current;
                   if (e) {
@@ -1884,8 +1863,7 @@ export default function Messenger({
                   }
                 }}
               >
-                <div className="thread-content">
-                  {visible.length > 0 ? (
+                {(newMessages) => visible.length > 0 ? (
                     <>
                       <div className="date-divider">
                         <span />
@@ -1919,6 +1897,12 @@ export default function Messenger({
                             )}
                           <ChatMessage
                             message={m}
+                            arrive={newMessages.has(m.id) && !chatSearch}
+                            showTail={
+                              !visible[i + 1] ||
+                              visible[i + 1].senderId !== m.senderId ||
+                              new Date(visible[i + 1].createdAt).toDateString() !== new Date(m.createdAt).toDateString()
+                            }
                             person={persons.get(m.senderId)}
                             meId={data.me.id}
                             group={chat.kind === "group"}
@@ -1980,8 +1964,7 @@ export default function Messenger({
                       }
                     />
                   )}
-                </div>
-              </div>
+              </TGChatRoom>
               {showDown && (
                 <button
                   className="scroll-down"
@@ -2279,6 +2262,7 @@ export default function Messenger({
           </Empty>
         )}
       </section>
+      </TGNavigationStack>
       {modal === "new" || (modal === "edit-chat" && chat) ? (
         <ChatForm
           data={data}
@@ -2644,6 +2628,7 @@ export default function Messenger({
           data={data}
           action={act}
           active={mobileSettings}
+          mobile={mobileViewport}
           gestures={mobileViewport && !overlayOpen}
           onClose={closeSettings}
           onAdmin={() => setModal("admin")}
@@ -2669,6 +2654,7 @@ export default function Messenger({
         </div>
       )}
     </main>
+    </MotionConfig>
   );
 }
 function CircleDot() {

@@ -45,23 +45,22 @@
 }
 :root {
   color-scheme: dark;
-  /* Signal: midnight slate surfaces with mint reserved for the active path. */
-  --ink: #0e1723;
-  --rail: #0d1521;
-  --sidebar: #131e2c;
-  --surface: #1b293a;
-  --surface-2: #26374c;
-  --border: #2c3d51;
-  --border-strong: #496078;
-  --field-border: #637b96;
+  --ink: #131c21;
+  --rail: #131c21;
+  --sidebar: #131c21;
+  --surface: #1a252b;
+  --surface-2: #26353b;
+  --border: #314148;
+  --border-strong: #536972;
+  --field-border: #647d83;
   --text: #f0f6ff;
   --muted: #adbed2;
   --dim: #96abc4;
   --blue: #b5caff;
-  --accent: #a2eedc;
+  --accent: #7ce8c8;
   --accent-hover: #c0faeb;
   --accent-ink: #102822;
-  --accent-wash: #203d44;
+  --accent-wash: #223b3b;
   --green: #7de3be;
   --danger: #ffa1a7;
   --sent: #1a4244;
@@ -5660,16 +5659,8 @@ textarea::placeholder {
 }
 .chat-row.selected {
   background: var(--accent-wash);
-  border-color: color-mix(in srgb, var(--accent) 22%, transparent);
+  border-color: transparent;
   box-shadow: none;
-}
-.chat-row.selected::before {
-  content: "";
-  position: absolute;
-  inset: 15px auto 15px 0;
-  width: 3px;
-  border-radius: 0 4px 4px 0;
-  background: var(--accent);
 }
 .chat-row-head strong {
   color: var(--text);
@@ -6441,23 +6432,7 @@ textarea:-webkit-autofill {
 .message-row {
   animation: none;
 }
-.message-group:last-child > .message-row:last-child {
-  animation: message-in 0.18s var(--ease-out) both;
-}
-@keyframes message-in {
-  from {
-    opacity: 0;
-    transform: translate3d(0, 4px, 0);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
-}
 @media (prefers-reduced-motion: reduce) {
-  .message-group:last-child > .message-row:last-child {
-    animation: none;
-  }
   .call-avatar.ringing::before,
   .call-avatar.ringing::after {
     animation: none;

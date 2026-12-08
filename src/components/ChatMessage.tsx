@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type PointerEvent } from "react";
 import { createPortal } from "react-dom";
+import { motion, useTransform } from "framer-motion";
 import {
   CheckCheck,
   Check,
@@ -30,6 +31,7 @@ import { Avatar, formatDuration } from "./ui";
 import { decrypt } from "@/lib/secret";
 import { canVibrate, haptic } from "@/lib/haptics";
 import { trackTouchHold } from "@/lib/hold";
+import { TG_SPRING, useTGActionSwipe } from "./tg-ios-kit";
 // The longest one-shot WebP is 2.9s; then use the still in the thread.
 const REACTION_PLAY_MS = 3200;
 const heights = Array.from({ length: 54 }, (_, i) =>
@@ -159,6 +161,8 @@ export default function ChatMessage({
   reply,
   replyAuthor,
   showAvatar = true,
+  showTail = true,
+  arrive = false,
   read = true,
   callActive = false,
   selecting = false,
@@ -174,6 +178,8 @@ export default function ChatMessage({
   reply?: Message;
   replyAuthor?: string;
   showAvatar?: boolean;
+  showTail?: boolean;
+  arrive?: boolean;
   read?: boolean;
   callActive?: boolean;
   selecting?: boolean;
@@ -242,6 +248,20 @@ export default function ChatMessage({
     : decoded?.id === m.id
       ? decoded.text
       : "Расшифровка…";
+  const canSwipeReply = canOpenMenu && !menu && !m.pending;
+  const swipe = useTGActionSwipe({
+    enabled: canSwipeReply,
+    width: 68,
+    onRelease: (offset) => {
+      if (offset <= -48) {
+        if (canVibrate()) haptic();
+        actions.reply(m, text);
+      }
+      return 0;
+    },
+  });
+  const replyOpacity = useTransform(swipe.x, [-55, -22], [1, 0]);
+  const replyScale = useTransform(swipe.x, [-55, -22], [1, 0.75]);
   useLayoutEffect(() => {
     const dialog = menuRef.current;
     if (!menu || !dialog) return;
@@ -294,8 +314,11 @@ export default function ChatMessage({
   const rx = Object.entries(m.reactions).filter(([, ids]) => ids.length);
   const author = person?.name || "Удалённый пользователь";
   return (
-    <div
+    <motion.div
       id={"msg-" + m.id}
+      initial={arrive ? { opacity: 0, y: 16, scale: 0.97 } : false}
+      animate={{ opacity: 1, y: 0, scale: 1 }}
+      transition={TG_SPRING}
       className={`message-row ${own ? "outgoing" : "incoming"} ${m.type === "photo" ? "with-photo" : ""} ${m.type === "voice" ? "with-voice" : ""} ${selecting ? "selecting" : ""} ${selected ? "selected" : ""}`}
     >
       {selecting && (
@@ -319,8 +342,18 @@ export default function ChatMessage({
           )}
         </div>
       )}
-      <div
-        className={`bubble ${m.type} ${m.pending ? "pending" : ""}`}
+      <motion.span
+        className="tg-reply-gesture"
+        aria-hidden="true"
+        style={{ opacity: replyOpacity, scale: replyScale }}
+      >
+        <Reply size={18} />
+      </motion.span>
+      <motion.div
+        className={`bubble ${m.type}${m.pending ? " pending" : ""}${showTail ? " has-tail" : ""}`}
+        style={{ x: swipe.x }}
+        data-tg-swipe={canSwipeReply ? "message" : undefined}
+        {...swipe.handlers}
         onContextMenu={(e) => {
           e.preventDefault();
           const touch = "pointerType" in e.nativeEvent && e.nativeEvent.pointerType === "touch";
@@ -333,12 +366,17 @@ export default function ChatMessage({
           if (touch && hold) return;
           openMenu(e.button === 2 || touch ? "pointer" : "keyboard");
         }}
-        onPointerDown={beginPress}
+        onPointerDown={(event) => {
+          swipe.handlers.onPointerDown(event);
+          beginPress(event);
+        }}
       >
+        {showTail && <svg className="tg-bubble-tail" viewBox="0 0 12 12" aria-hidden="true"><path d="M12 0C11.1 6.6 8.5 9.2 1.4 10.1a.65.65 0 0 0 .1 1.3H12Z" /></svg>}
         {canOpenMenu && (
           <button
             type="button"
             className="message-action-trigger"
+            data-tg-swipe-ignore=""
             title="Реакции и действия"
             aria-label="Реакции и действия с сообщением"
             aria-haspopup="dialog"
@@ -426,7 +464,7 @@ export default function ChatMessage({
         )}
         <div className={`message-meta ${rx.length ? "has-reactions" : ""}`}>
           {rx.length > 0 && (
-            <div className="reactions">
+            <div className="reactions" data-tg-swipe-ignore="">
               {rx.map(([emoji, ids]) => {
                 const item = getReaction(emoji);
                 const reacted = ids.includes(meId);
@@ -582,7 +620,7 @@ export default function ChatMessage({
             </dialog>,
             document.body,
           )}
-      </div>
-    </div>
+      </motion.div>
+    </motion.div>
   );
 }
