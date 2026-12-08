@@ -202,6 +202,19 @@ export const calls = pgTable("tract_calls", {
     .defaultNow(),
   duration: integer("duration").notNull().default(0),
 });
+// One-time 6-character codes that move a browser session into the installed
+// iOS home-screen app (Safari and the PWA have separate cookie jars).
+export const loginHandoffs = pgTable("tract_login_handoffs", {
+  code: text("code").primaryKey(), // sha256 of the code, never the code itself
+  userId: text("user_id")
+    .notNull()
+    .references(() => users.id, { onDelete: "cascade" }),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true })
+    .notNull()
+    .defaultNow(),
+});
+
 export const rateLimits = pgTable("tract_rate_limits", {
   key: text("key").primaryKey(),
   count: integer("count").notNull().default(1),

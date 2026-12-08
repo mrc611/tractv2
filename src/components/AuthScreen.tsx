@@ -1,17 +1,22 @@
 "use client";
 
+import { withBase } from "@/lib/base";
 import { useEffect, useState } from "react";
 import {
   ArrowRight,
+  KeyRound,
   Check,
   LoaderCircle,
   LockKeyhole,
   ShieldCheck,
 } from "lucide-react";
 import { api } from "@/lib/types";
+import { markAppReady } from "./Splash";
 import { startPwa } from "@/lib/pwa";
+import { useKeyboard } from "@/lib/keyboard";
 import { Brand, FormError } from "./ui";
 import { PhoneInput } from "./PhoneInput";
+import { isStandalone } from "./InstallGuide";
 
 export function AuthScreen({
   sessionExpired = false,
@@ -27,6 +32,21 @@ export function AuthScreen({
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  // Installed iOS app has its own cookie jar: allow signing in with the
+  // one-time code shown by the install guide in Safari.
+  const [standalone, setStandalone] = useState(false);
+  const [codeMode, setCodeMode] = useState(false);
+  const [handoff, setHandoff] = useState("");
+  useKeyboard();
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setStandalone(isStandalone());
+      if (new URLSearchParams(window.location.search).get("handoff") === "1")
+        setCodeMode(true);
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, []);
 
   useEffect(() => {
     try {
@@ -34,6 +54,7 @@ export function AuthScreen({
       // the HttpOnly server session, never by a stale browser-storage marker.
       localStorage.removeItem("tract-signed-out");
     } catch {}
+    markAppReady();
     if ("serviceWorker" in navigator) startPwa(build);
     const token =
       new URLSearchParams(window.location.search).get("invite") || "";
@@ -52,13 +73,15 @@ export function AuthScreen({
     setError("");
     try {
       const wasRegistration = registration;
-      await api(wasRegistration ? "register" : "login", {
-        name,
-        phone,
-        password,
-        ...(wasRegistration && invite ? { invite } : {}),
-      });
-      const session = await fetch("/api/tract", {
+      if (codeMode) await api("handoff-login", { code: handoff });
+      else
+        await api(wasRegistration ? "register" : "login", {
+          name,
+          phone,
+          password,
+          ...(wasRegistration && invite ? { invite } : {}),
+        });
+      const session = await fetch(withBase("/api/tract"), {
         cache: "no-store",
         credentials: "same-origin",
       });
@@ -97,6 +120,45 @@ export function AuthScreen({
             <ShieldCheck size={15} /> Сеанс завершён. Войдите снова.
           </p>
         )}
+        {codeMode ? (
+          <form className="auth-form" onSubmit={submit}>
+            <p className="auth-code-note">
+              Откройте Tract в Safari, где вы уже вошли, — код показан в
+              инструкции по установке (или на странице /ios).
+            </p>
+            <label className="auth-field">
+              Код из Safari
+              <input
+                name="handoff"
+                className="auth-code-input"
+                autoComplete="one-time-code"
+                autoCapitalize="characters"
+                autoCorrect="off"
+                spellCheck={false}
+                placeholder="XXXXXX"
+                required
+                minLength={6}
+                maxLength={6}
+                value={handoff}
+                onChange={(event) =>
+                  setHandoff(
+                    event.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ""),
+                  )
+                }
+              />
+            </label>
+            <FormError error={error} />
+            <button className="auth-submit" type="submit" disabled={busy}>
+              {busy ? (
+                <LoaderCircle className="spin" size={18} />
+              ) : (
+                <KeyRound size={17} />
+              )}
+              Войти по коду
+              <ArrowRight size={17} />
+            </button>
+          </form>
+        ) : (
         <form className="auth-form" onSubmit={submit}>
           {registration && (
             <label className="auth-field">
@@ -153,6 +215,25 @@ export function AuthScreen({
             <ArrowRight size={17} />
           </button>
         </form>
+        )}
+        {(standalone || codeMode) && !registration && (
+          <button
+            className="auth-switch"
+            type="button"
+            onClick={() => {
+              setCodeMode(!codeMode);
+              setError("");
+            }}
+          >
+            {codeMode ? (
+              <strong>Войти по номеру и паролю</strong>
+            ) : (
+              <>
+                Уже вошли в Safari? <strong>Войти с кодом из Safari</strong>
+              </>
+            )}
+          </button>
+        )}
         {invite ? (
           <button
             className="auth-switch"

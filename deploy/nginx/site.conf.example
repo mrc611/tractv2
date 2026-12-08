@@ -1,0 +1,96 @@
+# Disguised deployment: everything on one name (example.com) and one port (443).
+#
+#   https://example.com/                 -> ordinary cover site (static)
+#   https://example.com/<TRACT_BASE_PATH> -> Tract (Next.js on 127.0.0.1:3000)
+#   TLS on :443 without HTTP ALPN   -> coturn TURN-over-TLS (127.0.0.1:5349)
+#
+# Observers see only "example.com" (DNS, SNI, CT logs with a *.example.com wildcard
+# cert) and TLS on 443. The URL path is encrypted, so the sub-path is not
+# visible to the ISP.
+#
+# Install: include the `stream {}` part from nginx.conf top level (outside
+# `http {}`), and the `server {}` blocks inside `http {}`. Requires nginx
+# built with ngx_stream_ssl_preread_module (stock Debian/Ubuntu nginx has it).
+# Replace /<secret> below with your TRACT_BASE_PATH.
+
+# ---------------------------------------------------------------- stream {}
+# stream {
+#     # Browsers send ALPN (h2/http/1.1) for HTTPS; WebRTC TURN-TLS sends none.
+#     map $ssl_preread_alpn_protocols $tract_upstream {
+#         ""      127.0.0.1:5350;   # -> coturn (turns:example.com:443?transport=tcp)
+#         default 127.0.0.1:8443;   # -> nginx https below
+#     }
+#     server {
+#         listen 443;
+#         listen [::]:443;
+#         ssl_preread on;
+#         proxy_pass $tract_upstream;
+#         proxy_protocol on;          # keeps real client IPs
+#         proxy_connect_timeout 5s;
+#     }
+#     # coturn does not speak PROXY protocol: strip it here.
+#     server {
+#         listen 127.0.0.1:5350 proxy_protocol;
+#         proxy_pass 127.0.0.1:5349;
+#         proxy_timeout 1h;
+#     }
+# }
+
+# ------------------------------------------------------------------ http {}
+server {
+    listen 80;
+    listen [::]:80;
+    server_name example.com *.example.com;
+    return 301 https://example.com$request_uri;
+}
+
+server {
+    # Reached only through the stream mux above.
+    listen 127.0.0.1:8443 ssl proxy_protocol;
+    set_real_ip_from 127.0.0.1;
+    real_ip_header proxy_protocol;
+    http2 on;
+    server_name example.com;
+
+    # Wildcard cert (Let's Encrypt DNS-01): CT logs show only *.example.com.
+    ssl_certificate     /etc/letsencrypt/live/example.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/example.com/privkey.pem;
+    ssl_protocols TLSv1.2 TLSv1.3;
+
+    # Do not advertise software or versions.
+    server_tokens off;
+
+    # Cover site at the root.
+    root /var/www/example.com;
+    index index.html;
+    location / {
+        try_files $uri $uri/ =404;
+    }
+
+    # Tract under its secret sub-path.
+    location /<secret> {
+        proxy_pass http://127.0.0.1:3000;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+        # Server-sent events (/api/events) must not be buffered.
+        proxy_buffering off;
+        proxy_read_timeout 1h;
+        client_max_body_size 50m;
+    }
+}
+
+# Any other *.example.com name gets the same cover site, so enumerating
+# subdomains (wildcard DNS) reveals nothing.
+server {
+    listen 127.0.0.1:8443 ssl proxy_protocol default_server;
+    http2 on;
+    server_name _;
+    ssl_certificate     /etc/letsencrypt/live/example.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/example.com/privkey.pem;
+    server_tokens off;
+    return 301 https://example.com/;
+}

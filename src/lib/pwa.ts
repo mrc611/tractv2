@@ -1,7 +1,8 @@
+import { withBase } from "@/lib/base";
 const CHECK_INTERVAL = 30 * 60 * 1000;
 
 type PwaWindow = Window & { __tractPwaStarted?: boolean };
-type VersionResponse = { build?: string };
+type VersionResponse = { build?: string; version?: string };
 
 function hardenTouch() {
   // The interface behaves like a native messenger: long-press and double-tap
@@ -36,8 +37,7 @@ function hardenTouch() {
     try {
       const audio = new AudioContext();
       void audio.resume().catch(() => {});
-      (window as Window & { __tractAudio?: AudioContext }).__tractAudio =
-        audio;
+      (window as Window & { __tractAudio?: AudioContext }).__tractAudio = audio;
     } catch {
       /* Audio is unavailable; calls fall back to vibration. */
     }
@@ -48,6 +48,15 @@ function hardenTouch() {
   window.addEventListener("keydown", unlock);
 }
 
+export function isInstalledPwa() {
+  if (typeof window === "undefined") return false;
+  return (
+    (typeof window.matchMedia === "function" &&
+      window.matchMedia("(display-mode: standalone)").matches) ||
+    (navigator as Navigator & { standalone?: boolean }).standalone === true
+  );
+}
+
 export function startPwa(build: string) {
   if (typeof window === "undefined") return;
   const root = window as PwaWindow;
@@ -56,6 +65,7 @@ export function startPwa(build: string) {
   hardenTouch();
   if (!("serviceWorker" in navigator)) return;
 
+  const installed = isInstalledPwa();
   let knownBuild = build,
     registration: ServiceWorkerRegistration | undefined,
     controlled = Boolean(navigator.serviceWorker.controller),
@@ -72,12 +82,17 @@ export function startPwa(build: string) {
       pending = true;
       return;
     }
+    // Installed PWAs get the persistent "Обновить" banner instead of a
+    // surprise reload; the user decides when to restart the app.
+    if (installed) return;
     reloadNow();
   };
   const checkVersion = async () => {
     if (reloading || !navigator.onLine) return;
     try {
-      const response = await fetch("/api/version", { cache: "no-store" });
+      const response = await fetch(withBase("/api/version"), {
+        cache: "no-store",
+      });
       if (!response.ok) return;
       const latest = ((await response.json()) as VersionResponse).build || "";
       if (!latest) return;
@@ -93,7 +108,10 @@ export function startPwa(build: string) {
   };
 
   void navigator.serviceWorker
-    .register("/sw.js", { scope: "/", updateViaCache: "none" })
+    .register(withBase("/sw.js"), {
+      scope: withBase("/"),
+      updateViaCache: "none",
+    })
     .then((reg) => {
       registration = reg;
       checkWorker();
@@ -108,6 +126,7 @@ export function startPwa(build: string) {
       controlled = true;
       return;
     }
+    if (installed) return;
     applyUpdate();
   });
 
@@ -127,4 +146,74 @@ export function startPwa(build: string) {
     pending = false;
     reloadNow();
   });
+}
+
+/**
+ * Force a fresh app shell without touching the account session.
+ *
+ * Cache Storage is the only thing cleared: the session cookie, localStorage,
+ * IndexedDB and the device-only secret chats stay intact. The media cache is
+ * deliberately preserved because the server deletes delivered attachments and
+ * the phone is the only remaining copy.
+ */
+export async function forcePwaUpdate(): Promise<
+  "reload" | "offline" | "unsupported"
+> {
+  if (typeof window === "undefined") return "unsupported";
+  if (!navigator.onLine) return "offline";
+  if (!("serviceWorker" in navigator) || !("caches" in window))
+    return "unsupported";
+
+  // Confirm the network is really usable before deleting the offline shell.
+  try {
+    const response = await fetch(withBase("/api/version"), {
+      cache: "no-store",
+    });
+    if (!response.ok) return "offline";
+  } catch {
+    return "offline";
+  }
+
+  try {
+    const keys = await caches.keys();
+    await Promise.all(
+      keys
+        .filter((key) => key.startsWith("tract-shell-"))
+        .map(async (key) => {
+          const cache = await caches.open(key);
+          const requests = await cache.keys();
+          // Drop stale build files, but keep offline.html and the icons so
+          // the offline screen still works if the next launch has no network.
+          await Promise.all(
+            requests
+              .filter((request) =>
+                new URL(request.url).pathname.includes("/_next/static/"),
+              )
+              .map((request) => cache.delete(request)),
+          );
+        }),
+    );
+  } catch {
+    /* Cache Storage can be unavailable in private mode. */
+  }
+
+  try {
+    const registration = await navigator.serviceWorker.getRegistration();
+    if (registration) {
+      await registration.update();
+      if (registration.waiting)
+        registration.waiting.postMessage({ type: "SKIP_WAITING" });
+    } else {
+      await navigator.serviceWorker.register(withBase("/sw.js"), {
+        scope: withBase("/"),
+        updateViaCache: "none",
+      });
+    }
+  } catch {
+    /* The reload below still fetches the latest HTML and assets. */
+  }
+
+  // Give the waiting worker a moment to activate, then reload in place.
+  window.setTimeout(() => window.location.reload(), 180);
+  return "reload";
 }

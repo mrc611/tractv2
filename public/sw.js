@@ -1,16 +1,17 @@
 // Cache static assets only: never persist authenticated HTML, private APIs or message attachments.
-const CACHE = "tract-shell-v11";
+// The app may be served under a sub-path (TRACT_BASE_PATH); the worker scope
+// is that path, so derive it here instead of hard-coding "/".
+const BASE = new URL(self.registration.scope).pathname.replace(/\/$/, "");
+const p = (path) => BASE + path;
+const CACHE = "tract-shell-v12";
 const PUBLIC_ASSETS = [
-  "/offline.html",
-  "/icon-v2.svg",
-  "/icon-192-v2.png",
-  "/icon-512-v2.png",
-  "/icon-maskable-v2.png",
-  "/apple-touch-icon-v2.png",
-  "/fonts/inter-regular.woff2",
-  "/fonts/inter-medium.woff2",
-  "/fonts/inter-semibold.woff2",
-  "/fonts/inter-bold.woff2",
+  p("/offline.html"),
+  p("/icon-v3.svg"),
+  p("/icon-192-v3.png"),
+  p("/icon-192-v2.png"),
+  p("/icon-512-v2.png"),
+  p("/icon-maskable-v2.png"),
+  p("/apple-touch-icon-v2.png"),
 ];
 
 self.addEventListener("install", (event) => {
@@ -30,6 +31,45 @@ self.addEventListener("install", (event) => {
       await self.skipWaiting();
     })(),
   );
+});
+
+// App icon badge. The page sends the real unread total; pushes that arrive
+// while no page is open increment a counter persisted in Cache Storage
+// (worker globals do not survive between events).
+const BADGE_CACHE = "tract-badge-v1";
+const BADGE_KEY = p("/__badge");
+const canBadge = () =>
+  !!(self.registration && self.navigator && "setAppBadge" in self.navigator);
+const readBadge = async () => {
+  try {
+    const cache = await caches.open(BADGE_CACHE);
+    const res = await cache.match(BADGE_KEY);
+    const n = res ? parseInt(await res.text(), 10) : 0;
+    return n > 0 ? n : 0;
+  } catch (e) {
+    return 0;
+  }
+};
+const writeBadge = async (count) => {
+  try {
+    const cache = await caches.open(BADGE_CACHE);
+    await cache.put(BADGE_KEY, new Response(String(count)));
+  } catch (e) {}
+};
+const applyBadge = async (count) => {
+  if (!canBadge()) return;
+  try {
+    if (count > 0) await self.navigator.setAppBadge(count);
+    else await self.navigator.clearAppBadge();
+  } catch (e) {}
+};
+
+self.addEventListener("message", (event) => {
+  if (event.data && event.data.type === "SKIP_WAITING") self.skipWaiting();
+  if (event.data && event.data.type === "badge") {
+    const count = Math.max(0, Number(event.data.count) || 0);
+    event.waitUntil(writeBadge(count));
+  }
 });
 
 self.addEventListener("activate", (event) => {
@@ -58,7 +98,7 @@ self.addEventListener("fetch", (event) => {
   if (request.mode === "navigate") {
     event.respondWith(
       fetch(request).catch(async () => {
-        const offline = await caches.match("/offline.html");
+        const offline = await caches.match(p("/offline.html"));
         return (
           offline ||
           new Response(
@@ -79,7 +119,7 @@ self.addEventListener("fetch", (event) => {
 
   // Media lives on the device after the first download. The server only
   // relays it until every chat member has a copy.
-  if (url.pathname.startsWith("/api/media/")) {
+  if (url.pathname.startsWith(p("/api/media/"))) {
     event.respondWith(
       (async () => {
         const cache = await caches.open("tract-media-v1");
@@ -99,11 +139,11 @@ self.addEventListener("fetch", (event) => {
     );
     return;
   }
-  if (url.pathname.startsWith("/api/") || url.pathname.includes("_rsc")) return;
+  if (url.pathname.startsWith(p("/api/")) || url.pathname.includes("_rsc")) return;
   if (
-    url.pathname.startsWith("/_next/static/") ||
-    url.pathname.startsWith("/fonts/") ||
-    url.pathname === "/offline.html" ||
+    url.pathname.startsWith(p("/_next/static/")) ||
+    url.pathname.startsWith(p("/fonts/")) ||
+    url.pathname === p("/offline.html") ||
     /\.(svg|png|webmanifest)$/.test(url.pathname)
   ) {
     event.respondWith(
@@ -125,6 +165,40 @@ self.addEventListener("fetch", (event) => {
   }
 });
 
+function isApplePush() {
+  return self.registration.pushManager
+    .getSubscription()
+    .then((sub) => Boolean(sub && /\.push\.apple\.com$/.test(new URL(sub.endpoint).hostname)))
+    .catch(() => false);
+}
+
+// Browsers may rotate the endpoint (Chrome, Firefox). Re-subscribe with the
+// same server key and tell the server, so pushes keep arriving without the
+// user opening the app. iOS does not fire this; the page re-checks on launch.
+self.addEventListener("pushsubscriptionchange", (event) => {
+  const old = event.oldSubscription;
+  const key = old && old.options ? old.options.applicationServerKey : null;
+  event.waitUntil(
+    (async () => {
+      const sub =
+        event.newSubscription ||
+        (key
+          ? await self.registration.pushManager.subscribe({
+              userVisibleOnly: true,
+              applicationServerKey: key,
+            })
+          : null);
+      if (!sub) return;
+      await fetch(p("/api/tract"), {
+        method: "POST",
+        credentials: "include",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ action: "push-subscribe", subscription: sub.toJSON() }),
+      });
+    })().catch(() => {}),
+  );
+});
+
 self.addEventListener("push", (event) => {
   let message = { title: "Tract", body: "Новое сообщение" };
   try {
@@ -133,13 +207,37 @@ self.addEventListener("push", (event) => {
   const isCall = message.kind === "call";
   event.waitUntil(
     (async () => {
+      if (!isCall) {
+        // Prefer a server-sent total; otherwise count pushes since the page
+        // last reported the real number.
+        const count =
+          typeof message.unread === "number" && message.unread >= 0
+            ? message.unread
+            : (await readBadge()) + 1;
+        await writeBadge(count);
+        await applyBadge(count);
+      }
       const clientsList = await clients.matchAll({ type: "window" });
-      if (clientsList.some((client) => client.visibilityState === "visible"))
+      if (clientsList.some((client) => client.visibilityState === "visible")) {
+        // The open app already shows the message. Safari, however, revokes
+        // the push subscription after a few pushes that show nothing, so on
+        // Apple endpoints a notification is posted and removed at once.
+        if (!(await isApplePush()) || isCall) return;
+        const tag = "tract-visible-" + Date.now();
+        await self.registration.showNotification(message.title, {
+          body: message.body,
+          tag: tag,
+          silent: true,
+          icon: p("/icon-192-v3.png"),
+        });
+        const shown = await self.registration.getNotifications({ tag: tag });
+        shown.forEach((n) => n.close());
         return;
+      }
       const options = {
         body: message.body,
-        icon: "/icon-192-v2.png",
-        badge: "/icon-192-v2.png",
+        icon: p("/icon-192-v3.png"),
+        badge: p("/icon-192-v2.png"),
         tag: isCall ? "tract-call" : message.chatId || "tract",
         renotify: true,
         data: {
@@ -170,7 +268,7 @@ self.addEventListener("notificationclick", (event) => {
   // WebRTC, the microphone and the answer all live in a window.
   if (event.action === "decline" && callId) {
     event.waitUntil(
-      fetch("/api/tract", {
+      fetch(p("/api/tract"), {
         method: "POST",
         credentials: "include",
         headers: { "content-type": "application/json" },
@@ -180,16 +278,17 @@ self.addEventListener("notificationclick", (event) => {
     return;
   }
   const path = callId
-    ? "/?call=" + encodeURIComponent(callId)
+    ? p("/?call=") + encodeURIComponent(callId)
     : data.chatId
-      ? "/?chat=" + encodeURIComponent(data.chatId)
-      : "/";
+      ? p("/?chat=") + encodeURIComponent(data.chatId)
+      : p("/");
   event.waitUntil(
     clients
       .matchAll({ type: "window", includeUncontrolled: true })
       .then(async (open) => {
         const current = open.find(
-          (client) => new URL(client.url).origin === location.origin,
+          (client) => new URL(client.url).origin === location.origin &&
+            new URL(client.url).pathname.startsWith(BASE + "/"),
         );
         if (current) {
           await current.focus();

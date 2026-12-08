@@ -1,3 +1,4 @@
+import { withBase } from "@/lib/base";
 export type Person = {
   id: string;
   name: string;
@@ -98,7 +99,7 @@ export async function api<T = Record<string, any>>(
   action: string,
   payload: Record<string, unknown> = {},
 ): Promise<T> {
-  const response = await fetch("/api/tract", {
+  const response = await fetch(withBase("/api/tract"), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ action, ...payload }),

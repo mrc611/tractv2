@@ -1,13 +1,14 @@
 import type { MetadataRoute } from "next";
+import { withBase } from "@/lib/base";
 export default function manifest(): MetadataRoute.Manifest {
   return {
-    id: "/",
+    id: withBase("/"),
     name: "Tract Messenger",
     short_name: "Tract",
     description: "Общение, которое всегда с вами",
     lang: "ru",
-    start_url: "/",
-    scope: "/",
+    start_url: withBase("/"),
+    scope: withBase("/"),
     display: "standalone",
     orientation: "any",
     background_color: "#11171e",
@@ -15,19 +16,19 @@ export default function manifest(): MetadataRoute.Manifest {
     categories: ["social", "communication", "productivity"],
     icons: [
       {
-        src: "/icon-192-v2.png",
+        src: withBase("/icon-192-v3.png"),
         sizes: "192x192",
         type: "image/png",
         purpose: "any",
       },
       {
-        src: "/icon-512-v2.png",
+        src: withBase("/icon-512-v3.png"),
         sizes: "512x512",
         type: "image/png",
         purpose: "any",
       },
       {
-        src: "/icon-maskable-v2.png",
+        src: withBase("/icon-maskable-v2.png"),
         sizes: "512x512",
         type: "image/png",
         purpose: "maskable",
@@ -36,13 +37,13 @@ export default function manifest(): MetadataRoute.Manifest {
     shortcuts: [
       {
         name: "Сообщения",
-        url: "/?view=chats",
-        icons: [{ src: "/icon-192-v2.png", sizes: "192x192" }],
+        url: withBase("/?view=chats"),
+        icons: [{ src: withBase("/icon-192-v3.png"), sizes: "192x192" }],
       },
       {
         name: "Избранное",
-        url: "/?view=saved",
-        icons: [{ src: "/icon-192-v2.png", sizes: "192x192" }],
+        url: withBase("/?view=saved"),
+        icons: [{ src: withBase("/icon-192-v3.png"), sizes: "192x192" }],
       },
     ],
   };

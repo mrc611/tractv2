@@ -1,4 +1,5 @@
 "use client";
+import { withBase } from "@/lib/base";
 import {
   useCallback,
   useEffect,
@@ -79,6 +80,7 @@ import {
 } from "@/lib/secret-store";
 import { startPwa } from "@/lib/pwa";
 import { ensurePush } from "@/lib/push-client";
+import { syncAppBadge } from "@/lib/badge";
 import { MobileTabs, type MobileTab } from "./MobileTabs";
 import { MobileSettings } from "./MobileSettings";
 import { useScreenHistory } from "@/lib/nav";
@@ -96,6 +98,9 @@ import ChatMessage, { type MessageActions } from "./ChatMessage";
 import { ChatForm, ChatInfo } from "./ChatForms";
 import { Admin } from "./Admin";
 import { CallDialog, type CallTarget } from "./CallDialog";
+import { haptic } from "@/lib/haptics";
+import { markAppReady } from "./Splash";
+import { useKeyboard } from "@/lib/keyboard";
 
 type Attachment = {
   type: "photo" | "file" | "voice";
@@ -157,9 +162,11 @@ const readQueue = (uid: string): Record<string, unknown>[] => {
 export default function Messenger({
   initial,
   build,
+  version,
 }: {
   initial: Snapshot;
   build: string;
+  version: string;
 }) {
   const [data, setData] = useState(() => {
       // Server-rendered and first client render must match: local secret chats
@@ -252,6 +259,12 @@ export default function Messenger({
   useScreenHistory(Boolean(mobileChat), () => setMobileChat(false));
   useScreenHistory(Boolean(mobileSettings), () => setMobileSettings(false));
   useScreenHistory(Boolean(callTarget), () => setCallTarget(null));
+  // Keep the newest message in view while the keyboard resizes the thread.
+  useKeyboard(() => {
+    const element = threadRef.current;
+    if (element && nearBottom.current)
+      element.scrollTop = element.scrollHeight;
+  });
   useEffect(() => {
     dataRef.current = data;
   }, [data]);
@@ -306,9 +319,9 @@ export default function Messenger({
   }, []);
   const sync = useCallback(async () => {
     const ticket = ++syncSeq.current;
-    const r = await fetch("/api/tract", { cache: "no-store" });
+    const r = await fetch(withBase("/api/tract"), { cache: "no-store" });
     if (r.status === 401) {
-      window.location.replace("/?session=expired");
+      window.location.replace(withBase("/?session=expired"));
       throw new Error("Сессия завершена");
     }
     if (!r.ok) throw new Error("Сервер временно недоступен");
@@ -337,7 +350,7 @@ export default function Messenger({
               body: last.encrypted
                 ? "Новое секретное сообщение"
                 : preview(last).slice(0, 100),
-              icon: "/icon-192-v2.png",
+              icon: withBase("/icon-192-v3.png"),
               tag: last.chatId,
               data: { chatId: last.chatId },
             }),
@@ -345,7 +358,7 @@ export default function Messenger({
           .catch(() => {});
       }
       if (s.me.preferences.sounds) {
-        navigator.vibrate?.(70);
+        haptic(70);
         try {
           const a = new AudioContext(),
             osc = a.createOscillator(),
@@ -367,6 +380,10 @@ export default function Messenger({
     receive(s);
     return s;
   }, [receive]);
+  useEffect(() => {
+    // Chats are server-rendered, so the first frame is already usable.
+    requestAnimationFrame(() => markAppReady());
+  }, []);
   useEffect(() => {
     if (!ready) return;
     let alive = true;
@@ -879,7 +896,7 @@ export default function Messenger({
       reload: number | undefined;
     const connect = () => {
       source?.close();
-      source = new EventSource("/api/events");
+      source = new EventSource(withBase("/api/events"));
       source.addEventListener("sync", () => {
         window.clearTimeout(reload);
         reload = window.setTimeout(() => {
@@ -895,11 +912,20 @@ export default function Messenger({
     };
     document.addEventListener("visibilitychange", wake);
     window.addEventListener("online", wake);
+    // iOS restores a frozen PWA from the back-forward cache without a
+    // visibilitychange; its EventSource is dead by then.
+    const restored = (e: PageTransitionEvent) => {
+      if (!e.persisted) return;
+      connect();
+      void sync().catch(() => setConnected(false));
+    };
+    window.addEventListener("pageshow", restored);
     return () => {
       source?.close();
       window.clearTimeout(reload);
       document.removeEventListener("visibilitychange", wake);
       window.removeEventListener("online", wake);
+      window.removeEventListener("pageshow", restored);
     };
   }, [ready, sync]);
   useEffect(() => {
@@ -922,6 +948,17 @@ export default function Messenger({
   useEffect(() => {
     if (!ready || data.me.preferences.notifications === false) return;
     void ensurePush().catch(() => {});
+    // iOS can silently drop a subscription while the app sleeps and never
+    // fires pushsubscriptionchange; re-check on return, at most every 10 min.
+    let last = Date.now();
+    const recheck = () => {
+      if (document.visibilityState !== "visible") return;
+      if (Date.now() - last < 10 * 60_000) return;
+      last = Date.now();
+      void ensurePush().catch(() => {});
+    };
+    document.addEventListener("visibilitychange", recheck);
+    return () => document.removeEventListener("visibilitychange", recheck);
   }, [ready, data.me.preferences.notifications]);
   const chat = data.chats.find((c) => c.id === activeId);
   const activeChatId = chat?.id;
@@ -995,6 +1032,21 @@ export default function Messenger({
         .catch(() => {});
     }
   }, [activeChatId, activeChatKind, unreadCount, ready, connected, data.me.id]);
+  const unreadTotal = data.chats.reduce(
+    (count, c) => count + (c.kind === "saved" ? 0 : c.unread || 0),
+    0,
+  );
+  useEffect(() => {
+    if (!ready) return;
+    syncAppBadge(unreadTotal);
+    // Pushes received while hidden bump the worker's estimate; returning to
+    // the app must correct it even when the real total did not change.
+    const onVisible = () => {
+      if (document.visibilityState === "visible") syncAppBadge(unreadTotal);
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => document.removeEventListener("visibilitychange", onVisible);
+  }, [ready, unreadTotal]);
   useEffect(() => {
     if (callTarget || !ready) return;
     const wanted = pendingCall.current;
@@ -1794,6 +1846,8 @@ export default function Messenger({
             onAdmin={() => {}}
             notify={notify}
             install={install}
+            build={build}
+            version={version}
             animateIn={false}
             onLogout={() => {}}
           />
@@ -2826,6 +2880,8 @@ export default function Messenger({
           onAdmin={() => setModal("admin")}
           notify={notify}
           install={install}
+          build={build}
+          version={version}
           onTabSwipe={goTab}
           animateIn={settingsSlide}
           onLogout={() => void logoutNow()}

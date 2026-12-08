@@ -11,3 +11,14 @@ export async function buildId() {
     return "";
   }
 }
+
+export async function appVersion() {
+  try {
+    const pkg = JSON.parse(
+      await readFile(join(process.cwd(), "package.json"), "utf8"),
+    ) as { version?: string };
+    return process.env.APP_VERSION || pkg.version || "1.0.0";
+  } catch {
+    return "1.0.0";
+  }
+}

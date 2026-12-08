@@ -26,6 +26,9 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+      args:
+        TRACT_BASE_PATH: ${TRACT_BASE_PATH:-}
+        APP_VERSION: ${APP_VERSION:-}
     image: tract-messenger:latest
     restart: unless-stopped
     init: true
@@ -39,6 +42,7 @@ services:
       PORT: 3000
       DATABASE_URL: postgresql://${POSTGRES_USER:-tract}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-tract}
       TRACT_WORKSPACE_ID: ${TRACT_WORKSPACE_ID:-tract-main}
+      TRACT_BASE_PATH: ${TRACT_BASE_PATH:-}
       TRUST_PROXY: ${TRUST_PROXY:-false}
       SESSION_COOKIE_SAMESITE: ${SESSION_COOKIE_SAMESITE:-lax}
       SESSION_COOKIE_PARTITIONED: ${SESSION_COOKIE_PARTITIONED:-false}
@@ -58,7 +62,7 @@ services:
         - CMD
         - node
         - -e
-        - fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))
+        - fetch('http://127.0.0.1:3000'+(process.env.TRACT_BASE_PATH||'')+'/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))
       interval: 20s
       timeout: 5s
       retries: 5
@@ -81,20 +85,29 @@ services:
     network_mode: host
     entrypoint: ["/bin/sh", "-c"]
     environment:
-      TURN_REALM: ${TURN_REALM:-tract}
+      TURN_REALM: ${TURN_REALM:-turn}
       TURN_USERNAME: ${TURN_USERNAME:-tract}
       TURN_CREDENTIAL: ${TURN_CREDENTIAL:?Set TURN_CREDENTIAL in .env}
       TURN_PORT: ${TURN_PORT:-3478}
       TURN_MIN_PORT: ${TURN_MIN_PORT:-49160}
       TURN_MAX_PORT: ${TURN_MAX_PORT:-49200}
       TURN_EXTERNAL_IP: ${TURN_EXTERNAL_IP:-}
+      # TURN over TLS (turns:). Set both to enable; nginx on :443 forwards
+      # non-HTTP TLS here (see deploy/nginx), so calls look like plain HTTPS.
+      TURN_TLS_PORT: ${TURN_TLS_PORT:-5349}
+      TURN_TLS_CERT: ${TURN_TLS_CERT:-}
+      TURN_TLS_KEY: ${TURN_TLS_KEY:-}
+    volumes:
+      - ${TURN_TLS_DIR:-./deploy/empty}:/etc/turn-tls:ro
     command:
       - >
         exec turnserver -n --log-file=stdout --lt-cred-mech --fingerprint
         --realm="$$TURN_REALM" --user="$$TURN_USERNAME:$$TURN_CREDENTIAL"
         --listening-port="$$TURN_PORT"
         --min-port="$$TURN_MIN_PORT" --max-port="$$TURN_MAX_PORT"
-        --no-tls --no-dtls --no-cli --no-multicast-peers --stale-nonce=600
+        --no-cli --no-software-attribute
+        $${TURN_TLS_CERT:+--tls-listening-port=$$TURN_TLS_PORT --cert=/etc/turn-tls/$$TURN_TLS_CERT --pkey=/etc/turn-tls/$$TURN_TLS_KEY --no-tlsv1 --no-tlsv1_1}
+        $$([ -n "$$TURN_TLS_CERT" ] || echo --no-tls) --no-multicast-peers --stale-nonce=600
         --total-quota=100
         $${TURN_EXTERNAL_IP:+--external-ip=$$TURN_EXTERNAL_IP}
     security_opt:

@@ -8,6 +8,9 @@ FROM dependencies AS builder
 WORKDIR /app
 COPY . .
 ENV NEXT_TELEMETRY_DISABLED=1
+# Optional sub-path, e.g. "/<secret>" (inlined into the client bundle at build).
+ARG TRACT_BASE_PATH=""
+ENV TRACT_BASE_PATH=$TRACT_BASE_PATH
 # Next.js imports route modules during the build, so the DATABASE_URL check in
 # src/db/index.ts must pass. The real URL is injected by compose at runtime.
 RUN DATABASE_URL="postgresql://build:build@127.0.0.1:5432/build" npm run build
@@ -21,10 +24,12 @@ RUN npm install --global --no-audit --no-fund drizzle-kit@0.31.11 \
  && npm cache clean --force
 
 FROM node:22-bookworm-slim AS runner
+ARG APP_VERSION=""
 ENV NODE_ENV=production \
     NEXT_TELEMETRY_DISABLED=1 \
     HOSTNAME=0.0.0.0 \
-    PORT=3000
+    PORT=3000 \
+    APP_VERSION=$APP_VERSION
 WORKDIR /app
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates ffmpeg \
  && rm -rf /var/lib/apt/lists/* \

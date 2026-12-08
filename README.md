@@ -77,9 +77,16 @@ docker compose exec -T db sh -c 'pg_dump -U "$POSTGRES_USER" "$POSTGRES_DB"' > t
 
 # Обновить образ после сохранения backup
 git pull
-docker compose up -d --build
+./scripts/deploy.sh
 docker compose logs -f --tail=100 app
 ```
+
+`scripts/deploy.sh` вычисляет версию из ближайшего git-тега или из количества
+коммитов и короткого SHA, передаёт её в образ как `APP_VERSION`, проверяет
+Compose и запускает `up -d --wait`. Эта версия видна в настройках и в плашке
+обновления; build ID меняется на каждой сборке. Если тегов нет, версия растёт
+как `1.0.0+build.<число коммитов>.g<sha>`; с тегом `v1.2.3` — как
+`1.2.3`/`1.2.3-<коммитов>-g<sha>`.
 
 Храните SQL-backup вне самой VM (например, в PBS/NAS) и периодически проверяйте восстановление **в отдельный тестовый volume**. Не используйте `docker compose down -v`, пока намеренно не хотите безвозвратно удалить PostgreSQL вместе с учетными записями и переписками. Папку `/var/lib/docker/volumes/tract-postgres/_data` не удаляйте вручную.
 
@@ -165,6 +172,19 @@ fetch("/api/tract", {
 В `iceServers` должен быть объект с вашими `turn:` URL и логином. Значения читаются при старте контейнера, поэтому после правки `.env` выполните `docker compose up -d app`.
 
 TLS (`turns:` на порту 5349) выключен флагами `--no-tls --no-dtls`: медиа и так шифруется DTLS-SRTP, а для TURNS нужен валидный сертификат. Если он есть, уберите флаги, смонтируйте сертификат в контейнер и добавьте `turns:` в `TURN_URLS`.
+
+### Скрытое размещение (без отдельного поддомена)
+
+Чтобы ни DNS, ни SNI, ни публичные логи сертификатов не выдавали сервис:
+
+1. **Wildcard-сертификат** `example.com` + `*.example.com` (Let's Encrypt, DNS-01), например `certbot certonly --manual --preferred-challenges dns -d example.com -d '*.example.com'`. В CT-логах будет только `*.example.com`.
+2. **Wildcard DNS**: `*.example.com` → тот же IP; любой поддомен отвечает одинаково.
+3. **Секретный путь**: в `.env` `TRACT_BASE_PATH=/<случайно>` (`echo "/$(openssl rand -hex 4)"`), затем `docker compose build app && docker compose up -d app`. Приложение откроется по `https://example.com/<путь>/`; путь зашифрован TLS и провайдеру не виден. Пользователям заново установить PWA с нового адреса.
+4. **nginx**: `deploy/nginx/site.conf.example` — на `/` сайт-витрина (`deploy/cover/` → `/var/www/example.com`), на секретном пути — Tract, остальные поддомены уводятся на витрину. `APP_BIND_ADDRESS=127.0.0.1`, `TRUST_PROXY=true`.
+5. **Звонки через 443**: положите сертификат в `TURN_TLS_DIR`, задайте `TURN_TLS_CERT`/`TURN_TLS_KEY`, включите блок `stream {}` из конфига и добавьте в `TURN_URLS` `turns:example.com:443?transport=tcp`. Для полной маскировки уберите UDP `turn:` из `TURN_URLS` и закройте 3478 (ценой задержки звонков).
+6. Желательно — проксирование через Cloudflare с ECH: скрывает IP сервера и SNI (TURN через Cloudflare не идёт, его оставьте на прямом IP).
+
+Старое имя `tract.example.com` навсегда остаётся в CT-логах — удалите его DNS-запись.
 
 ## Локальная разработка
 

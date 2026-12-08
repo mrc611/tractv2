@@ -1,4 +1,5 @@
 "use client";
+import { withBase } from "@/lib/base";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { dragX, releaseMs, resetX, slideX } from "@/lib/swipe";
 import {
@@ -17,6 +18,7 @@ import {
   LogOut,
   MonitorSmartphone,
   Palette,
+  RefreshCw,
   ShieldCheck,
   Smartphone,
   Trash2,
@@ -29,6 +31,7 @@ import { Avatar, FormError, Toggle } from "./ui";
 import { PhoneInput } from "./PhoneInput";
 import { api, type Action, type Snapshot } from "@/lib/types";
 import { disablePush, enablePush, pushAvailable } from "@/lib/push-client";
+import { forcePwaUpdate } from "@/lib/pwa";
 import { useScreenHistory } from "@/lib/nav";
 type InstallPrompt = Event & {
   prompt: () => Promise<void>;
@@ -98,6 +101,8 @@ export function MobileSettings({
   onTabSwipe,
   notify,
   install,
+  build = "",
+  version = "",
   animateIn = true,
 }: {
   data: Snapshot;
@@ -108,6 +113,8 @@ export function MobileSettings({
   onTabSwipe?: (delta: number) => void;
   notify: (s: string) => void;
   install: InstallPrompt | null;
+  build?: string;
+  version?: string;
   /** false when reached by a tab swipe: that swipe already was the transition. */
   animateIn?: boolean;
 }) {
@@ -115,9 +122,7 @@ export function MobileSettings({
     [name, setName] = useState(data.me.name),
     [bio, setBio] = useState(data.me.bio),
     [handle, setHandle] = useState(data.me.handle || ""),
-    [discoverable, setDiscoverable] = useState(
-      data.me.discoverable !== false,
-    ),
+    [discoverable, setDiscoverable] = useState(data.me.discoverable !== false),
     [busy, setBusy] = useState(false),
     [error, setError] = useState(""),
     [installHelp, setInstallHelp] = useState(false),
@@ -141,11 +146,22 @@ export function MobileSettings({
     [newPassword, setNewPassword] = useState(""),
     [repeatPassword, setRepeatPassword] = useState(""),
     [passwordBusy, setPasswordBusy] = useState(false),
+    [updateState, setUpdateState] = useState<
+      "idle" | "checking" | "reloading" | "offline" | "unsupported"
+    >("idle"),
     [pushState, setPushState] = useState<
       "checking" | "on" | "off" | "blocked" | "unsupported"
     >("checking");
 
   useScreenHistory(screen !== null, () => setScreen(null));
+  const runUpdate = async () => {
+    if (updateState === "checking" || updateState === "reloading") return;
+    setUpdateState("checking");
+    const result = await forcePwaUpdate();
+    if (result === "offline") setUpdateState("offline");
+    else if (result === "unsupported") setUpdateState("unsupported");
+    else setUpdateState("reloading");
+  };
   // The switch shows this device, not the account: permission may be missing
   // here even when another device already receives pushes.
   const refreshPush = useCallback(async () => {
@@ -204,8 +220,7 @@ export function MobileSettings({
   }, [data.me.name, data.me.bio, data.me.handle, data.me.discoverable]);
   useEffect(() => {
     document.documentElement.classList.toggle("tg-viewing-avatar", full);
-    return () =>
-      document.documentElement.classList.remove("tg-viewing-avatar");
+    return () => document.documentElement.classList.remove("tg-viewing-avatar");
   }, [full]);
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -287,8 +302,7 @@ export function MobileSettings({
         }
         return;
       }
-      if (direction !== "v" || screen !== null || element.scrollTop > 0)
-        return;
+      if (direction !== "v" || screen !== null || element.scrollTop > 0) return;
       if (dy <= 0) return;
       event.preventDefault();
       if (dy < PULL) return;
@@ -342,7 +356,10 @@ export function MobileSettings({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   useEffect(() => {
-    if (!screen || window.matchMedia("(prefers-reduced-motion: reduce)").matches)
+    if (
+      !screen ||
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches
+    )
       return;
     const element = scroll.current?.querySelector(".tg-sub, .tg-form");
     if (!element) return;
@@ -457,10 +474,7 @@ export function MobileSettings({
       }
       for (let index = localStorage.length - 1; index >= 0; index--) {
         const key = localStorage.key(index);
-        if (
-          key &&
-          (key === "tract-offline" || key.startsWith("tract-draft:"))
-        )
+        if (key && (key === "tract-offline" || key.startsWith("tract-draft:")))
           localStorage.removeItem(key);
       }
       setConfirmClear(false);
@@ -480,7 +494,9 @@ export function MobileSettings({
       const result = await action("invite-create");
       const token = String(result.token || "");
       setInviteUrl(
-        window.location.origin + "/?invite=" + encodeURIComponent(token),
+        window.location.origin +
+          withBase("/?invite=") +
+          encodeURIComponent(token),
       );
     } catch (e) {
       setAdminError((e as Error).message);
@@ -573,11 +589,7 @@ export function MobileSettings({
           {title}
           <small>{description}</small>
         </span>
-        <Toggle
-          on={on}
-          label={title}
-          onClick={() => void setPref(key, !on)}
-        />
+        <Toggle on={on} label={title} onClick={() => void setPref(key, !on)} />
       </div>
     );
   };
@@ -714,6 +726,54 @@ export function MobileSettings({
               )}
             </div>
 
+            <div className="tg-card">
+              <button
+                className="tg-row"
+                onClick={() => void runUpdate()}
+                disabled={
+                  updateState === "checking" || updateState === "reloading"
+                }
+              >
+                <span
+                  className={
+                    "tg-icon " +
+                    (updateState === "offline" ||
+                    updateState === "unsupported"
+                      ? "red"
+                      : "green")
+                  }
+                >
+                  {updateState === "checking" ||
+                  updateState === "reloading" ? (
+                    <LoaderCircle size={17} className="spin" />
+                  ) : (
+                    <RefreshCw size={17} />
+                  )}
+                </span>
+                <span className="tg-row-copy">
+                  {updateState === "checking"
+                    ? "Проверяем обновления…"
+                    : updateState === "reloading"
+                      ? "Перезапуск…"
+                      : updateState === "offline"
+                        ? "Нет сети"
+                        : updateState === "unsupported"
+                          ? "Обновление недоступно"
+                          : "Обновить приложение"}
+                  <small>
+                    {updateState === "offline"
+                      ? "Подключитесь к интернету и повторите"
+                      : updateState === "unsupported"
+                        ? "Откройте Tract в браузере с поддержкой PWA"
+                        : "Сбросить кеш и загрузить свежую версию"}
+                  </small>
+                </span>
+                {updateState === "idle" && (
+                  <ChevronRight size={17} className="tg-chevron" />
+                )}
+              </button>
+            </div>
+
             {data.me.role === "admin" && (
               <div className="tg-card">
                 {navRow(
@@ -746,7 +806,8 @@ export function MobileSettings({
             </div>
             <div className="tg-note">
               <Smartphone size={15} />
-              Tract Web 1.0
+              Tract Web {version || "1.0.0"}
+              {build ? ` · сборка ${build.slice(0, 7)}` : ""}
             </div>
             <FormError error={error} />
           </>
@@ -849,7 +910,9 @@ export function MobileSettings({
                             )}
                       </small>
                     </span>
-                    {session.current && <Check size={17} className="tg-chevron" />}
+                    {session.current && (
+                      <Check size={17} className="tg-chevron" />
+                    )}
                   </div>
                 ))
               )}
@@ -997,10 +1060,7 @@ export function MobileSettings({
             <FormError error={error} />
           </div>
         ) : screen === "password" ? (
-          <form
-            className="tg-card tg-form tg-sub"
-            onSubmit={changePassword}
-          >
+          <form className="tg-card tg-form tg-sub" onSubmit={changePassword}>
             <div className="form-section-heading">Смена пароля</div>
             <label className="field">
               Текущий пароль

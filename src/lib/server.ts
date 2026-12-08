@@ -1,4 +1,5 @@
 import { db } from "@/db";
+import { withBase } from "@/lib/base";
 import {
   users,
   sessions,
@@ -256,7 +257,7 @@ export async function snapshot(u: DbUser): Promise<Snapshot> {
             createdAt: messages.createdAt,
             media: sql<
               string | null
-            >`case when ${messages.media} like 'data:%' then '/api/media/' || ${messages.id} else ${messages.media} end`,
+            >`case when ${messages.media} like 'data:%' or ${messages.media} like '/api/media/%' then ${withBase("/api/media/")}::text || ${messages.id}::text else ${messages.media} end`,
           })
           .from(messages)
           .where(

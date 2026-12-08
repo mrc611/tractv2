@@ -1,23 +1,31 @@
 import type { Metadata, Viewport } from "next";
 import type { ReactNode } from "react";
+import { withBase } from "@/lib/base";
+import { startupImages } from "@/lib/splash";
+import { Splash } from "@/components/Splash";
 import "./globals.css";
 export const metadata: Metadata = {
   title: "Tract — Мессенджер",
   description:
     "Ваши люди. Ваши разговоры. Чаты, приватные сообщения и звонки в Tract.",
   applicationName: "Tract Messenger",
-  manifest: "/manifest.webmanifest?v=2",
+  manifest: withBase("/manifest.webmanifest?v=3"),
   appleWebApp: {
     capable: true,
     title: "Tract",
     statusBarStyle: "black-translucent",
+    startupImage: startupImages(),
   },
   icons: {
     icon: [
-      { url: "/icon-v2.svg", type: "image/svg+xml" },
-      { url: "/icon-192-v2.png", sizes: "192x192", type: "image/png" },
+      { url: withBase("/icon-v3.svg"), type: "image/svg+xml" },
+      {
+        url: withBase("/icon-192-v3.png"),
+        sizes: "192x192",
+        type: "image/png",
+      },
     ],
-    apple: "/apple-touch-icon-v2.png",
+    apple: withBase("/apple-touch-icon-v2.png"),
   },
   formatDetection: { telephone: false },
 };
@@ -33,7 +41,10 @@ export const viewport: Viewport = {
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
     <html lang="ru">
-      <body>{children}</body>
+      <body>
+        <Splash />
+        {children}
+      </body>
     </html>
   );
 }

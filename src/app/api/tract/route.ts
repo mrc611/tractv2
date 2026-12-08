@@ -15,6 +15,7 @@ import {
   secretRelay,
   messageHidden,
   invites,
+  loginHandoffs,
 } from "@/db/schema";
 import {
   eq,
@@ -188,6 +189,24 @@ async function handlePost(
       return json({ ok: true });
     }
     let u = await currentUser();
+    if (action === "handoff-login") {
+      // Code shown in Safari, typed into the installed iOS app.
+      await limit("handoff:" + ip, 20);
+      await limit("handoff-global", 300);
+      const code = value(b.code, 20)
+        .toUpperCase()
+        .replace(/[^A-Z0-9]/g, "");
+      if (code.length !== 6) throw new ApiError("Введите 6 символов кода");
+      const [h] = await db
+        .delete(loginHandoffs)
+        .where(eq(loginHandoffs.code, digest("handoff:" + code)))
+        .returning();
+      if (!h || h.expiresAt.getTime() <= Date.now())
+        throw new ApiError("Код неверный или устарел", 401);
+      await logout(cookiePolicy);
+      await session(h.userId, cookiePolicy);
+      return json({ ok: true });
+    }
     if (action === "login") {
       const number = phone(b.phone);
       await limit("login:" + ip, 65);
@@ -355,6 +374,36 @@ async function handlePost(
       return json({ ok: true });
     }
     const getMessage = () => messageAccess(uid, b.id);
+    if (action === "handoff-create") {
+      await limit("handoff-create:" + uid, 30);
+      await db
+        .delete(loginHandoffs)
+        .where(
+          or(
+            eq(loginHandoffs.userId, uid),
+            lte(loginHandoffs.expiresAt, new Date()),
+          ),
+        );
+      // No 0/O/1/I/L so the code is easy to retype; 248 = 8 * 31 avoids bias.
+      const alphabet = "23456789ABCDEFGHJKMNPQRSTUVWXYZ";
+      const expiresAt = new Date(Date.now() + 15 * 60000);
+      for (let attempt = 0; attempt < 5; attempt++) {
+        const code = Array.from(randomBytes(32))
+          .filter((n) => n < 248)
+          .slice(0, 6)
+          .map((n) => alphabet[n % alphabet.length])
+          .join("");
+        if (code.length !== 6) continue;
+        const inserted = await db
+          .insert(loginHandoffs)
+          .values({ code: digest("handoff:" + code), userId: uid, expiresAt })
+          .onConflictDoNothing()
+          .returning();
+        if (inserted.length)
+          return json({ code, expiresAt: expiresAt.toISOString() });
+      }
+      fail("Не удалось создать код, попробуйте ещё раз", 500);
+    }
     if (action === "invite-create") {
       allowAdmin();
       await limit("invite:" + uid, 40);

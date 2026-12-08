@@ -1,7 +1,7 @@
 import * as webpush from "web-push";
 import { db } from "@/db";
-import { appKeys, pushSubscriptions, members, users } from "@/db/schema";
-import { eq, and, ne } from "drizzle-orm";
+import { appKeys, pushSubscriptions, members, users, chats } from "@/db/schema";
+import { eq, and, ne, inArray, sql } from "drizzle-orm";
 import { ApiError } from "./server";
 export async function vapid() {
   if (process.env.VAPID_PUBLIC_KEY && process.env.VAPID_PRIVATE_KEY)
@@ -141,12 +141,31 @@ export async function notifyChat(
   const enabled = recipients.filter((r) => r.preferences.notifications !== false);
   if (!enabled.length) return;
   const keys = await vapid();
+  // Exact total for the app icon badge (same rule as the client: saved
+  // messages don't count). A failure just leaves the worker's estimate.
+  const unread = new Map<string, number>();
+  try {
+    const ids = [...new Set(enabled.map((r) => r.sub.userId))];
+    const rows = await db
+      .select({
+        userId: members.userId,
+        total: sql<number>`coalesce(sum(${members.unread}), 0)::int`,
+      })
+      .from(members)
+      .innerJoin(chats, eq(chats.id, members.chatId))
+      .where(and(inArray(members.userId, ids), ne(chats.kind, "saved")))
+      .groupBy(members.userId);
+    for (const row of rows) unread.set(row.userId, Number(row.total));
+  } catch {
+    /* badge falls back to +1 in the worker */
+  }
   await Promise.allSettled(
     enabled.map(async ({ sub }) => {
       try {
         await webpush.sendNotification(
           { endpoint: sub.endpoint, keys: sub.keys },
           JSON.stringify({
+            unread: unread.get(sub.userId),
             title: secret ? "Tract · Секретный чат" : title,
             body: secret
               ? "Новое защищённое сообщение"

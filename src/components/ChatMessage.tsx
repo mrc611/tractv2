@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import gsap from "gsap";
 import {
   CheckCheck,
@@ -24,6 +25,7 @@ import type { Message, Person } from "@/lib/types";
 import { time } from "@/lib/types";
 import { Avatar, formatDuration } from "./ui";
 import { decrypt } from "@/lib/secret";
+import { haptic } from "@/lib/haptics";
 const heights = Array.from({ length: 54 }, (_, i) =>
   Math.round(
     4 +
@@ -182,13 +184,14 @@ export default function ChatMessage({
     barRef = useRef<HTMLDivElement>(null),
     previewRef = useRef<HTMLDivElement>(null),
     actionsRef = useRef<HTMLDivElement>(null),
-    press = useRef<number | undefined>(undefined);
+    press = useRef<number | undefined>(undefined),
+    openedAt = useRef(0);
   const beginPress = () => {
     if (selecting) return;
     window.clearTimeout(press.current);
     press.current = window.setTimeout(() => {
       setMenu(true);
-      navigator.vibrate?.(15);
+      haptic(15);
     }, 420);
   };
   const endPress = () => {
@@ -247,6 +250,7 @@ export default function ChatMessage({
   }, [menu]);
   useEffect(() => {
     if (!menu) return;
+    openedAt.current = performance.now();
     const close = (e: MouseEvent) => {
       if (!menuRef.current?.contains(e.target as Node)) setMenu(false);
     };
@@ -410,13 +414,25 @@ export default function ChatMessage({
               ))}
           </span>
         </div>
-        <div ref={menuRef} className={"bubble-tools " + (menu ? "open" : "")}>
-          {menu && (
-            <>
+        {menu &&
+          // Portal: the chat screen is transformed by tab swipes, which would
+          // turn position:fixed into "fixed to the swiping screen".
+          createPortal(
+            <div
+              ref={menuRef}
+              className={"message-menu " + (own ? "own" : "")}
+              role="menu"
+            >
+              <>
               <button
                 className="message-scrim"
                 aria-label="Закрыть меню"
-                onClick={() => setMenu(false)}
+                // The finger that long-pressed lifts onto the scrim; ignore
+                // that synthetic click so the menu doesn't close at once.
+                onClick={() => {
+                  if (performance.now() - openedAt.current > 350)
+                    setMenu(false);
+                }}
               />
               <div
                 ref={barRef}
@@ -509,9 +525,10 @@ export default function ChatMessage({
                 </button>
               )}
               </div>
-            </>
+              </>
+            </div>,
+            document.body,
           )}
-        </div>
       </div>
     </div>
   );

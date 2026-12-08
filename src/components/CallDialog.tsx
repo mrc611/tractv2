@@ -16,6 +16,7 @@ import {
   Minimize2,
 } from "lucide-react";
 import { api, type Person } from "@/lib/types";
+import { haptic, stopHaptic } from "@/lib/haptics";
 import { Avatar, formatDuration } from "./ui";
 export type CallTarget = {
   person: Person;
@@ -100,9 +101,7 @@ export function CallDialog({
       }
     };
     const vibrate = () => {
-      navigator.vibrate?.(
-        phase === "incoming" ? [420, 260, 420] : [70],
-      );
+      haptic(phase === "incoming" ? [420, 260, 420] : [70]);
     };
     beep();
     vibrate();
@@ -117,7 +116,7 @@ export function CallDialog({
     return () => {
       window.clearInterval(audioTimer);
       window.clearInterval(vibeTimer);
-      navigator.vibrate?.(0);
+      stopHaptic();
       void context?.close().catch(() => {});
     };
   }, [phase]);
