@@ -514,3 +514,58 @@ html.tg-cropping body {
 .tg-photo-actions button.danger {
   color: #ff7b7b;
 }
+
+/* iOS-style alert, e.g. the profile photo removal confirmation. */
+.tg-alert {
+  position: fixed;
+  inset: 0;
+  z-index: 300;
+  display: grid;
+  place-items: center;
+  padding: 28px;
+  background: rgba(0, 0, 0, 0.42);
+  animation: fade-in 0.16s ease;
+}
+.tg-alert-card {
+  width: min(300px, 100%);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-radius: 14px;
+  background: rgba(44, 44, 46, 0.94);
+  backdrop-filter: blur(30px) saturate(180%);
+  -webkit-backdrop-filter: blur(30px) saturate(180%);
+  color: #fff;
+  text-align: center;
+  animation: dialog-in 0.18s ease;
+}
+.tg-alert-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 19px 16px 16px;
+}
+.tg-alert-copy strong {
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+.tg-alert-copy span {
+  font-size: 13px;
+  line-height: 1.4;
+  color: rgba(255, 255, 255, 0.62);
+}
+.tg-alert-card button {
+  height: 44px;
+  border: 0;
+  border-top: 0.5px solid rgba(255, 255, 255, 0.16);
+  background: none;
+  color: #0a84ff;
+  font-size: 17px;
+}
+.tg-alert-card button:active {
+  background: rgba(255, 255, 255, 0.08);
+}
+.tg-alert-card button.danger {
+  color: #ff453a;
+}

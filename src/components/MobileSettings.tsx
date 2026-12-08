@@ -133,6 +133,7 @@ export function MobileSettings({
     [busy, setBusy] = useState(false),
     [photoBusy, setPhotoBusy] = useState(false),
     [cropFile, setCropFile] = useState<File | null>(null),
+    [confirmRemove, setConfirmRemove] = useState(false),
     [error, setError] = useState(""),
     [installHelp, setInstallHelp] = useState(false),
     [installed, setInstalled] = useState(false),
@@ -259,6 +260,7 @@ export function MobileSettings({
       setConfirmEnd(false);
       setConfirmClear(false);
       setConfirmLogout(false);
+      setConfirmRemove(false);
     }, 0);
     return () => window.clearTimeout(timer);
   }, [screen]);
@@ -1308,10 +1310,7 @@ export function MobileSettings({
             <button
               type="button"
               className="danger"
-              onClick={() => {
-                setFull(false);
-                void removeAvatar();
-              }}
+              onClick={() => setConfirmRemove(true)}
             >
               <Trash2 size={17} />
               Удалить
@@ -1320,6 +1319,39 @@ export function MobileSettings({
         }
         onClose={() => setFull(false)}
       />
+
+      {confirmRemove && (
+        <div
+          className="tg-alert"
+          role="alertdialog"
+          aria-modal="true"
+          aria-label="Удалить фото профиля?"
+          onClick={(event) => {
+            if (event.target === event.currentTarget) setConfirmRemove(false);
+          }}
+        >
+          <div className="tg-alert-card">
+            <div className="tg-alert-copy">
+              <strong>Удалить фото профиля?</strong>
+              <span>Вместо фото будут видны имя и инициалы.</span>
+            </div>
+            <button type="button" onClick={() => setConfirmRemove(false)}>
+              Отмена
+            </button>
+            <button
+              type="button"
+              className="danger"
+              onClick={() => {
+                setConfirmRemove(false);
+                setFull(false);
+                void removeAvatar();
+              }}
+            >
+              Удалить
+            </button>
+          </div>
+        </div>
+      )}
     </section>
   );
 }
