@@ -1704,6 +1704,7 @@ export default function Messenger({
     },
   };
   const logoutNow = async () => {
+    await api("logout");
     for (let index = localStorage.length - 1; index >= 0; index--) {
       const key = localStorage.key(index);
       if (
