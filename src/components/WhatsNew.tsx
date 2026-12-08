@@ -1,9 +1,10 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Bell, Keyboard, MessageSquareMore, Sparkles, SquareDot, Vibrate } from "lucide-react";
 import { CHANGELOG } from "@/lib/changelog";
 import { haptic } from "@/lib/haptics";
+import { useSheetDrag } from "@/lib/sheet-drag";
 
 const SEEN_KEY = "tract-whats-new";
 const ICONS = { vibrate: Vibrate, badge: SquareDot, sparkles: Sparkles, bell: Bell, keyboard: Keyboard, menu: MessageSquareMore };
@@ -14,6 +15,8 @@ export function WhatsNew() {
   const latest = CHANGELOG[0];
   const [open, setOpen] = useState(false);
   const [closing, setClosing] = useState(false);
+  const [draggedOut, setDraggedOut] = useState(false);
+  const sheetRef = useRef<HTMLElement>(null);
 
   useEffect(() => {
     if (!latest) return;
@@ -27,14 +30,25 @@ export function WhatsNew() {
     return () => window.clearTimeout(timer);
   }, [latest]);
 
-  if (!latest || !open) return null;
-
-  const close = () => {
+  const seen = useCallback(() => {
     try {
-      localStorage.setItem(SEEN_KEY, latest.id);
+      if (latest) localStorage.setItem(SEEN_KEY, latest.id);
     } catch {
       /* Private mode: it will show again next time, which is harmless. */
     }
+  }, [latest]);
+  // Pulled down: the sheet is already off screen, just fade the backdrop.
+  const dragged = useCallback(() => {
+    seen();
+    setDraggedOut(true);
+    window.setTimeout(() => setOpen(false), 220);
+  }, [seen]);
+  useSheetDrag(sheetRef, dragged, open);
+
+  if (!latest || !open) return null;
+
+  const close = () => {
+    seen();
     haptic(10);
     setClosing(true);
     window.setTimeout(() => setOpen(false), 220);
@@ -42,7 +56,7 @@ export function WhatsNew() {
 
   return (
     <div
-      className={`tg-whats-new${closing ? " closing" : ""}`}
+      className={`tg-whats-new${closing ? " closing" : ""}${draggedOut ? " dragged-out" : ""}`}
       role="dialog"
       aria-modal="true"
       aria-labelledby="tg-whats-new-title"
@@ -50,7 +64,7 @@ export function WhatsNew() {
         if (event.target === event.currentTarget) close();
       }}
     >
-      <section className="tg-whats-new-sheet">
+      <section ref={sheetRef} className="tg-whats-new-sheet">
         <span className="tg-whats-new-grip" aria-hidden="true" />
         <small className="tg-whats-new-date">{latest.date}</small>
         <h2 id="tg-whats-new-title">{latest.title}</h2>

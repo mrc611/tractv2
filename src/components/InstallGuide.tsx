@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Check,
   Copy,
@@ -14,6 +14,7 @@ import {
   MoreHorizontal,
 } from "lucide-react";
 import { api } from "@/lib/types";
+import { useSheetDrag } from "@/lib/sheet-drag";
 import { markAppReady } from "./Splash";
 
 type Browser = "safari" | "other" | "inapp";
@@ -57,6 +58,7 @@ export function InstallPrompt({ loggedIn = false }: { loggedIn?: boolean }) {
   const [mode, setMode] = useState<"ios" | "android" | null>(null);
   const [browser, setBrowser] = useState<Browser>("safari");
   const [deferred, setDeferred] = useState<InstallEvent | null>(null);
+  const sheetRef = useRef<HTMLElement>(null);
 
   useEffect(() => {
     if (isStandalone()) return;
@@ -82,17 +84,20 @@ export function InstallPrompt({ loggedIn = false }: { loggedIn?: boolean }) {
     return () => window.removeEventListener("beforeinstallprompt", onPrompt);
   }, []);
 
-  if (!mode) return null;
-  const close = () => {
+  const close = useCallback(() => {
     try {
       localStorage.setItem(DISMISS_KEY, String(Date.now()));
     } catch {}
     setMode(null);
-  };
+  }, []);
+  useSheetDrag(sheetRef, close, !!mode);
+
+  if (!mode) return null;
 
   return (
     <div className="install-sheet-backdrop" onClick={close}>
       <section
+        ref={sheetRef}
         className="install-sheet"
         role="dialog"
         aria-modal="true"

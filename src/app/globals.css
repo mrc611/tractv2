@@ -7281,3 +7281,14 @@ html[data-tract-call="1"] .message-menu {
     align-items: center;
   }
 }
+
+/* Sheets dismissed by dragging (useSheetDrag): the sheet already left, only
+   the backdrop fades. */
+.tg-whats-new.dragged-out {
+  animation: tg-whats-new-fade 0.22s ease-in reverse forwards;
+}
+.tg-whats-new-sheet,
+.install-sheet {
+  touch-action: pan-y;
+  will-change: transform;
+}
