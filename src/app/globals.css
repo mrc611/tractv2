@@ -6655,7 +6655,17 @@ a:focus-visible {
    stays on top and the composer sits right on the keyboard; the home-indicator
    safe area is irrelevant then, so its padding is dropped. */
 @media (max-width: 760px) {
+  /* Pin the shell to the screen edges instead of 100dvh: in an installed
+     iOS PWA with a translucent status bar, dvh can come out shorter than the
+     screen (or stay short after the keyboard), leaving a strip at the bottom. */
+  html .messenger {
+    position: fixed;
+    inset: 0;
+    height: auto;
+    min-height: 0;
+  }
   html[data-keyboard="open"] .messenger {
+    bottom: auto;
     height: var(--app-height, 100dvh);
   }
   html[data-keyboard="open"] .composer-area {

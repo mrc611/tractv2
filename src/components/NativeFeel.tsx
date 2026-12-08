@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect } from "react";
-import { haptic } from "@/lib/haptics";
+import { canVibrate, haptic } from "@/lib/haptics";
 
 const HOLD_MS = 420;
 const SLOP = 8;
@@ -9,18 +9,28 @@ const SLOP = 8;
 // menu with its own tick, and text fields keep the system selection loupe.
 const PRESSABLE =
   'button, a[href], [role="button"], [role="tab"], [role="menuitem"], [role="switch"], label, .chat-row, .avatar';
-const SKIP = ".bubble, input, textarea, select, [contenteditable='true']";
+const SKIP = "input, textarea, select, [contenteditable='true']";
 
 // App-wide behaviours that make the PWA feel native. Mounted once in layout.
 export function NativeFeel() {
   useEffect(() => {
     // Long-press tick on any pressable element, like iOS context menus.
+    // Android vibrates the moment the hold is recognised. iOS can only play
+    // a haptic inside a user activation, so there the tick is deferred to the
+    // finger lifting (pointerup), which still reads as "the press landed".
     let timer: number | undefined,
+      held = false,
       x = 0,
       y = 0;
     const cancel = () => {
       window.clearTimeout(timer);
       timer = undefined;
+      held = false;
+    };
+    const up = () => {
+      const fire = held && !canVibrate();
+      cancel();
+      if (fire) haptic(12);
     };
     const down = (e: PointerEvent) => {
       cancel();
@@ -33,7 +43,8 @@ export function NativeFeel() {
       y = e.clientY;
       timer = window.setTimeout(() => {
         timer = undefined;
-        haptic(12);
+        held = true;
+        if (canVibrate()) haptic(12);
       }, HOLD_MS);
     };
     const move = (e: PointerEvent) => {
@@ -41,8 +52,15 @@ export function NativeFeel() {
     };
     document.addEventListener("pointerdown", down, { passive: true });
     document.addEventListener("pointermove", move, { passive: true });
-    document.addEventListener("pointerup", cancel, { passive: true });
-    document.addEventListener("pointercancel", cancel, { passive: true });
+    document.addEventListener("pointerup", up, { passive: true });
+    document.addEventListener("touchend", up, { passive: true });
+    // iOS may turn a long hold into pointercancel; keep `held` so the
+    // following touchend still plays the tick.
+    const interrupted = () => {
+      window.clearTimeout(timer);
+      timer = undefined;
+    };
+    document.addEventListener("pointercancel", interrupted, { passive: true });
     window.addEventListener("scroll", cancel, { passive: true, capture: true });
 
     // Ask the browser not to evict local data (secret-chat keys, media cache)
@@ -53,8 +71,9 @@ export function NativeFeel() {
       cancel();
       document.removeEventListener("pointerdown", down);
       document.removeEventListener("pointermove", move);
-      document.removeEventListener("pointerup", cancel);
-      document.removeEventListener("pointercancel", cancel);
+      document.removeEventListener("pointerup", up);
+      document.removeEventListener("touchend", up);
+      document.removeEventListener("pointercancel", interrupted);
       window.removeEventListener("scroll", cancel, { capture: true });
     };
   }, []);

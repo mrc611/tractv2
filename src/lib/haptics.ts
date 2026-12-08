@@ -1,38 +1,37 @@
 // Tactile feedback that also works on iOS.
 //
-// Safari has no navigator.vibrate. Since iOS 17.4/18 a native
-// <input type="checkbox" switch> plays the system "selection" haptic when it
-// is toggled through its <label>, so a hidden switch is clicked instead.
-// iOS only honours it close to a user gesture; elsewhere it silently no-ops.
+// Safari has no navigator.vibrate. Since iOS 18 toggling a native
+// <input type="checkbox" switch> through its <label> plays the system
+// selection haptic. WebKit only does that while handling a user activation
+// (touchend / pointerup / click) — not from touchstart or a timer — so on iOS
+// long-press feedback is played on release (see NativeFeel.tsx).
 
-let toggle: HTMLLabelElement | null = null;
+export const canVibrate = () =>
+  typeof navigator !== "undefined" && typeof navigator.vibrate === "function";
 
-function iosSwitch() {
-  if (toggle?.isConnected) return toggle;
+function iosTick() {
   const label = document.createElement("label");
-  label.setAttribute("aria-hidden", "true");
-  label.style.cssText =
-    "position:fixed;left:-9999px;top:0;width:1px;height:1px;overflow:hidden;opacity:0;pointer-events:none";
+  label.ariaHidden = "true";
+  label.style.display = "none";
   const input = document.createElement("input");
   input.type = "checkbox";
   input.setAttribute("switch", "");
-  input.tabIndex = -1;
   label.appendChild(input);
-  document.body.appendChild(label);
-  toggle = label;
-  return label;
+  document.head.appendChild(label);
+  label.click();
+  label.remove();
 }
 
 /** Duration in ms or a vibrate pattern. iOS plays one short tick per call. */
 export function haptic(pattern: number | number[] = 12) {
   if (typeof window === "undefined") return;
   try {
-    if (typeof navigator.vibrate === "function") {
+    if (canVibrate()) {
       navigator.vibrate(pattern);
       return;
     }
     if (pattern === 0 || (Array.isArray(pattern) && !pattern.length)) return;
-    iosSwitch().click();
+    iosTick();
   } catch {
     /* Haptics are decorative. */
   }
@@ -40,7 +39,7 @@ export function haptic(pattern: number | number[] = 12) {
 
 export function stopHaptic() {
   try {
-    if (typeof navigator.vibrate === "function") navigator.vibrate(0);
+    if (canVibrate()) navigator.vibrate(0);
   } catch {
     /* Nothing to stop. */
   }

@@ -25,7 +25,6 @@ import type { Message, Person } from "@/lib/types";
 import { time } from "@/lib/types";
 import { Avatar, formatDuration } from "./ui";
 import { decrypt } from "@/lib/secret";
-import { haptic } from "@/lib/haptics";
 const heights = Array.from({ length: 54 }, (_, i) =>
   Math.round(
     4 +
@@ -190,8 +189,7 @@ export default function ChatMessage({
     if (selecting) return;
     window.clearTimeout(press.current);
     press.current = window.setTimeout(() => {
-      setMenu(true);
-      haptic(15);
+      setMenu(true); // the tick comes from NativeFeel (on release on iOS)
     }, 420);
   };
   const endPress = () => {
