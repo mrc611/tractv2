@@ -1,10 +1,17 @@
 "use client";
 import { withBase } from "@/lib/base";
-import { useCallback, useEffect, useRef, useState } from "react";
-import { TGExpandableProfileHeader, TGHeader, TGNavigationStack, TGSectionGroup } from "./tg-ios-kit";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import {
+  TGExpandableProfileHeader,
+  TGHeader,
+  TGNavigationStack,
+  TGPhotoViewer,
+  TGSectionGroup,
+} from "./tg-ios-kit";
 import {
   AtSign,
   Bell,
+  Camera,
   Check,
   ChevronLeft,
   ChevronRight,
@@ -24,7 +31,6 @@ import {
   Trash2,
   UserRound,
   Volume2,
-  X,
 } from "lucide-react";
 import { AsYouType } from "libphonenumber-js/min";
 import { Avatar, FormError, Toggle } from "./ui";
@@ -32,6 +38,7 @@ import { PhoneInput } from "./PhoneInput";
 import { api, type Action, type Snapshot } from "@/lib/types";
 import { disablePush, enablePush, pushAvailable } from "@/lib/push-client";
 import { forcePwaUpdate } from "@/lib/pwa";
+import { prepareAvatar } from "@/lib/image";
 import { useScreenHistory } from "@/lib/nav";
 type InstallPrompt = Event & {
   prompt: () => Promise<void>;
@@ -123,6 +130,7 @@ export function MobileSettings({
     [handle, setHandle] = useState(data.me.handle || ""),
     [discoverable, setDiscoverable] = useState(data.me.discoverable !== false),
     [busy, setBusy] = useState(false),
+    [photoBusy, setPhotoBusy] = useState(false),
     [error, setError] = useState(""),
     [installHelp, setInstallHelp] = useState(false),
     [installed, setInstalled] = useState(false),
@@ -195,7 +203,34 @@ export function MobileSettings({
     return () => window.clearTimeout(timer);
   }, [screen, refreshPush]);
   const subpageRef = useRef<HTMLDivElement>(null),
+    photoInput = useRef<HTMLInputElement>(null),
     scroll = useRef<HTMLDivElement>(null);
+  const pickPhoto = useCallback(() => photoInput.current?.click(), []);
+  async function saveAvatar(file: File) {
+    setPhotoBusy(true);
+    setError("");
+    try {
+      const avatar = await prepareAvatar(file);
+      await action("profile", { avatar });
+      notify("Фото профиля обновлено");
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setPhotoBusy(false);
+    }
+  }
+  async function removeAvatar() {
+    setPhotoBusy(true);
+    setError("");
+    try {
+      await action("profile", { avatar: "" });
+      notify("Фото профиля удалено");
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setPhotoBusy(false);
+    }
+  }
   useEffect(() => {
     const timer = window.setTimeout(
       () =>
@@ -432,13 +467,13 @@ export function MobileSettings({
       setPasswordBusy(false);
     }
   }
-  const topbar = (title: string, back: () => void) => (
+  const topbar = (title: string, back: () => void, right?: ReactNode) => (
     <TGHeader className="tg-topbar">
       <button className="tg-circle" onClick={back} aria-label="Назад">
         <ChevronLeft size={22} />
       </button>
       <span className="tg-topbar-title">{title}</span>
-      <span className="tg-circle ghost" aria-hidden="true" />
+      {right ?? <span className="tg-circle ghost" aria-hidden="true" />}
     </TGHeader>
   );
   const navRow = (
@@ -507,6 +542,10 @@ export function MobileSettings({
             avatar={<Avatar src={data.me.avatar} name={data.me.name} size={104} />}
             expanded={expanded}
             onExpand={expandProfile}
+            onPhoto={() =>
+              data.me.avatar ? setFull(true) : setScreen("edit")
+            }
+            onEdit={() => setScreen("edit")}
             scrollRef={scroll}
             gestures={active && gestures && screen === null && !full}
           />
@@ -515,7 +554,7 @@ export function MobileSettings({
             {navRow(
               "edit",
               "Мой профиль",
-              "Имя, @ID и описание",
+              "Фото, имя, @ID и описание",
               UserRound,
               "red",
             )}
@@ -529,13 +568,6 @@ export function MobileSettings({
           </TGSectionGroup>
           <TGSectionGroup>
             {navRow(
-              "devices",
-              "Устройства",
-              "Активные сеансы",
-              MonitorSmartphone,
-              "orange",
-            )}
-            {navRow(
               "notifications",
               "Уведомления и звуки",
               "Push и сигналы сообщений",
@@ -544,8 +576,8 @@ export function MobileSettings({
             )}
             {navRow(
               "privacy",
-              "Конфиденциальность",
-              "Номер телефона и поиск по @ID",
+              "Конфиденциальность и безопасность",
+              "Номер телефона, поиск по @ID и сеансы",
               ShieldCheck,
               "grey",
             )}
@@ -562,6 +594,13 @@ export function MobileSettings({
               "Тема и анимации",
               Palette,
               "blue",
+            )}
+            {navRow(
+              "devices",
+              "Устройства",
+              "Активные сеансы",
+              MonitorSmartphone,
+              "orange",
             )}
           </TGSectionGroup>
 
@@ -696,35 +735,130 @@ export function MobileSettings({
           onClose={closeSubpage}
         >
         <div key={screen} ref={subpageRef} className="tg-settings-page">
-          {topbar(TITLES[screen], closeSubpage)}
+          {topbar(
+            TITLES[screen],
+            closeSubpage,
+            screen === "edit" ? (
+              <button
+                type="submit"
+                form="tg-profile-form"
+                className="tg-topbar-save"
+                disabled={busy || photoBusy}
+              >
+                {busy ? <LoaderCircle size={18} className="spin" /> : "Сохранить"}
+              </button>
+            ) : undefined,
+          )}
           <div className="tg-settings-scroll">
             {screen === "edit" ? (
-              <form className="tg-card tg-form tg-sub" onSubmit={saveProfile}>
-                <label className="field">
-                  Имя
+              <form
+                id="tg-profile-form"
+                className="tg-sub tg-profile-form"
+                onSubmit={saveProfile}
+              >
+                <div className="tg-avatar-edit">
+                  <button
+                    type="button"
+                    className="tg-avatar-edit-media"
+                    onClick={() =>
+                      data.me.avatar ? setFull(true) : pickPhoto()
+                    }
+                    aria-label={
+                      data.me.avatar
+                        ? "Посмотреть фото профиля"
+                        : "Задать фото профиля"
+                    }
+                  >
+                    <Avatar
+                      src={data.me.avatar}
+                      name={data.me.name}
+                      size={112}
+                    />
+                    <span className="tg-avatar-camera">
+                      {photoBusy ? (
+                        <LoaderCircle size={16} className="spin" />
+                      ) : (
+                        <Camera size={16} />
+                      )}
+                    </span>
+                  </button>
+                  <span className="tg-avatar-hint">
+                    {data.me.avatar
+                      ? "Нажмите на фото, чтобы изменить"
+                      : "Добавьте фото профиля"}
+                  </span>
                   <input
-                    value={name}
-                    onChange={(e) => setName(e.target.value)}
-                    required
-                    minLength={2}
-                    maxLength={60}
+                    ref={photoInput}
+                    className="tg-avatar-input"
+                    type="file"
+                    accept="image/*"
+                    onChange={(event) => {
+                      const file = event.target.files?.[0];
+                      event.currentTarget.value = "";
+                      if (file) void saveAvatar(file);
+                    }}
                   />
-                </label>
-                <label className="field">
-                  О себе
-                  <textarea
-                    value={bio}
-                    onChange={(e) => setBio(e.target.value)}
-                    maxLength={180}
-                    rows={2}
-                  />
-                </label>
-                <label className="field">
-                  ID для поиска
-                  <span className="handle-input">
-                    <span>@</span>
+                </div>
+                <TGSectionGroup>
+                  <button
+                    type="button"
+                    className="tg-row"
+                    disabled={photoBusy}
+                    onClick={pickPhoto}
+                  >
+                    <span className="tg-icon blue">
+                      <Camera size={17} />
+                    </span>
+                    <span className="tg-row-copy">
+                      {data.me.avatar
+                        ? "Сменить фотографию"
+                        : "Задать фотографию"}
+                      <small>Квадратное фото, лучше от 512×512</small>
+                    </span>
+                    {photoBusy ? (
+                      <LoaderCircle size={17} className="spin" />
+                    ) : (
+                      <ChevronRight size={17} className="tg-chevron" />
+                    )}
+                  </button>
+                  {Boolean(data.me.avatar) && (
+                    <button
+                      type="button"
+                      className="tg-row danger"
+                      disabled={photoBusy}
+                      onClick={() => void removeAvatar()}
+                    >
+                      <span className="tg-icon red">
+                        <Trash2 size={17} />
+                      </span>
+                      <span className="tg-row-copy">Удалить фотографию</span>
+                    </button>
+                  )}
+                </TGSectionGroup>
+                <TGSectionGroup>
+                  <label className="tg-edit-row">
+                    <span>Имя</span>
                     <input
-                      value={handle}
+                      value={name}
+                      onChange={(e) => setName(e.target.value)}
+                      required
+                      minLength={2}
+                      maxLength={60}
+                    />
+                  </label>
+                  <label className="tg-edit-row">
+                    <span>О себе</span>
+                    <input
+                      value={bio}
+                      onChange={(e) => setBio(e.target.value)}
+                      maxLength={180}
+                      placeholder="Необязательно"
+                    />
+                  </label>
+                  <label className="tg-edit-row">
+                    <span>Имя пользователя</span>
+                    <input
+                      value={handle ? "@" + handle : ""}
                       onChange={(e) =>
                         setHandle(
                           e.target.value
@@ -733,43 +867,34 @@ export function MobileSettings({
                             .replace(/[^a-z0-9_]/g, ""),
                         )
                       }
-                      placeholder="username"
-                      maxLength={32}
+                      placeholder="@username"
+                      maxLength={33}
                       autoCapitalize="none"
                       autoCorrect="off"
                       spellCheck={false}
                     />
-                  </span>
-                </label>
-                <div className="tg-row static">
-                  <AtSign size={19} />
-                  <span className="tg-row-copy">
-                    Можно найти по @ID
-                    <small>Если выключить, поиск по ID вас не найдёт</small>
-                  </span>
-                  <Toggle
-                    on={discoverable}
-                    label="Можно найти по ID"
-                    onClick={() => void toggleDiscoverable(!discoverable)}
-                  />
-                </div>
-                <div className="tg-form-actions">
-                  <button
-                    type="button"
-                    className="secondary-btn"
-                    onClick={() => setScreen(null)}
-                  >
-                    Отмена
-                  </button>
-                  <button className="primary-btn" disabled={busy}>
-                    {busy ? (
-                      <LoaderCircle size={16} className="spin" />
-                    ) : (
-                      <Check size={16} />
-                    )}
-                    Сохранить
-                  </button>
-                </div>
+                  </label>
+                </TGSectionGroup>
+                <TGSectionGroup>
+                  <div className="tg-row static">
+                    <span className="tg-icon grey">
+                      <AtSign size={17} />
+                    </span>
+                    <span className="tg-row-copy">
+                      Можно найти по @ID
+                      <small>Если выключить, поиск по ID вас не найдёт</small>
+                    </span>
+                    <Toggle
+                      on={discoverable}
+                      label="Можно найти по ID"
+                      onClick={() => void toggleDiscoverable(!discoverable)}
+                    />
+                  </div>
+                </TGSectionGroup>
+                <p className="tg-help">
+                  Имя и фото видят собеседники и участники групп. @ID нужен,
+                  чтобы вас могли найти по поиску.
+                </p>
                 <FormError error={error} />
               </form>
             ) : screen === "devices" ? (
@@ -1146,18 +1271,12 @@ export function MobileSettings({
         </TGNavigationStack>
       )}
 
-      {full && (
-        <div className="tg-avatar-view" onClick={() => setFull(false)}>
-          <button
-            className="tg-avatar-close"
-            onClick={() => setFull(false)}
-            aria-label="Закрыть"
-          >
-            <X size={22} />
-          </button>
-          <Avatar src={data.me.avatar} name={data.me.name} size={96} />
-        </div>
-      )}
+      <TGPhotoViewer
+        open={full}
+        src={data.me.avatar}
+        name={data.me.name}
+        onClose={() => setFull(false)}
+      />
     </section>
   );
 }

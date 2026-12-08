@@ -487,6 +487,19 @@ async function handlePost(
       }
       if (typeof b.discoverable === "boolean")
         changes.discoverable = b.discoverable;
+      if (typeof b.avatar === "string") {
+        const avatar = b.avatar.trim();
+        if (avatar) {
+          // The client sends an already squared, re-encoded JPEG data URL;
+          // anything larger or in another format is a bug or an abuse attempt.
+          if (
+            !/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/i.test(avatar) ||
+            avatar.length > 700000
+          )
+            fail("Фото профиля не подходит — выберите другое", 413);
+        }
+        changes.avatar = avatar;
+      }
       if (!Object.keys(changes).length) fail("Нет изменений профиля");
       await db.update(users).set(changes).where(eq(users.id, uid));
       return json({ ok: true });

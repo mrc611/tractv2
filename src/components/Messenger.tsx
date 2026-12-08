@@ -85,6 +85,7 @@ import { disablePush, ensurePush } from "@/lib/push-client";
 import { syncAppBadge } from "@/lib/badge";
 import { MOBILE_TABS, MobileTabs, type MobileTab } from "./MobileTabs";
 import { MobileSettings } from "./MobileSettings";
+import { PersonProfile } from "./PersonProfile";
 import { useScreenHistory } from "@/lib/nav";
 import { bindHorizontalSwipe } from "@/lib/swipe";
 import { isTGMobileViewport, TGChatRoom, TGHeader, TGNavigationStack, useTGMobileViewport } from "./tg-ios-kit";
@@ -2382,7 +2383,18 @@ export default function Messenger({
           </div>
         </Dialog>
       )}
-      {person && (
+      {person && mobileViewport && (
+        <PersonProfile
+          person={person}
+          data={data}
+          onClose={() => setPerson(null)}
+          onWrite={() => direct(person)}
+          onSecret={() => direct(person, true)}
+          onCall={(video) => void callPerson(person, video)}
+          onOpenChat={(id) => selectChat(id)}
+        />
+      )}
+      {person && !mobileViewport && (
         <Dialog
           title="Профиль контакта"
           kicker="КОНТАКТЫ"

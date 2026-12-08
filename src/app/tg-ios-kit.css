@@ -140,3 +140,222 @@
   .sidebar .tg-pill-tabs > button { min-height: 36px; }
   .mobile-conversation .tg-thread-content { padding-inline: 15px; }
 }
+
+/* Profile header: the name block opens Edit Profile, like Telegram iOS. */
+.tg-hero-edit {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 0;
+  color: inherit;
+  text-align: center;
+}
+.tg-settings-page.expanded .tg-hero-edit {
+  text-align: left;
+  padding: 14px 16px 0;
+}
+
+/* Edit Profile: square photo with a camera badge, iOS grouped fields. */
+.tg-avatar-edit {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 7px;
+  padding: 16px 16px 8px;
+}
+.tg-avatar-edit-media {
+  position: relative;
+  width: 112px;
+  height: 112px;
+  padding: 0;
+  border-radius: 50%;
+  display: block;
+  box-shadow:
+    inset 0 0 0 1px #ffffff12,
+    0 16px 40px #00000059;
+}
+.tg-avatar-edit-media .avatar {
+  width: 100% !important;
+  height: 100% !important;
+  min-width: 0 !important;
+  border-radius: inherit;
+}
+.tg-avatar-camera {
+  position: absolute;
+  right: -2px;
+  bottom: -2px;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  color: var(--accent-ink);
+  background: var(--accent);
+  border: 3px solid var(--ink);
+}
+.tg-avatar-hint {
+  color: #8b9b95;
+  font-size: 12.5px;
+}
+.tg-avatar-input {
+  display: none;
+}
+.tg-edit-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 51px;
+  padding: 6px 14px;
+  font-size: 15px;
+  font-weight: 500;
+}
+.tg-edit-row + .tg-edit-row,
+.tg-edit-row + .tg-row {
+  border-top: 1px solid #ffffff0b;
+}
+.tg-edit-row > span:first-child {
+  flex: 0 0 auto;
+  color: #eef1f6;
+}
+.tg-edit-row input {
+  flex: 1;
+  min-width: 0;
+  padding: 4px 0;
+  border: 0;
+  background: transparent;
+  color: #9dafaa;
+  font: inherit;
+  text-align: right;
+  outline: none;
+}
+.tg-edit-row input:focus {
+  color: var(--accent);
+}
+.tg-edit-row input::placeholder {
+  color: #5f6b78;
+}
+.tg-topbar-save {
+  min-height: 40px;
+  padding: 0 10px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--accent);
+  font-size: 15px;
+  font-weight: 600;
+}
+.tg-topbar-save:disabled {
+  opacity: 0.5;
+}
+
+/* Photo viewer: blurred copy behind, double tap to zoom, drag down to close. */
+.tg-photo-viewer {
+  position: fixed;
+  inset: 0;
+  z-index: 200;
+  overflow: hidden;
+  background: #000;
+  animation: fade-in 0.16s ease;
+}
+.tg-photo-backdrop {
+  position: absolute;
+  inset: -24px;
+  background-position: center;
+  background-size: cover;
+  filter: blur(38px) brightness(0.4) saturate(1.15);
+  transform: scale(1.12);
+  transition: opacity 0.16s ease;
+  pointer-events: none;
+}
+.tg-photo-stage {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  touch-action: none;
+  will-change: transform;
+  cursor: grab;
+}
+.tg-photo-stage:active {
+  cursor: grabbing;
+}
+.tg-photo-image {
+  max-width: min(92vw, 560px);
+  max-height: min(82vh, 720px);
+  border-radius: 6px;
+  object-fit: contain;
+  user-select: none;
+  -webkit-user-drag: none;
+  pointer-events: none;
+}
+.tg-photo-fallback {
+  width: 260px;
+  height: 260px;
+  border-radius: 16px;
+  display: grid;
+  place-items: center;
+  color: #0f1a17;
+  background: var(--accent);
+  font-size: 84px;
+  font-weight: 600;
+  letter-spacing: -2px;
+  pointer-events: none;
+}
+.tg-photo-close {
+  position: absolute;
+  z-index: 2;
+  top: calc(var(--sat) + 14px);
+  right: 14px;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  color: #fff;
+  background: #ffffff1f;
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+}
+
+/* Contact profile: same surface as Settings, one level above the tab bar. */
+.tg-profile-screen {
+  z-index: 45;
+}
+.tg-profile-hero {
+  padding-top: 12px;
+}
+.tg-profile-media {
+  width: 112px;
+  height: 112px;
+}
+.tg-profile-media .avatar {
+  width: 100% !important;
+  height: 100% !important;
+  min-width: 0 !important;
+}
+.tg-profile-screen .tg-profile-actions {
+  margin: 2px 12px 10px;
+  gap: 8px;
+}
+.tg-profile-screen .tg-profile-actions button {
+  background: #1c2522;
+  border: 1px solid #26332f;
+  border-radius: 15px;
+  color: #dfe6ee;
+  font-size: 11.5px;
+  padding: 11px 4px;
+}
+.tg-profile-screen .tg-profile-actions button span {
+  background: #101816;
+  color: var(--accent);
+}
+.tg-profile-screen .tg-profile-actions button:active {
+  background: #223029;
+}
+.tg-section-label {
+  padding: 18px 26px 6px;
+  color: #8b9b95;
+  font-size: 12.5px;
+  letter-spacing: 0.02em;
+}

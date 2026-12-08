@@ -21,6 +21,8 @@ import {
   useScroll,
   useTransform,
 } from "framer-motion";
+import { createPortal } from "react-dom";
+import { X } from "lucide-react";
 import { swipeActionAt } from "@/lib/action-swipe";
 import { animateX, bindHorizontalSwipe, swipeMotionEnabled } from "@/lib/swipe";
 
@@ -407,6 +409,8 @@ export function TGExpandableProfileHeader({
   avatar,
   expanded,
   onExpand,
+  onPhoto,
+  onEdit,
   scrollRef,
   gestures,
 }: {
@@ -415,6 +419,8 @@ export function TGExpandableProfileHeader({
   avatar: ReactNode;
   expanded: boolean;
   onExpand: () => void;
+  onPhoto?: () => void;
+  onEdit?: () => void;
   scrollRef: RefObject<HTMLDivElement | null>;
   gestures: boolean;
 }) {
@@ -475,15 +481,22 @@ export function TGExpandableProfileHeader({
           transition={{ layout: TG_SPRING }}
           className="tg-hero-media"
           style={{ scale }}
-          onClick={onExpand}
-          aria-label="Фото профиля"
+          onClick={onPhoto ?? onExpand}
+          aria-label={onPhoto ? "Открыть фото профиля" : "Фото профиля"}
         >
           {avatar}
         </motion.button>
-        <div className="tg-hero-info">
-          <h2>{name}</h2>
-          <p>{subtitle}</p>
-        </div>
+        {onEdit ? (
+          <button type="button" className="tg-hero-info tg-hero-edit" onClick={onEdit}>
+            <h2>{name}</h2>
+            <p>{subtitle}</p>
+          </button>
+        ) : (
+          <div className="tg-hero-info">
+            <h2>{name}</h2>
+            <p>{subtitle}</p>
+          </div>
+        )}
       </div>
       <div className="tg-hint">
         {expanded ? "Потяните вниз ещё раз, чтобы открыть фото" : "Потяните вниз, чтобы увеличить фото"}
@@ -494,4 +507,228 @@ export function TGExpandableProfileHeader({
 
 export function TGSectionGroup({ children }: { children: ReactNode }) {
   return <div className="tg-card tg-section-group">{children}</div>;
+}
+
+// A Telegram-style photo viewer: the picture sits on a blurred copy of
+// itself, double tap zooms, two fingers pinch, and dragging it down closes.
+const VIEWER_DOUBLE_SCALE = 2.4;
+const VIEWER_MAX_SCALE = 4;
+const VIEWER_CLOSE_DISTANCE = 120;
+const VIEWER_CLOSE_VELOCITY = 0.55;
+
+export function TGPhotoViewer({
+  open,
+  src,
+  name,
+  onClose,
+}: {
+  open: boolean;
+  src?: string;
+  name: string;
+  onClose: () => void;
+}) {
+  const stage = useRef<HTMLDivElement>(null);
+  const backdrop = useRef<HTMLDivElement>(null);
+  const close = useRef(onClose);
+  useEffect(() => {
+    close.current = onClose;
+  }, [onClose]);
+  const view = useRef({
+    scale: 1,
+    x: 0,
+    y: 0,
+    pointers: new Map<number, { x: number; y: number }>(),
+    startX: 0,
+    startY: 0,
+    baseX: 0,
+    baseY: 0,
+    baseScale: 1,
+    pinch: 0,
+    moved: false,
+    tapAt: 0,
+    startedAt: 0,
+  });
+
+  const paint = (animated: boolean) => {
+    const node = stage.current;
+    if (!node) return;
+    const v = view.current;
+    node.style.transition = animated
+      ? "transform 0.24s cubic-bezier(0.32, 0.72, 0, 1)"
+      : "none";
+    node.style.transform = `translate3d(${v.x}px, ${v.y}px, 0) scale(${v.scale})`;
+    if (backdrop.current)
+      backdrop.current.style.opacity = String(
+        Math.max(0.25, 1 - Math.max(Math.abs(v.y) / 380, Math.abs(v.x) / 640)),
+      );
+  };
+  const settle = () => {
+    const v = view.current;
+    v.scale = Math.max(1, Math.min(VIEWER_MAX_SCALE, v.scale));
+    if (v.scale <= 1.02) {
+      v.x = 0;
+      v.y = 0;
+    } else {
+      // Zoomed in: keep the pan, but not past the picture's edge.
+      const limitX = (window.innerWidth * (v.scale - 1)) / 2;
+      const limitY = (window.innerHeight * (v.scale - 1)) / 2;
+      v.x = Math.max(-limitX, Math.min(limitX, v.x));
+      v.y = Math.max(-limitY, Math.min(limitY, v.y));
+    }
+    paint(true);
+  };
+
+  useEffect(() => {
+    if (!open) return;
+    const v = view.current;
+    v.scale = 1;
+    v.x = 0;
+    v.y = 0;
+    v.pointers.clear();
+    v.pinch = 0;
+    v.moved = false;
+    paint(false);
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") close.current();
+    };
+    window.addEventListener("keydown", onKey);
+    const previous = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      document.body.style.overflow = previous;
+    };
+  }, [open]);
+
+  const distance = () => {
+    const [a, b] = [...view.current.pointers.values()];
+    return a && b ? Math.hypot(a.x - b.x, a.y - b.y) : 0;
+  };
+  const down = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const v = view.current;
+    v.pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    try {
+      event.currentTarget.setPointerCapture(event.pointerId);
+    } catch {
+      // A mouse can lose capture when the pointer leaves the window.
+    }
+    if (v.pointers.size === 1) {
+      v.startX = event.clientX;
+      v.startY = event.clientY;
+      v.baseX = v.x;
+      v.baseY = v.y;
+      v.baseScale = v.scale;
+      v.moved = false;
+      v.startedAt = event.timeStamp;
+    } else if (v.pointers.size === 2) {
+      v.pinch = distance();
+      v.baseScale = v.scale;
+    }
+  };
+  const move = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const v = view.current;
+    if (!v.pointers.has(event.pointerId)) return;
+    v.pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    if (v.pointers.size >= 2 && v.pinch) {
+      v.scale = Math.max(0.6, Math.min(VIEWER_MAX_SCALE, v.baseScale * (distance() / v.pinch)));
+      v.moved = true;
+      paint(false);
+      return;
+    }
+    const dx = event.clientX - v.startX;
+    const dy = event.clientY - v.startY;
+    if (Math.abs(dx) > 3 || Math.abs(dy) > 3) v.moved = true;
+    if (v.scale > 1.02) {
+      v.x = v.baseX + dx;
+      v.y = v.baseY + dy;
+    } else {
+      v.x = dx * 0.9;
+      v.y = dy;
+    }
+    paint(false);
+  };
+  const up = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const v = view.current;
+    v.pointers.delete(event.pointerId);
+    if (v.pointers.size === 1) {
+      // Keep panning from where the remaining finger is.
+      const [point] = v.pointers.values();
+      if (point) {
+        v.startX = point.x;
+        v.startY = point.y;
+        v.baseX = v.x;
+        v.baseY = v.y;
+      }
+      v.pinch = 0;
+      return;
+    }
+    if (v.pointers.size > 1) return;
+    v.pinch = 0;
+    if (v.scale <= 1.02) {
+      const speed = Math.abs(v.y) / Math.max(1, event.timeStamp - v.startedAt);
+      if (
+        Math.abs(v.y) > VIEWER_CLOSE_DISTANCE ||
+        Math.abs(v.x) > VIEWER_CLOSE_DISTANCE * 1.4 ||
+        (v.moved && speed > VIEWER_CLOSE_VELOCITY)
+      ) {
+        close.current();
+        return;
+      }
+    }
+    const isTap =
+      !v.moved && event.timeStamp - v.startedAt < 260 && v.pointers.size === 0;
+    if (isTap) {
+      const double = event.timeStamp - v.tapAt < 320;
+      v.tapAt = event.timeStamp;
+      if (double) {
+        v.scale = v.scale > 1.4 ? 1 : VIEWER_DOUBLE_SCALE;
+        v.x = 0;
+        v.y = 0;
+        v.tapAt = 0;
+        paint(true);
+        return;
+      }
+    }
+    settle();
+  };
+  const cancel = (event: ReactPointerEvent<HTMLDivElement>) => {
+    view.current.pointers.delete(event.pointerId);
+    view.current.pinch = 0;
+    settle();
+  };
+
+  if (!open || typeof document === "undefined") return null;
+  // Portal to the body: the settings tab panel has its own stacking context,
+  // and the tab bar sits above it.
+  return createPortal(
+    <div className="tg-photo-viewer" role="dialog" aria-modal="true" aria-label={"Фото " + name}>
+      <div
+        ref={backdrop}
+        className="tg-photo-backdrop"
+        style={src ? { backgroundImage: `url("${src}")` } : undefined}
+        aria-hidden="true"
+      />
+      <button type="button" className="tg-photo-close" onClick={onClose} aria-label="Закрыть">
+        <X size={22} />
+      </button>
+      <div
+        className="tg-photo-stage"
+        ref={stage}
+        onPointerDown={down}
+        onPointerMove={move}
+        onPointerUp={up}
+        onPointerCancel={cancel}
+        onDoubleClick={(event) => event.preventDefault()}
+      >
+        {src ? (
+          <img className="tg-photo-image" src={src} alt={name} draggable={false} />
+        ) : (
+          <span className="tg-photo-fallback" aria-hidden="true">
+            {name.trim().split(/\s+/).slice(0, 2).map((word) => Array.from(word)[0]).join("")}
+          </span>
+        )}
+      </div>
+    </div>,
+    document.body,
+  );
 }
