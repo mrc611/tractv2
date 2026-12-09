@@ -1,8 +1,8 @@
 "use client";
-import { MessageCircle, Phone, Settings, UsersRound } from "lucide-react";
+import { MessageCircle, Phone, Settings, UserRound } from "lucide-react";
 import { TGTabBar } from "./tg-ios-kit";
 const TABS = [
-  ["contacts", "Контакты", UsersRound],
+  ["contacts", "Контакты", UserRound],
   ["calls", "Звонки", Phone],
   ["chats", "Чаты", MessageCircle],
   ["settings", "Настройки", Settings],

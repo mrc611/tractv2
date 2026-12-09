@@ -788,16 +788,23 @@ async function handlePost(
       });
       return json({ id });
     }
-    if (action === "read" || action === "chat-pin" || action === "chat-mute") {
+    if (
+      action === "read" ||
+      action === "chat-pin" ||
+      action === "chat-mute" ||
+      action === "chat-unread"
+    ) {
       const { chat, member } = await getChat();
       await db
         .update(members)
         .set(
           action === "read"
             ? { unread: 0, readAt: new Date() }
-            : action === "chat-pin"
-              ? { pinned: !member.pinned }
-              : { muted: !member.muted },
+            : action === "chat-unread"
+              ? { unread: Math.max(1, member.unread), readAt: new Date(0) }
+              : action === "chat-pin"
+                ? { pinned: !member.pinned }
+                : { muted: !member.muted },
         )
         .where(and(eq(members.chatId, chat.id), eq(members.userId, uid)));
       return json({ ok: true });

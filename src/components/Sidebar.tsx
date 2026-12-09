@@ -17,6 +17,8 @@ import {
   LockKeyhole,
   Mic,
   BellOff,
+  Bell,
+  Mail,
   Radio,
   Video,
   ArrowDownLeft,
@@ -28,6 +30,8 @@ import {
   WifiOff,
   Signal,
   Image as ImageIcon,
+  Trash2,
+  CheckCheck,
 } from "lucide-react";
 import {
   Avatar,
@@ -40,6 +44,7 @@ import {
 import type { Snapshot, Chat, Person, Call } from "@/lib/types";
 import { preview, time } from "@/lib/types";
 import { TGHeader, TGPillTabs, TGSwipeableRow } from "./tg-ios-kit";
+import { tapHaptic } from "@/lib/haptics";
 export type Section = "chats" | "calls" | "contacts" | "saved";
 export function Rail({
   section,
@@ -124,6 +129,10 @@ export function Sidebar({
   onContact,
   onCall,
   onPinChat,
+  onDeleteChat,
+  onMuteChat,
+  onMarkUnread,
+  onReadAll,
   connected,
   search,
   setSearch,
@@ -140,6 +149,10 @@ export function Sidebar({
   onContact: (p: Person) => void;
   onCall: (c: Call) => void;
   onPinChat: (id: string) => void;
+  onDeleteChat: (id: string) => void;
+  onMuteChat: (id: string) => void;
+  onMarkUnread: (id: string) => void;
+  onReadAll: () => void;
   connected: boolean;
   search: string;
   setSearch: (s: string) => void;
@@ -150,8 +163,38 @@ export function Sidebar({
   const [filter, setFilter] = useState("all"),
     [more, setMore] = useState(false),
     [pinnedOpen, setPinnedOpen] = useState(true),
+    [editing, setEditing] = useState(false),
+    [confirmDelete, setConfirmDelete] = useState<{
+      title: string;
+      text: string;
+      ids: string[];
+    } | null>(null),
+    [selected, setSelected] = useState<Set<string>>(new Set()),
+    [peek, setPeek] = useState<Chat | null>(null),
     [callFilter, setCallFilter] = useState<"all" | "missed">("all"),
     [revealed, setRevealed] = useState<string | null>(null);
+  const pressTimer = useRef<number | null>(null);
+  const clearPress = () => {
+    if (pressTimer.current !== null) {
+      window.clearTimeout(pressTimer.current);
+      pressTimer.current = null;
+    }
+  };
+  const startPress = (c: Chat) => {
+    clearPress();
+    pressTimer.current = window.setTimeout(() => {
+      pressTimer.current = null;
+      tapHaptic();
+      setPeek(c);
+    }, 450);
+  };
+  const toggleSelected = (id: string) =>
+    setSelected((current) => {
+      const next = new Set(current);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
   const mode = section === "saved" ? "chats" : section;
   const last = useMemo(() => {
     const map = new Map<string, Snapshot["messages"][0]>();
@@ -209,11 +252,23 @@ export function Sidebar({
           new Date(last.get(a.id)?.createdAt || a.createdAt).getTime(),
       );
   }, [data.chats, data.messages, mode, q, filter, last]);
-  const swipeRow = (id: string, label: string, onAction: () => void, children: React.ReactNode) => (
+  const swipeRow = (
+    id: string,
+    label: string,
+    onAction: () => void,
+    children: React.ReactNode,
+    actions?: {
+      label: string;
+      tone?: "warn" | "danger";
+      icon?: React.ReactNode;
+      onAction: () => void;
+    }[],
+  ) => (
     <TGSwipeableRow
       key={id}
       label={label}
       onAction={onAction}
+      actions={actions}
       open={revealed === id && !inactive && !covered}
       onOpenChange={(open) => setRevealed(open ? id : null)}
     >
@@ -238,13 +293,16 @@ export function Sidebar({
         ? time(m!.createdAt)
         : d.toLocaleDateString("ru-RU", { day: "numeric", month: "short" })
       : "";
-    const row = (
-      <button
-        key={c.id}
-        onClick={() => onSelect(c.id)}
-        className={`chat-row ${active === c.id ? "selected" : ""}`}
-        aria-current={active === c.id ? "page" : undefined}
-      >
+    const rowBody = (
+      <>
+        {editing && (
+          <span
+            className={`tg-check ${selected.has(c.id) ? "on" : ""}`}
+            aria-hidden="true"
+          >
+            {selected.has(c.id) && <Check size={14} />}
+          </span>
+        )}
         <Avatar
           name={c.name}
           src={c.avatar}
@@ -257,6 +315,9 @@ export function Sidebar({
               {c.kind === "secret" && <LockKeyhole size={12} />} {c.name}
             </strong>
             <span className="row-time">
+              {outgoing && c.kind !== "saved" && (
+                <CheckCheck size={14} className="row-checks" />
+              )}
               {stamp}
             </span>
           </span>
@@ -288,15 +349,76 @@ export function Sidebar({
             ) : null}
           </span>
         </span>
+      </>
+    );
+    if (editing) {
+      return (
+        <div
+          key={c.id}
+          className="chat-row editing"
+          role="button"
+          tabIndex={0}
+          onClick={() => toggleSelected(c.id)}
+          onKeyDown={(event) => {
+            if (event.key === "Enter" || event.key === " ") {
+              event.preventDefault();
+              toggleSelected(c.id);
+            }
+          }}
+        >
+          {rowBody}
+        </div>
+      );
+    }
+    const row = (
+      <button
+        key={c.id}
+        onClick={() => onSelect(c.id)}
+        onPointerDown={() => startPress(c)}
+        onPointerUp={clearPress}
+        onPointerMove={clearPress}
+        onPointerLeave={clearPress}
+        onPointerCancel={clearPress}
+        onContextMenu={(event) => {
+          event.preventDefault();
+          clearPress();
+          setPeek(c);
+        }}
+        className={`chat-row ${active === c.id ? "selected" : ""}`}
+        aria-current={active === c.id ? "page" : undefined}
+      >
+        {rowBody}
       </button>
     );
     return c.kind === "secret" ? row : swipeRow(
       c.id,
-      c.pinned ? "Открепить" : "Закрепить",
-      () => onPinChat(c.id),
+      c.muted ? "Включить звук" : "Убрать звук",
+      () => onMuteChat(c.id),
       row,
+      [
+        {
+          label: c.muted ? "Включить звук" : "Убрать звук",
+          tone: "warn",
+          icon: c.muted ? <Bell size={18} /> : <BellOff size={18} />,
+          onAction: () => onMuteChat(c.id),
+        },
+        {
+          label: "Удалить",
+          tone: "danger",
+          icon: <Trash2 size={18} />,
+          onAction: () =>
+            setConfirmDelete({
+              title: "Удалить чат",
+              text: `Удалить чат с ${c.name} без возможности восстановления?`,
+              ids: [c.id],
+            }),
+        },
+      ],
     );
   };
+  const peekMessages = peek
+    ? data.messages.filter((m) => m.chatId === peek.id).slice(-4)
+    : [];
   return (
     <aside
       className="sidebar"
@@ -309,7 +431,54 @@ export function Sidebar({
         title={mode === "chats" ? "Чаты" : mode === "contacts" ? "Контакты" : "Звонки"}
         scrollRef={listRef}
         largeTitle={mode !== "chats"}
+        leading={
+          mode === "chats" ? (
+            <button
+              type="button"
+              className="tg-edit-toggle"
+              onClick={() => {
+                setEditing((v) => !v);
+                setSelected(new Set());
+              }}
+            >
+              {editing ? "Готово" : "Изм."}
+            </button>
+          ) : undefined
+        }
+        compactTitle={
+          mode === "chats" ? (
+            <span className="tg-chats-title">Чаты</span>
+          ) : undefined
+        }
         rightAction={
+          mode === "chats" ? (
+            <>
+              <button
+                type="button"
+                className="tg-circle-btn"
+                aria-label="Секретные чаты"
+                aria-pressed={filter === "secret"}
+                onClick={() => setFilter(filter === "secret" ? "all" : "secret")}
+              >
+                <ShieldCheck size={18} />
+              </button>
+              <button
+                type="button"
+                className="tg-circle-btn"
+                aria-label="Новый чат"
+                onClick={onNew}
+              >
+                <Plus size={18} />
+              </button>
+              <IconButton
+                icon={SquarePen}
+                label="Новый чат"
+                onClick={onNew}
+                className="compose-new"
+                size={18}
+              />
+            </>
+          ) : (
             <IconButton
               icon={
                 mode === "contacts"
@@ -329,6 +498,7 @@ export function Sidebar({
               className="compose-new"
               size={18}
             />
+          )
         }
       >
         <SearchBox
@@ -348,7 +518,7 @@ export function Sidebar({
           <TGPillTabs
             label="Фильтры чатов"
             options={[
-              { id: "all", label: "Все чаты", count: data.chats.filter((c) => c.kind !== "saved").length },
+              { id: "all", label: "Все", count: data.chats.filter((c) => c.kind !== "saved").length },
               { id: "direct", label: "Личные" },
               { id: "group", label: "Группы" },
             ]}
@@ -431,7 +601,11 @@ export function Sidebar({
                     <ChevronRight size={12} />
                   )}
                 </button>
-                {pinnedOpen && filtered.filter((c) => c.pinned).map(renderChat)}
+                {pinnedOpen && (
+                  <div className="pinned-card">
+                    {filtered.filter((c) => c.pinned).map(renderChat)}
+                  </div>
+                )}
               </>
             )}
             {filtered.filter((c) => !c.pinned).map(renderChat)}
@@ -572,6 +746,163 @@ export function Sidebar({
           Tract Web <b>1.0</b>
         </span>
       </div>
+      {editing && (
+        <div className="tg-edit-bar">
+          <button
+            type="button"
+            className="tg-edit-bar-btn"
+            onClick={() => {
+              onReadAll();
+              setEditing(false);
+              setSelected(new Set());
+            }}
+          >
+            Прочитать все
+          </button>
+          <button
+            type="button"
+            className="tg-edit-bar-btn danger"
+            disabled={!selected.size}
+            onClick={() =>
+              setConfirmDelete({
+                title: selected.size > 1 ? "Удалить чаты" : "Удалить чат",
+                text:
+                  selected.size > 1
+                    ? `Удалить ${selected.size} чатов без возможности восстановления?`
+                    : "Удалить чат без возможности восстановления?",
+                ids: [...selected],
+              })
+            }
+          >
+            Удалить
+          </button>
+        </div>
+      )}
+      {peek && (
+        <div className="tg-peek-backdrop" onClick={() => setPeek(null)}>
+          <div className="tg-peek-card" onClick={(event) => event.stopPropagation()}>
+            <div className="tg-peek-head">
+              <strong>{peek.name}</strong>
+              <span>
+                {persons.get(peek.id)?.online ? "в сети" : "был(а) недавно"}
+              </span>
+            </div>
+            <div className="tg-peek-thread">
+              {peekMessages.map((m) => (
+                <div
+                  key={m.id}
+                  className={`tg-peek-bubble ${
+                    m.senderId === data.me.id ? "out" : "in"
+                  }`}
+                >
+                  {m.text ||
+                    (m.type === "voice"
+                      ? "Голосовое сообщение"
+                      : m.type === "photo"
+                        ? "Фотография"
+                        : "Файл")}
+                </div>
+              ))}
+              {!peekMessages.length && (
+                <div className="tg-peek-empty">Нет сообщений</div>
+              )}
+            </div>
+          </div>
+          <div className="tg-peek-menu" onClick={(event) => event.stopPropagation()}>
+            <button
+              type="button"
+              onClick={() => {
+                onPinChat(peek.id);
+                setPeek(null);
+              }}
+            >
+              <Pin size={18} />
+              {peek.pinned ? "Открепить" : "Закрепить"}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                onMarkUnread(peek.id);
+                setPeek(null);
+              }}
+            >
+              <Mail size={18} />
+              Пометить как новое
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                onMuteChat(peek.id);
+                setPeek(null);
+              }}
+            >
+              <BellOff size={18} />
+              {peek.muted ? "Включить уведомления" : "Выключить уведомления"}
+            </button>
+            <button
+              type="button"
+              className="danger"
+              onClick={() => {
+                setConfirmDelete({
+                  title: "Удалить чат",
+                  text: `Удалить чат с ${peek.name} без возможности восстановления?`,
+                  ids: [peek.id],
+                });
+                setPeek(null);
+              }}
+            >
+              <Trash2 size={18} />
+              Удалить
+            </button>
+          </div>
+        </div>
+      )}
+      {confirmDelete && (
+        <div
+          className="tg-confirm-backdrop"
+          onClick={() => setConfirmDelete(null)}
+        >
+          <div
+            className="tg-confirm"
+            role="dialog"
+            aria-modal="true"
+            aria-label={confirmDelete.title}
+            onClick={(event) => event.stopPropagation()}
+          >
+            {confirmDelete.ids.length === 1 &&
+              (() => {
+                const chat = data.chats.find(
+                  (c) => c.id === confirmDelete.ids[0],
+                );
+                return chat ? (
+                  <Avatar name={chat.name} src={chat.avatar} size={56} />
+                ) : null;
+              })()}
+            <strong>{confirmDelete.title}</strong>
+            <p>{confirmDelete.text}</p>
+            <button
+              type="button"
+              className="tg-confirm-danger"
+              onClick={() => {
+                const ids = confirmDelete.ids;
+                setConfirmDelete(null);
+                setEditing(false);
+                setSelected(new Set());
+                ids.forEach((id) => onDeleteChat(id));
+              }}
+            >
+              Удалить
+            </button>
+            <button
+              type="button"
+              className="tg-confirm-cancel"
+              onClick={() => setConfirmDelete(null)}
+            >
+              Отмена
+            </button>
+          </div>
+        </div>
+      )}
     </aside>
   );
 }

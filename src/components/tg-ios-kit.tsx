@@ -9,6 +9,7 @@ import {
   useSyncExternalStore,
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
+  type Ref,
   type RefObject,
   type UIEventHandler,
 } from "react";
@@ -19,7 +20,9 @@ import {
   useMotionValue,
   useReducedMotion,
   useScroll,
+  useSpring,
   useTransform,
+  type MotionValue,
 } from "framer-motion";
 import { createPortal } from "react-dom";
 import { X } from "lucide-react";
@@ -29,6 +32,8 @@ import { animateX, bindHorizontalSwipe, swipeMotionEnabled } from "@/lib/swipe";
 
 export const TG_SPRING = { type: "spring", stiffness: 420, damping: 32, mass: 0.8 } as const;
 const ROW_REVEAL = 92;
+const ACTION_WIDTH = 104;
+const ACTION_GAP = 8;
 const MOBILE_VIEWPORT = "(max-width: 760px)";
 export const isTGMobileViewport = () => window.matchMedia(MOBILE_VIEWPORT).matches;
 const desktopSnapshot = () => false;
@@ -100,11 +105,15 @@ function TGListHeading({
   action,
   scrollRef,
   largeTitle,
+  leading,
+  compactTitle,
 }: {
   title: string;
   action: ReactNode;
   scrollRef: RefObject<HTMLDivElement | null>;
   largeTitle: boolean;
+  leading?: ReactNode;
+  compactTitle?: ReactNode;
 }) {
   const { scrollY } = useScroll({ container: scrollRef });
   const reduce = useReducedMotion();
@@ -113,7 +122,8 @@ function TGListHeading({
   if (!largeTitle) {
     return (
       <div className="sidebar-heading tg-header-heading compact-only">
-        <span className="tg-header-compact">{title}</span>
+        {leading && <div className="heading-leading">{leading}</div>}
+        <span className="tg-header-compact">{compactTitle ?? title}</span>
         <div className="heading-actions">{action}</div>
       </div>
     );
@@ -139,13 +149,17 @@ export function TGHeader({
   scrollRef,
   largeTitle = true,
   className = "",
+  leading,
+  compactTitle,
   children,
 }: {
   title?: string;
   rightAction?: ReactNode;
-  scrollRef?: RefObject<HTMLDivElement | null>;
+  scrollRef?: React.RefObject<HTMLDivElement | null>;
   largeTitle?: boolean;
   className?: string;
+  leading?: ReactNode;
+  compactTitle?: ReactNode;
   children: ReactNode;
 }) {
   return (
@@ -156,6 +170,8 @@ export function TGHeader({
           action={rightAction}
           scrollRef={scrollRef}
           largeTitle={largeTitle}
+          leading={leading}
+          compactTitle={compactTitle}
         />
       )}
       {children}
@@ -433,28 +449,96 @@ export function useTGActionSwipe({
   };
 }
 
+function TGSwipeAction({
+  x,
+  from,
+  to,
+  action,
+  open,
+  buttonRef,
+  onAction,
+}: {
+  x: MotionValue<number>;
+  from: number;
+  to: number;
+  action: { label: string; tone?: "warn" | "danger"; icon?: ReactNode; onAction: () => void };
+  open: boolean;
+  buttonRef?: Ref<HTMLButtonElement>;
+  onAction: () => void;
+}) {
+  // Each button grows out of nothing while the row travels its own window of
+  // the swipe, with the same spring the row settles on (iOS feel).
+  const raw = useTransform(x, (value) =>
+    Math.min(1, Math.max(0, (-value - from) / Math.max(1, to - from))),
+  );
+  const progress = useSpring(raw, { stiffness: 420, damping: 32, mass: 0.8 });
+  const scale = useTransform(progress, [0, 1], [0.35, 1]);
+  const opacity = useTransform(progress, [0, 0.25, 1], [0, 0.7, 1]);
+  return (
+    <motion.div
+      className="tg-row-action-wrap"
+      style={{ width: ACTION_WIDTH, scale, opacity }}
+    >
+      <button
+        ref={buttonRef}
+        type="button"
+        className={`tg-row-action ${action.tone ?? ""}`}
+        aria-hidden={!open}
+        tabIndex={open ? 0 : -1}
+        data-tg-swipe-ignore=""
+        onClick={onAction}
+      >
+        {action.icon}
+      </button>
+      <span className="tg-row-action-label">{action.label}</span>
+    </motion.div>
+  );
+}
+
 export function TGSwipeableRow({
   label,
   onAction,
+  actions,
   open,
   onOpenChange,
   children,
 }: {
-  label: string;
-  onAction: () => void;
+  label?: string;
+  onAction?: () => void;
+  actions?: {
+    label: string;
+    tone?: "warn" | "danger";
+    icon?: ReactNode;
+    onAction: () => void;
+  }[];
   open: boolean;
   onOpenChange: (open: boolean) => void;
   children: ReactNode;
 }) {
   const button = useRef<HTMLButtonElement>(null);
   const front = useRef<HTMLDivElement>(null);
+  const list =
+    actions && actions.length
+      ? actions
+      : [{ label: label ?? "", onAction: onAction ?? (() => {}) }];
+  const reveal = ACTION_WIDTH * list.length + ACTION_GAP * (list.length - 1) + 16;
+  // The swipe is split into equal slots from the right: the rightmost button
+  // grows over the first slot, the next one over the second, and so on. Nothing
+  // waits for its own left edge — otherwise the first button would sit hidden
+  // for the first half of the gesture.
+  const step = reveal / list.length;
+  const swipeWindow = (index: number) => {
+    const order = list.length - 1 - index;
+    return { from: order * step, to: (order + 1) * step };
+  };
   const { x, handlers } = useTGActionSwipe({
     enabled: true,
-    resting: open ? -ROW_REVEAL : 0,
+    width: reveal,
+    resting: open ? -reveal : 0,
     onRelease: (offset) => {
-      const revealed = offset < -ROW_REVEAL / 2;
+      const revealed = offset < -reveal / 2;
       onOpenChange(revealed);
-      return revealed ? -ROW_REVEAL : 0;
+      return revealed ? -reveal : 0;
     },
   });
   return (
@@ -473,18 +557,23 @@ export function TGSwipeableRow({
         requestAnimationFrame(() => button.current?.focus());
       }}
     >
-      <button
-        ref={button}
-        type="button"
-        className="tg-row-action"
-        style={{ width: ROW_REVEAL }}
-        aria-hidden={!open}
-        tabIndex={open ? 0 : -1}
-        data-tg-swipe-ignore=""
-        onClick={() => { onOpenChange(false); onAction(); }}
-      >
-        {label}
-      </button>
+      <div className="tg-row-actions" style={{ width: reveal }}>
+        {list.map((action, i) => (
+          <TGSwipeAction
+            key={action.label + i}
+            x={x}
+            from={swipeWindow(i).from}
+            to={swipeWindow(i).to}
+            action={action}
+            open={open}
+            buttonRef={i === list.length - 1 ? button : undefined}
+            onAction={() => {
+              onOpenChange(false);
+              action.onAction();
+            }}
+          />
+        ))}
+      </div>
       <motion.div
         ref={front}
         className="tg-row-front"

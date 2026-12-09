@@ -1690,6 +1690,14 @@ export default function Messenger({
             onContact={direct}
             onCall={callFromLog}
             onPinChat={(chatId) => void doAct("chat-pin", { chatId })}
+            onDeleteChat={(chatId) => void doAct("chat-delete", { chatId })}
+            onMuteChat={(chatId) => void doAct("chat-mute", { chatId })}
+            onMarkUnread={(chatId) => void doAct("chat-unread", { chatId })}
+            onReadAll={() => {
+              data.chats
+                .filter((c) => c.unread > 0)
+                .forEach((c) => void doAct("read", { chatId: c.id }));
+            }}
             connected={connected}
             search={inactive ? "" : search}
             setSearch={setSearch}
