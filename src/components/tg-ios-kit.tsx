@@ -384,8 +384,14 @@ export function useTGActionSwipe({
       start.current = null;
       settle(resting);
     }
-    if (!enabled || event.pointerType !== "touch" || !event.isPrimary ||
-      swipeActionAt(event.target, event.clientX) !== event.currentTarget) return;
+    if (
+      !enabled ||
+      !event.isPrimary ||
+      (event.pointerType !== "touch" && event.pointerType !== "mouse") ||
+      swipeActionAt(event.target, event.clientX) !== event.currentTarget
+    ) {
+      return;
+    }
     start.current = { id: event.pointerId, x: event.clientX, y: event.clientY, origin: x.get(), locked: false };
     surface.current = event.currentTarget;
     offset.current = resting;
