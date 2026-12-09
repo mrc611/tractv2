@@ -50,6 +50,13 @@ function attach(host: HTMLElement, mode: Mode) {
   input.addEventListener("focus", () => input.blur());
 
   label.addEventListener("click", (e) => {
+    // A disabled key must stay silent: cancelling the label's default also
+    // stops the hidden switch from toggling and ticking.
+    if (host.matches(":disabled, [aria-disabled='true']")) {
+      e.preventDefault();
+      e.stopPropagation();
+      return;
+    }
     if (mode === "tap") return; // tick + let the click bubble to the host
     e.stopPropagation();
     const held = hold && e.isTrusted && e.timeStamp - hold.time >= HOLD_MS;
@@ -68,6 +75,9 @@ function attach(host: HTMLElement, mode: Mode) {
 
 const RULES: [string, Mode][] = [
   ['.tg-tab, [role="switch"], .reaction-scroll button, .reaction-more, .message-actions button', "tap"],
+  // Passcode screens: keys, delete, "forgot", and the setup rows. Without an
+  // overlay the real tap never reaches a switch, so iOS 26.5+ stays silent.
+  [".tg-passcode-lock button, .tg-passcode-settings button", "tap"],
   [".bubble.text, .bubble.photo", "hold"],
 ];
 

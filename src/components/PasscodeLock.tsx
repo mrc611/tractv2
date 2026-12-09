@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { ArrowLeft, LockKeyhole, LoaderCircle, X } from "lucide-react";
-import { haptic } from "@/lib/haptics";
+import { haptic, tapHaptic } from "@/lib/haptics";
 import { verifyPasscode, lockRemaining } from "@/lib/passcode";
 
 // Экран блокировки приложения кодом, как «Пасс-код» в Telegram iOS.
@@ -49,7 +49,7 @@ export function PasscodeLock({
 
   const append = (digit: string) => {
     if (busy || isLocked || value.length >= DOT_COUNT) return;
-    haptic();
+    tapHaptic();
     const next = value + digit;
     setValue(next);
     // Как в Telegram iOS: код проверяется сразу после ввода последней цифры.
@@ -58,7 +58,7 @@ export function PasscodeLock({
 
   const back = () => {
     if (busy || isLocked) return;
-    haptic();
+    tapHaptic();
     setValue((v) => v.slice(0, -1));
   };
 
@@ -177,7 +177,7 @@ export function PasscodeLock({
             className="tg-passcode-forgot"
             disabled={busy || isLocked}
             onClick={() => {
-              haptic();
+              tapHaptic();
               onForgot();
             }}
           >

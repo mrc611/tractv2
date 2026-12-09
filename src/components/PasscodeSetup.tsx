@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { ArrowLeft, LoaderCircle, LockKeyhole } from "lucide-react";
 import { api } from "@/lib/types";
-import { haptic } from "@/lib/haptics";
+import { haptic, tapHaptic } from "@/lib/haptics";
 import { removePasscode, setPasscode, verifyPasscode } from "@/lib/passcode";
 import { FormError } from "./ui";
 
@@ -33,7 +33,7 @@ export function PasscodeSetup({
 
   const append = (digit: string) => {
     if (busy || value.length >= DOT_COUNT) return;
-    haptic();
+    tapHaptic();
     const next = value + digit;
     setValue(next);
     // Как в Telegram iOS: шаг продолжается сразу после ввода последней цифры.
@@ -42,7 +42,7 @@ export function PasscodeSetup({
 
   const back = () => {
     if (busy) return;
-    haptic();
+    tapHaptic();
     setValue((v) => v.slice(0, -1));
   };
 
@@ -120,7 +120,10 @@ export function PasscodeSetup({
           : "";
 
   return (
-    <section className="tg-settings-page" aria-label="Код блокировки">
+    <section
+      className="tg-settings-page tg-passcode-settings"
+      aria-label="Код блокировки"
+    >
       <header className="tg-header">
         <button
           type="button"
@@ -154,7 +157,7 @@ export function PasscodeSetup({
                   type="button"
                   className="tg-row"
                   onClick={() => {
-                    haptic();
+                    tapHaptic();
                     setIntent("change");
                     setError("");
                     setValue("");
@@ -171,7 +174,7 @@ export function PasscodeSetup({
                   type="button"
                   className="tg-row danger"
                   onClick={() => {
-                    haptic();
+                    tapHaptic();
                     setIntent("remove");
                     setError("");
                     setValue("");
@@ -191,7 +194,7 @@ export function PasscodeSetup({
                   type="button"
                   className="tg-row"
                   onClick={() => {
-                    haptic();
+                    tapHaptic();
                     setIntent("change");
                     setError("");
                     setValue("");
