@@ -2791,7 +2791,6 @@ export default function Messenger({
           active={activeTab}
           unread={unreadTotal}
           onSelect={switchTab}
-          onSearch={openSearch}
         />
       )}
       {toast && (

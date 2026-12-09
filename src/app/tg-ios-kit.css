@@ -77,6 +77,10 @@
 .tg-thread-content .bubble {
   border-radius: var(--r-bubble);
   --tg-bubble-fill: var(--surface);
+  /* Left-swipe reply: horizontal pans are handled in JS; keep vertical
+     scrolling for the browser but stop it from stealing (pointercancel)
+     horizontal swipes started on bubble content. */
+  touch-action: pan-y;
 }
 .tg-thread-content .outgoing .bubble {
   border-radius: var(--r-bubble);

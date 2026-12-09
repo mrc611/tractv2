@@ -22,7 +22,7 @@ import {
   useTransform,
 } from "framer-motion";
 import { createPortal } from "react-dom";
-import { Search, X } from "lucide-react";
+import { X } from "lucide-react";
 import { swipeActionAt } from "@/lib/action-swipe";
 import { haptic, tapHaptic } from "@/lib/haptics";
 import { animateX, bindHorizontalSwipe, swipeMotionEnabled } from "@/lib/swipe";
@@ -167,12 +167,10 @@ export function TGTabBar<Id extends string>({
   tabs,
   activeTab,
   onChange,
-  onSearch,
 }: {
   tabs: { id: Id; label: string; icon: ReactNode; badge?: number }[];
   activeTab: Id;
   onChange: (tab: Id) => void;
-  onSearch?: () => void;
 }) {
   const indicator = useRef<HTMLSpanElement>(null);
   const tap = useRef<{ from: string; to: Id } | null>(null);
@@ -297,19 +295,6 @@ export function TGTabBar<Id extends string>({
         </button>
       ))}
     </nav>
-    {onSearch && (
-      <button
-        type="button"
-        className="tg-search-fab"
-        aria-label="Поиск"
-        onClick={() => {
-          tapHaptic();
-          onSearch();
-        }}
-      >
-        <Search size={24} strokeWidth={1.9} />
-      </button>
-    )}
     </>
   );
 }
@@ -429,7 +414,11 @@ export function useTGActionSwipe({
       onPointerMove: move,
       onPointerUp: finish,
       onPointerCancel: (event: TGPointer) => finish(event, true),
-      onLostPointerCapture: (event: TGPointer) => finish(event, true),
+      onLostPointerCapture: (event: TGPointer) => {
+        // lostpointercapture bubbles. Retargeting capture to this element
+        // emits it on an inner child; only losing our own capture cancels.
+        if (event.target === event.currentTarget) finish(event, true);
+      },
       onClickCapture: (event: React.MouseEvent<HTMLElement>) => {
         if (event.detail > 0 && suppressClick.current) {
           suppressClick.current = false;
