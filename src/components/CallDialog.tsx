@@ -52,6 +52,7 @@ export function CallDialog({
     [minimized, setMinimized] = useState(false),
     [seconds, setSeconds] = useState(0);
   const speakerRef = useRef(target.video);
+  const wakeLock = useRef<WakeLockSentinel | null>(null);
   const pc = useRef<RTCPeerConnection | null>(null),
     local = useRef<MediaStream | null>(null),
     id = useRef(target.incomingId || ""),
@@ -127,6 +128,70 @@ export function CallDialog({
     speakerRef.current = speaker;
     if (remoteRef.current) remoteRef.current.volume = speaker ? 1 : 0.35;
   }, [speaker]);
+
+  // Keep the screen awake while a call is open so the OS does not suspend
+  // the page and drop the microphone / connection.
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        if ("wakeLock" in navigator) {
+          const lock = await (navigator as Navigator & {
+            wakeLock?: { request: (t: string) => Promise<WakeLockSentinel> };
+          }).wakeLock?.request("screen");
+          if (!cancelled && lock) wakeLock.current = lock;
+          else lock?.release().catch(() => {});
+        }
+      } catch {
+        /* Wake Lock is optional. */
+      }
+    })();
+    return () => {
+      cancelled = true;
+      wakeLock.current?.release().catch(() => {});
+      wakeLock.current = null;
+    };
+  }, []);
+
+  // Video calls: move the remote picture to Picture-in-Picture when the app
+  // is backgrounded or the call is minimized, so the caller stays visible.
+  useEffect(() => {
+    if (!target.video) return;
+    const requestPip = async () => {
+      const el = remoteRef.current;
+      if (!el || !document.pictureInPictureEnabled) return;
+      try {
+        if (!document.pictureInPictureElement) await el.requestPictureInPicture();
+      } catch {
+        /* PiP is optional and may be blocked. */
+      }
+    };
+    const exitPip = async () => {
+      try {
+        if (document.pictureInPictureElement) await document.exitPictureInPicture();
+      } catch {
+        /* PiP is optional. */
+      }
+    };
+    const onVisibility = () => {
+      if (document.hidden) void requestPip();
+      else void exitPip();
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisibility);
+      void exitPip();
+    };
+  }, [target.video]);
+
+  useEffect(() => {
+    if (!target.video) return;
+    const el = remoteRef.current;
+    if (!el || !document.pictureInPictureEnabled) return;
+    if (minimized) void el.requestPictureInPicture().catch(() => {});
+    else if (document.pictureInPictureElement === el)
+      void document.exitPictureInPicture().catch(() => {});
+  }, [minimized, target.video]);
 
   const stop = useCallback(() => {
     local.current?.getTracks().forEach((t) => t.stop());
@@ -232,6 +297,7 @@ export function CallDialog({
             e.streams[0] || new MediaStream([e.track]);
           remoteRef.current.volume = speakerRef.current ? 1 : 0.35;
           void remoteRef.current.play().catch(() => {});
+          void applyOutputRoute(speakerRef.current);
         }
       };
       conn.onicecandidate = (e) => {
@@ -445,6 +511,52 @@ export function CallDialog({
     }
   }
 
+  async function applyOutputRoute(speakerOn: boolean) {
+    const el = remoteRef.current;
+    if (!el) return;
+    // Android routing is handled by switchAudioRoute (input device). Only iOS
+    // needs setSinkId here.
+    const ios =
+      /iPhone|iPad|iPod/.test(navigator.userAgent) ||
+      (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+    if (!ios) return;
+    if (typeof el.setSinkId !== "function") {
+      el.volume = speakerOn ? 1 : 0.35;
+      return;
+    }
+    try {
+      // iOS only applies setSinkId to streams with more than one audio track.
+      const stream = el.srcObject as MediaStream | null;
+      if (stream && stream.getAudioTracks().length === 1) {
+        const track = stream.getAudioTracks()[0];
+        el.srcObject = new MediaStream([track, track.clone()]);
+      }
+      const devices = await navigator.mediaDevices.enumerateDevices();
+      const outputs = devices.filter((d) => d.kind === "audiooutput");
+      const label = (d: MediaDeviceInfo) => (d.label || "").toLowerCase();
+      let chosen: MediaDeviceInfo | undefined;
+      if (speakerOn) {
+        chosen = outputs.find(
+          (d) => label(d).includes("speaker") || label(d).includes("loud"),
+        );
+      } else {
+        chosen = outputs.find(
+          (d) =>
+            label(d).includes("receiver") ||
+            label(d).includes("earpiece") ||
+            label(d).includes("ear"),
+        );
+      }
+      if (!chosen)
+        chosen =
+          outputs.find((d) => label(d).includes("default")) || outputs[0];
+      if (chosen?.deviceId !== undefined) await el.setSinkId(chosen.deviceId);
+      el.volume = 1;
+    } catch {
+      el.volume = speakerOn ? 1 : 0.35;
+    }
+  }
+
   const close = () => {
     void finish(phase === "incoming");
     onClose();
@@ -616,6 +728,7 @@ export function CallDialog({
                   const next = !speaker;
                   setSpeaker(next);
                   void switchAudioRoute(next);
+                  void applyOutputRoute(next);
                 }}
               >
                 <span className="call-btn-icon">
