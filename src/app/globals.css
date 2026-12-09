@@ -7196,9 +7196,20 @@ html[data-keyboard="open"] .message-menu {
   display: flex;
   background: #0b0b0d;
   overflow: hidden;
+  animation: call-screen-in 0.28s var(--ease-out);
   transition:
     transform 0.32s var(--ease-spring),
     opacity 0.28s var(--ease-out);
+}
+@keyframes call-screen-in {
+  from {
+    opacity: 0;
+    transform: scale(1.02);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
 }
 .call-screen.minimized {
   transform: translateY(-110%);

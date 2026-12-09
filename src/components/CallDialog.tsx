@@ -46,9 +46,12 @@ export function CallDialog({
     [error, setError] = useState(""),
     [muted, setMuted] = useState(false),
     [camera, setCamera] = useState(target.video),
-    [speaker, setSpeaker] = useState(true),
+    // Audio calls default to the earpiece (top speaker); video calls keep
+    // the loudspeaker, since the phone is held away from the ear.
+    [speaker, setSpeaker] = useState(target.video),
     [minimized, setMinimized] = useState(false),
     [seconds, setSeconds] = useState(0);
+  const speakerRef = useRef(target.video);
   const pc = useRef<RTCPeerConnection | null>(null),
     local = useRef<MediaStream | null>(null),
     id = useRef(target.incomingId || ""),
@@ -120,6 +123,11 @@ export function CallDialog({
       void context?.close().catch(() => {});
     };
   }, [phase]);
+  useEffect(() => {
+    speakerRef.current = speaker;
+    if (remoteRef.current) remoteRef.current.volume = speaker ? 1 : 0.35;
+  }, [speaker]);
+
   const stop = useCallback(() => {
     local.current?.getTracks().forEach((t) => t.stop());
     local.current = null;
@@ -144,8 +152,23 @@ export function CallDialog({
   );
   useEffect(() => {
     alive.current = true;
+    // Declare a call session so mobile OS routes audio to the earpiece by
+    // default (iOS Safari). Restore the previous type on unmount.
+    const nav = navigator as Navigator & { audioSession?: { type: string } };
+    const previousType = nav.audioSession?.type;
+    try {
+      if (nav.audioSession) nav.audioSession.type = "play-and-record";
+    } catch {
+      /* Audio session API is optional. */
+    }
     return () => {
       alive.current = false;
+      try {
+        const nav2 = navigator as Navigator & { audioSession?: { type: string } };
+        if (nav2.audioSession && previousType) nav2.audioSession.type = previousType;
+      } catch {
+        /* Audio session API is optional. */
+      }
       stop();
       if (id.current && !ended.current) void finish();
     };
@@ -159,6 +182,7 @@ export function CallDialog({
     }
     queue.current = [];
     seen.current.clear();
+    // eslint-disable-next-line react-hooks/purity
     ringStart.current = Date.now();
     started.current = 0;
     ended.current = false;
@@ -170,8 +194,19 @@ export function CallDialog({
         throw new Error(
           "Для звонков нужен современный браузер и соединение HTTPS.",
         );
+      // On Android Chrome the WebRTC audio route follows the chosen input
+      // device: an earpiece input routes output to the earpiece. Pick the
+      // device that matches the requested speaker state.
+      const audioDeviceId = await pickAudioInput(speakerRef.current);
+      const audioConstraints: MediaTrackConstraints = audioDeviceId
+        ? {
+            deviceId: { exact: audioDeviceId },
+            echoCancellation: true,
+            noiseSuppression: true,
+          }
+        : { echoCancellation: true, noiseSuppression: true };
       const stream = await navigator.mediaDevices.getUserMedia({
-        audio: { echoCancellation: true, noiseSuppression: true },
+        audio: audioConstraints,
         video: target.video
           ? { facingMode: "user", width: 640, height: 480 }
           : false,
@@ -195,6 +230,7 @@ export function CallDialog({
         if (remoteRef.current) {
           remoteRef.current.srcObject =
             e.streams[0] || new MediaStream([e.track]);
+          remoteRef.current.volume = speakerRef.current ? 1 : 0.35;
           void remoteRef.current.play().catch(() => {});
         }
       };
@@ -240,6 +276,7 @@ export function CallDialog({
             .splice(0)
             .map((candidate) => api("call-ice", { id: id.current, candidate })),
         );
+        // eslint-disable-next-line react-hooks/purity
         ringStart.current = Date.now();
         setPhase("ringing");
       }
@@ -329,6 +366,85 @@ export function CallDialog({
     }, 700);
     return () => clearInterval(timer);
   }, [phase, finish, meId, stop]);
+  async function pickAudioInput(speakerOn: boolean): Promise<string | undefined> {
+    // iOS routing is handled by the audio session type; do not touch input
+    // devices there, since labels are unavailable and switching can break.
+    const ios =
+      /iPhone|iPad|iPod/.test(navigator.userAgent) ||
+      (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+    if (ios) return undefined;
+    if (!navigator.mediaDevices?.enumerateDevices) return undefined;
+    try {
+      // Labels are only available after permission has been granted.
+      const probe = await navigator.mediaDevices.getUserMedia({ audio: true });
+      probe.getTracks().forEach((t) => t.stop());
+      const devices = await navigator.mediaDevices.enumerateDevices();
+      const inputs = devices.filter((d) => d.kind === "audioinput");
+      const label = (d: MediaDeviceInfo) => (d.label || "").toLowerCase();
+      const earpiece = inputs.find(
+        (d) =>
+          label(d).includes("earpiece") ||
+          label(d).includes("ear piece") ||
+          label(d).includes("receiver"),
+      );
+      const speakerphone = inputs.find(
+        (d) =>
+          label(d).includes("speakerphone") ||
+          label(d).includes("speaker phone") ||
+          label(d).includes("loud"),
+      );
+      const fallback =
+        inputs.find((d) => label(d).includes("default")) || inputs[0];
+      const chosen = speakerOn
+        ? speakerphone || fallback
+        : earpiece || fallback;
+      return chosen?.deviceId;
+    } catch {
+      return undefined;
+    }
+  }
+
+  async function switchAudioRoute(speakerOn: boolean) {
+    const conn = pc.current;
+    if (!conn || !local.current) {
+      if (remoteRef.current) remoteRef.current.volume = speakerOn ? 1 : 0.35;
+      return;
+    }
+    const newDeviceId = await pickAudioInput(speakerOn);
+    if (!newDeviceId) {
+      if (remoteRef.current) remoteRef.current.volume = speakerOn ? 1 : 0.35;
+      return;
+    }
+    try {
+      const newStream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          deviceId: { exact: newDeviceId },
+          echoCancellation: true,
+          noiseSuppression: true,
+        },
+        video: false,
+      });
+      const newTrack = newStream.getAudioTracks()[0];
+      const oldTrack = local.current.getAudioTracks()[0];
+      if (newTrack && oldTrack) {
+        const sender = conn
+          .getSenders()
+          .find((s) => s.track?.kind === "audio");
+        if (sender) await sender.replaceTrack(newTrack);
+        oldTrack.stop();
+        local.current.removeTrack(oldTrack);
+        local.current.addTrack(newTrack);
+      }
+      newStream.getTracks().forEach((t) => {
+        if (t !== newTrack) t.stop();
+      });
+      if (localRef.current) localRef.current.srcObject = local.current;
+      if (remoteRef.current) remoteRef.current.volume = 1;
+    } catch {
+      if (remoteRef.current) remoteRef.current.volume = speakerOn ? 1 : 0.35;
+    }
+  }
+
   const close = () => {
     void finish(phase === "incoming");
     onClose();
@@ -499,8 +615,7 @@ export function CallDialog({
                   tapHaptic();
                   const next = !speaker;
                   setSpeaker(next);
-                  if (remoteRef.current)
-                    remoteRef.current.volume = next ? 1 : 0.35;
+                  void switchAudioRoute(next);
                 }}
               >
                 <span className="call-btn-icon">
