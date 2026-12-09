@@ -23,6 +23,7 @@ import {
   EyeOff,
   LoaderCircle,
   LogOut,
+  LockKeyhole,
   MonitorSmartphone,
   Palette,
   RefreshCw,
@@ -38,7 +39,9 @@ import { PhoneInput } from "./PhoneInput";
 import { api, type Action, type Snapshot } from "@/lib/types";
 import { disablePush, enablePush, pushAvailable } from "@/lib/push-client";
 import { forcePwaUpdate } from "@/lib/pwa";
+import { hasPasscode } from "@/lib/passcode";
 import { AvatarCropper } from "./AvatarCropper";
+import { PasscodeSetup } from "./PasscodeSetup";
 import { useScreenHistory } from "@/lib/nav";
 import { haptic } from "@/lib/haptics";
 type InstallPrompt = Event & {
@@ -54,7 +57,8 @@ type Screen =
   | "data"
   | "appearance"
   | "admin"
-  | "password";
+  | "password"
+  | "passcode-lock";
 type DeviceSession = { current: boolean; agent: string; createdAt: string };
 const TITLES: Record<Exclude<Screen, null>, string> = {
   edit: "Мой профиль",
@@ -65,6 +69,7 @@ const TITLES: Record<Exclude<Screen, null>, string> = {
   appearance: "Оформление",
   admin: "Администрирование",
   password: "Сменить пароль",
+  "passcode-lock": "Код блокировки",
 };
 function deviceName(agent: string) {
   const system = /iPhone/.test(agent)
@@ -1023,6 +1028,13 @@ export function MobileSettings({
                 </TGSectionGroup>
                 <TGSectionGroup>
                   {navRow(
+                    "passcode-lock",
+                    "Код блокировки",
+                    "Закрыть приложение кодом",
+                    LockKeyhole,
+                    "grey",
+                  )}
+                  {navRow(
                     "password",
                     "Сменить пароль",
                     "Безопасность аккаунта",
@@ -1080,6 +1092,12 @@ export function MobileSettings({
                 </p>
                 <FormError error={error} />
               </div>
+            ) : screen === "passcode-lock" ? (
+              <PasscodeSetup
+                userId={data.me.id}
+                hasPasscode={hasPasscode(data.me.id)}
+                onDone={() => setScreen(null)}
+              />
             ) : screen === "password" ? (
               <form className="tg-card tg-form tg-sub" onSubmit={changePassword}>
                 <div className="form-section-heading">Смена пароля</div>

@@ -106,6 +106,8 @@ import { haptic } from "@/lib/haptics";
 import { isImage, preparePhoto } from "@/lib/image";
 import { markAppReady } from "./Splash";
 import { useKeyboard } from "@/lib/keyboard";
+import { PasscodeLock } from "./PasscodeLock";
+import { hasPasscode, removePasscode } from "@/lib/passcode";
 
 type Attachment = {
   type: "photo" | "file" | "voice";
@@ -230,6 +232,13 @@ export default function Messenger({
     [recording, setRecording] = useState(false),
     [recordSecs, setRecordSecs] = useState(0);
   const [hiddenPins, setHiddenPins] = useState<string[]>([]);
+  // Блокировка приложения кодом (как «Пасс-код» в Telegram iOS). Код —
+  // локальный для устройства (localStorage), поэтому решение о блокировке
+  // принимаем по хранилищу этого устройства, а не по серверному флагу.
+  const [passcodeLocked, setPasscodeLocked] = useState(
+    hasPasscode(data.me.id),
+  );
+  const passcodeHideTime = useRef(0);
   const searchRef = useRef<HTMLInputElement>(null),
     inputRef = useRef<HTMLTextAreaElement>(null),
     uploadRef = useRef<HTMLInputElement>(null),
@@ -934,6 +943,21 @@ export default function Messenger({
       window.removeEventListener("online", resume);
     };
   }, [ready, sync]);
+  // Возвращение из фона блокирует приложение кодом, если он установлен на
+  // этом устройстве.
+  useEffect(() => {
+    if (!hasPasscode(data.me.id)) return;
+    let hide = 0;
+    const handle = () => {
+      if (document.visibilityState === "hidden") hide = Date.now();
+      else if (hide) {
+        setPasscodeLocked(true);
+        hide = 0;
+      }
+    };
+    document.addEventListener("visibilitychange", handle);
+    return () => document.removeEventListener("visibilitychange", handle);
+  }, [data.me.id]);
   const act = useCallback(
     async (action: string, payload: Record<string, unknown> = {}) => {
       if (!ready)
@@ -1455,11 +1479,12 @@ export default function Messenger({
   const logoutNow = async () => {
     // Do not keep receiving notifications on a device the user just left.
     await disablePush().catch(() => {});
-    await api("logout");
+    await api("logout").catch(() => {});
     // Cached media is keyed only by message id and the service worker serves
     // it before checking the session. Leaving it behind would let the next
     // account on this device read the previous account's attachments.
     await clearMediaCache();
+    removePasscode(data.me.id);
     for (let index = localStorage.length - 1; index >= 0; index--) {
       const key = localStorage.key(index);
       if (
@@ -1546,6 +1571,16 @@ export default function Messenger({
           : peer?.online
             ? "в сети"
             : "был(а) недавно";
+  if (passcodeLocked) {
+    // Приложение заблокировано кодом: ничего кроме экрана ввода кода не показываем.
+    return (
+      <PasscodeLock
+        userId={data.me.id}
+        onUnlock={() => setPasscodeLocked(false)}
+        onForgot={() => void logoutNow()}
+      />
+    );
+  }
   return (
     <MotionConfig reducedMotion={data.me.preferences.animations === false ? "always" : "user"}>
     <main

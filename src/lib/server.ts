@@ -27,10 +27,10 @@ import {
 import { randomBytes, createHash } from "node:crypto";
 import { cookies, headers } from "next/headers";
 import { ApiError } from "./server-errors";
-import { checkPassword, hashPassword } from "./password";
+import { checkPassword, hashPassword, hashPasscode } from "./password";
 import type { Person, Snapshot } from "./types";
 export { ApiError } from "./server-errors";
-export { checkPassword, hashPassword } from "./password";
+export { checkPassword, hashPassword, hashPasscode } from "./password";
 export type DbUser = typeof users.$inferSelect;
 export const fail = (message: string, status = 400): never => {
   throw new ApiError(message, status);
@@ -373,6 +373,8 @@ export async function snapshot(u: DbUser): Promise<Snapshot> {
       workspace: u.workspace,
       preferences: u.preferences,
       discoverable: u.discoverable,
+      // Код блокировки приложения настроен на этом аккаунте.
+      passcode: Boolean(u.passcodeHash),
     },
     people,
     chats: mine.map(({ chat: c, member: m }) => {

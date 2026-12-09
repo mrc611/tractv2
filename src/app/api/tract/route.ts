@@ -38,6 +38,7 @@ import {
   digest,
   fail,
   hashPassword,
+  hashPasscode,
   limit,
   logout,
   messageAccess,
@@ -463,6 +464,31 @@ async function handlePost(
       await db
         .delete(sessions)
         .where(and(eq(sessions.userId, uid), ne(sessions.token, current)));
+      return json({ ok: true });
+    }
+    if (action === "passcode-set") {
+      await limit("passcode:" + uid, 30);
+      const next =
+        typeof b.passcode === "string" ? b.passcode.trim() : null;
+      const current =
+        typeof b.current === "string" ? b.current.trim() : "";
+      // Код уже установлен: смена или удаление требуют подтверждения старого кода.
+      if (me.passcodeHash) {
+        if (!current) fail("Введите текущий код");
+        if (!checkPassword(current, me.passcodeHash))
+          fail("Текущий код неверен", 403);
+      }
+      if (next) {
+        await db
+          .update(users)
+          .set({ passcodeHash: hashPasscode(next) })
+          .where(eq(users.id, uid));
+      } else {
+        await db
+          .update(users)
+          .set({ passcodeHash: null })
+          .where(eq(users.id, uid));
+      }
       return json({ ok: true });
     }
     if (action === "profile") {

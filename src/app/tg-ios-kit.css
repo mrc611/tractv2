@@ -569,3 +569,255 @@ html.tg-cropping body {
 .tg-alert-card button.danger {
   color: #ff453a;
 }
+
+/* Экран блокировки кодом (как «Пасс-код» в Telegram iOS). */
+.tg-passcode-lock {
+  position: fixed;
+  inset: 0;
+  z-index: 600;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  padding-bottom: calc(24px + env(safe-area-inset-bottom));
+  background: #000;
+  animation: tg-fade-in 0.16s ease;
+  overflow-y: auto;
+}
+.tg-passcode-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  background: rgba(0, 0, 0, 0.55);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  animation: tg-fade-in 0.16s ease;
+}
+.tg-passcode-card {
+  width: min(320px, 100%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  position: relative;
+  overflow: hidden;
+  border-radius: 26px;
+  background: rgba(28, 28, 30, 0.92);
+  backdrop-filter: blur(30px) saturate(180%);
+  -webkit-backdrop-filter: blur(30px) saturate(180%);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: #fff;
+  text-align: center;
+  animation: tg-dialog-in 0.2s cubic-bezier(0.32, 0.72, 0, 1);
+}
+.tg-passcode-head {
+  padding: 34px 20px 10px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+}
+.tg-passcode-icon {
+  color: var(--accent);
+  filter: drop-shadow(0 0 10px rgba(124, 232, 200, 0.35));
+}
+.tg-passcode-title {
+  font-size: 19px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+.tg-passcode-subtitle {
+  font-size: 14px;
+  color: rgba(255, 255, 255, 0.62);
+  line-height: 1.45;
+}
+.tg-passcode-dots {
+  display: flex;
+  justify-content: center;
+  gap: 12px;
+  padding: 6px 16px 22px;
+}
+.tg-passcode-dot {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 1.5px solid rgba(255, 255, 255, 0.45);
+  background: transparent;
+  transition: transform 0.12s ease, background 0.12s ease, border-color 0.12s ease;
+}
+.tg-passcode-dot.on {
+  background: var(--accent);
+  border-color: var(--accent);
+  box-shadow: 0 0 0 6px rgba(124, 232, 200, 0.2);
+  transform: scale(1.12);
+}
+.tg-passcode-dot-wrong {
+  border-color: #ff453a;
+  background: #ff453a;
+  animation: tg-passcode-wrong-dot 0.4s ease;
+}
+.tg-passcode-hint {
+  margin: 0 0 4px;
+  font-size: 12.5px;
+  color: rgba(255, 255, 255, 0.5);
+}
+.tg-passcode-keypad {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+  padding: 0 18px 4px;
+  width: 100%;
+}
+.tg-passcode-key-row {
+  display: flex;
+  gap: 8px;
+}
+.tg-passcode-key-spacer {
+  flex: 1;
+  visibility: hidden;
+}
+.tg-passcode-key {
+  height: 64px;
+  border-radius: 32px;
+  border: 0;
+  background: rgba(255, 255, 255, 0.06);
+  color: #fff;
+  font-size: 22px;
+  font-weight: 500;
+  transition: transform 0.06s ease, background 0.1s ease;
+}
+.tg-passcode-key:active {
+  background: rgba(255, 255, 255, 0.18);
+  transform: scale(0.94);
+}
+.tg-passcode-key:disabled {
+  opacity: 0.45;
+}
+.tg-passcode-key-del {
+  display: grid;
+  place-items: center;
+  color: #ff453a;
+}
+.tg-passcode-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px 20px 22px;
+  width: 100%;
+}
+.tg-passcode-forgot {
+  border: 0;
+  background: none;
+  color: #0a84ff;
+  font-size: 15px;
+  font-weight: 500;
+  text-align: center;
+  padding: 6px 0;
+}
+.tg-passcode-forgot:active { color: #3aa6f0; }
+.tg-passcode-forgot:disabled { opacity: 0.45; }
+.tg-passcode-submit {
+  height: 48px;
+  border-radius: 14px;
+  border: 0;
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-size: 17px;
+  font-weight: 600;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.15);
+  transition: transform 0.06s ease, opacity 0.1s ease, filter 0.1s ease;
+}
+.tg-passcode-submit:active {
+  transform: scale(0.97);
+  filter: brightness(1.15);
+}
+.tg-passcode-submit:disabled {
+  opacity: 0.5;
+  filter: grayscale(1);
+}
+.tg-passcode-lockout {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 6px 16px 14px;
+  font-size: 14px;
+  color: rgba(255, 255, 255, 0.7);
+}
+.tg-passcode-lockout > * { color: #ff453a; }
+.tg-passcode-error {
+  margin-top: 6px;
+  font-size: 13px;
+  color: #ff453a;
+  font-weight: 500;
+}
+.tg-passcode-wrong {
+  animation: tg-passcode-shake 0.42s cubic-bezier(0.36, 0.07, 0.19, 0.97);
+}
+@keyframes tg-passcode-shake {
+  0%, 100% { transform: translateX(0); }
+  20% { transform: translateX(-8px); }
+  40% { transform: translateX(8px); }
+  60% { transform: translateX(-6px); }
+  80% { transform: translateX(6px); }
+}
+@keyframes tg-passcode-wrong-dot {
+  0% { transform: scale(1); opacity: 1; }
+  50% { transform: scale(1.35); opacity: 0.7; }
+  100% { transform: scale(1); opacity: 1; }
+}
+
+/* Экран настройки кода блокировки (раздел настроек). */
+.ps-dot {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 1.5px solid rgba(255, 255, 255, 0.45);
+  background: transparent;
+  display: inline-block;
+}
+.ps-dot.on {
+  background: var(--accent);
+  border-color: var(--accent);
+  box-shadow: 0 0 0 5px rgba(124, 232, 200, 0.2);
+}
+.tg-settings-keypad {
+  padding: 6px 18px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+}
+.tg-settings-key-row {
+  display: flex;
+  gap: 8px;
+}
+.tg-settings-key {
+  flex: 1;
+  height: 56px;
+  border-radius: 14px;
+  border: 0;
+  background: rgba(255, 255, 255, 0.06);
+  color: #fff;
+  font-size: 20px;
+  font-weight: 500;
+  transition: transform 0.06s ease, background 0.1s ease;
+}
+.tg-settings-key:active {
+  background: rgba(255, 255, 255, 0.18);
+  transform: scale(0.95);
+}
+.tg-settings-key:disabled { opacity: 0.45; }
+.tg-settings-key-del {
+  color: #ff453a;
+  display: grid;
+  place-items: center;
+}
+
+@keyframes tg-fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes tg-dialog-in {
+  from { opacity: 0; transform: translateY(10px) scale(0.99); }
+  to { opacity: 1; transform: none; }
+}
+

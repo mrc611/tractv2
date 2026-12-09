@@ -15,6 +15,7 @@ export type Me = Person & {
   preferences: Record<string, string | boolean>;
   workspace: string;
   discoverable: boolean;
+  passcode: boolean;
 };
 export type Chat = {
   timerSeconds?: number;

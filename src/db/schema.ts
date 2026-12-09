@@ -22,6 +22,10 @@ export const users = pgTable(
     handle: text("handle"),
     discoverable: boolean("discoverable").notNull().default(true),
     password: text("password"),
+    // Device-local lock code (Tg iOS "Пасс-код"). scrypt-хеш, Duplicate на
+    // сервере, чтобы код не привязывался к одному браузеру и переживал
+    // очистку localStorage. Пусто — блокировка выключена.
+    passcodeHash: text("passcode_hash"),
     avatar: text("avatar").notNull().default(""),
     bio: text("bio").notNull().default(""),
     role: text("role").notNull().default("user"),
