@@ -59,6 +59,8 @@ export function CallDialog({
     queue = useRef<RTCIceCandidateInit[]>([]),
     remoteRef = useRef<HTMLVideoElement>(null),
     localRef = useRef<HTMLVideoElement>(null),
+    relayRef = useRef<HTMLAudioElement>(null),
+    relayCtx = useRef<AudioContext | null>(null),
     seen = useRef(new Set<string>()),
     started = useRef(0),
     ended = useRef(false),
@@ -126,6 +128,7 @@ export function CallDialog({
   }, [phase]);
   useEffect(() => {
     speakerRef.current = speaker;
+    if (relayRef.current) relayRef.current.volume = speaker ? 1 : 0.35;
     if (remoteRef.current) remoteRef.current.volume = speaker ? 1 : 0.35;
   }, [speaker]);
 
@@ -278,6 +281,12 @@ export function CallDialog({
     return () => {
       alive.current = false;
       try {
+        relayCtx.current?.close().catch(() => {});
+        relayCtx.current = null;
+      } catch {
+        /* ignore */
+      }
+      try {
         const nav2 = navigator as Navigator & { audioSession?: { type: string } };
         if (nav2.audioSession && previousType) nav2.audioSession.type = previousType;
       } catch {
@@ -341,13 +350,36 @@ export function CallDialog({
       pc.current = conn;
       stream.getTracks().forEach((t) => conn.addTrack(t, stream));
       conn.ontrack = (e) => {
+        const stream = e.streams[0] || new MediaStream([e.track]);
         if (remoteRef.current) {
-          remoteRef.current.srcObject =
-            e.streams[0] || new MediaStream([e.track]);
-          remoteRef.current.volume = speakerRef.current ? 1 : 0.35;
+          remoteRef.current.srcObject = stream;
+          // Audio is played through the Web Audio relay so setSinkId works on
+          // iOS (direct WebRTC-track audio ignores setSinkId there).
+          remoteRef.current.muted = true;
           void remoteRef.current.play().catch(() => {});
-          void applyOutputRoute(speakerRef.current);
         }
+        try {
+          const AudioCtx =
+            window.AudioContext ||
+            (window as Window & { webkitAudioContext?: typeof AudioContext })
+              .webkitAudioContext;
+          if (!AudioCtx) throw new Error("no audio context");
+          const ctx = new AudioCtx();
+          relayCtx.current = ctx;
+          const source = ctx.createMediaStreamSource(stream);
+          const dest = ctx.createMediaStreamDestination();
+          source.connect(dest);
+          if (relayRef.current) {
+            relayRef.current.srcObject = dest.stream;
+            relayRef.current.volume = speakerRef.current ? 1 : 0.35;
+            void relayRef.current.play().catch(() => {});
+          }
+          void ctx.resume().catch(() => {});
+        } catch {
+          /* Fall back to the video element audio. */
+          if (remoteRef.current) remoteRef.current.muted = false;
+        }
+        void applyOutputRoute(speakerRef.current);
       };
       conn.onicecandidate = (e) => {
         if (!e.candidate) return;
@@ -561,7 +593,7 @@ export function CallDialog({
   }
 
   async function applyOutputRoute(speakerOn: boolean) {
-    const el = remoteRef.current;
+    const el = relayRef.current || remoteRef.current;
     if (!el) return;
     // Android routing is handled by switchAudioRoute (input device). Only iOS
     // needs setSinkId here.
@@ -913,6 +945,7 @@ export function CallDialog({
         </div>
       </div>
     </section>
+    <audio ref={relayRef} autoPlay playsInline style={{ display: "none" }} />
     {minimized && (
       <button
         className="call-mini"
