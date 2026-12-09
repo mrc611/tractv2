@@ -1,6 +1,7 @@
 "use client";
 import { withBase } from "@/lib/base";
 import {
+  startTransition,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -289,18 +290,22 @@ export default function Messenger({
     setSettings((current) => current.open ? { open: false, session: current.session + 1 } : current);
   }, []);
   const switchTab = useCallback((tab: MobileTab) => {
-    setModal(null);
-    setPerson(null);
-    setMenu(false);
-    setMobileChat(false);
-    setChatSearch(null);
-    if (tab === "settings") {
-      setSettings((current) => current.open ? current : { ...current, open: true });
-    } else {
-      closeSettings();
-      setSection(tab);
-      setSearch("");
-    }
+    // Tab paging already animates on the compositor; rendering the next
+    // (mounted) screen must not block frames or restart that animation.
+    startTransition(() => {
+      setModal(null);
+      setPerson(null);
+      setMenu(false);
+      setMobileChat(false);
+      setChatSearch(null);
+      if (tab === "settings") {
+        setSettings((current) => current.open ? current : { ...current, open: true });
+      } else {
+        closeSettings();
+        setSection(tab);
+        setSearch("");
+      }
+    });
   }, [closeSettings]);
   const openSearch = useCallback(() => {
     if (activeTab === "chats") {

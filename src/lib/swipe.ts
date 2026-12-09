@@ -128,7 +128,11 @@ export function bindHorizontalSwipe(
     cancelSettling();
     if (translated) {
       element.style.transform = "";
-      if (indicator) indicator.element.style.transform = "";
+      if (indicator) {
+        indicator.element.style.transform = "";
+        // Restore the resting CSS transition after JS drove it per frame.
+        indicator.element.style.transition = "";
+      }
     }
     translated = false;
     reveal();
@@ -174,6 +178,9 @@ export function bindHorizontalSwipe(
   const paint = (g: Gesture, offset = g.offset) => {
     if (!translated && indicator) {
       indicator.element.getAnimations?.().find((animation) => animation.id === "tract-tab-tap")?.cancel();
+      // CSS transitions would lag every frame that this gesture writes and
+      // restart at release; the Web Animations spring drives the release.
+      indicator.element.style.transition = "none";
     }
     reveal(g.destination?.underlay);
     for (const track of tracks(g)) track.element.style.transform = track.transform(offset);
