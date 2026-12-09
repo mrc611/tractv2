@@ -130,10 +130,11 @@ export function CallDialog({
   }, [speaker]);
 
   // Keep the screen awake while a call is open so the OS does not suspend
-  // the page and drop the microphone / connection.
+  // the page and drop the microphone / connection. Reacquire the lock when
+  // the page becomes visible again, since the browser releases it on hide.
   useEffect(() => {
     let cancelled = false;
-    (async () => {
+    const acquire = async () => {
       try {
         if ("wakeLock" in navigator) {
           const lock = await (navigator as Navigator & {
@@ -145,11 +146,59 @@ export function CallDialog({
       } catch {
         /* Wake Lock is optional. */
       }
-    })();
+    };
+    void acquire();
+    const onVisible = () => {
+      if (document.visibilityState === "visible") void acquire();
+    };
+    document.addEventListener("visibilitychange", onVisible);
     return () => {
       cancelled = true;
+      document.removeEventListener("visibilitychange", onVisible);
       wakeLock.current?.release().catch(() => {});
       wakeLock.current = null;
+    };
+  }, []);
+
+
+  // Silent audio loop: keeps the audio pipeline alive in the background so the
+  // browser does not suspend the tab and drop the microphone.
+  useEffect(() => {
+    let context: AudioContext | null = null;
+    let oscillator: OscillatorNode | null = null;
+    let gain: GainNode | null = null;
+    let stopped = false;
+    try {
+      const shared = (window as Window & { __tractAudio?: AudioContext })
+        .__tractAudio;
+      context = shared || new AudioContext();
+      (window as Window & { __tractAudio?: AudioContext }).__tractAudio =
+        context;
+      void context.resume().catch(() => {});
+      oscillator = context.createOscillator();
+      gain = context.createGain();
+      gain.gain.value = 0.0001;
+      oscillator.connect(gain);
+      gain.connect(context.destination);
+      oscillator.start();
+    } catch {
+      context = null;
+    }
+    const keepAlive = window.setInterval(() => {
+      if (stopped) return;
+      void context?.resume().catch(() => {});
+    }, 5000);
+    return () => {
+      stopped = true;
+      window.clearInterval(keepAlive);
+      try {
+        oscillator?.stop();
+      } catch {
+        /* Ignore. */
+      }
+      oscillator?.disconnect();
+      gain?.disconnect();
+      // Do not close the shared context.
     };
   }, []);
 
@@ -557,10 +606,44 @@ export function CallDialog({
     }
   }
 
-  const close = () => {
+  const close = useCallback(() => {
     void finish(phase === "incoming");
     onClose();
-  };
+  }, [finish, phase, onClose]);
+
+  // Media Session: keep the OS audio focus and expose hang-up control so the
+  // call is treated as an active call in the background.
+  useEffect(() => {
+    if (!("mediaSession" in navigator)) return;
+    const ms = navigator.mediaSession;
+    try {
+      ms.metadata = new MediaMetadata({
+        title: target.person.name,
+        artist: target.video ? "Видеозвонок" : "Аудиозвонок",
+        album: "Tract",
+      });
+    } catch {
+      /* MediaMetadata is optional. */
+    }
+    const hangup = () => {
+      tapHaptic();
+      close();
+    };
+    try {
+      ms.setActionHandler("hangup" as MediaSessionAction, hangup);
+    } catch {
+      /* Action may be unsupported. */
+    }
+    ms.playbackState = "playing";
+    return () => {
+      try {
+        ms.setActionHandler("hangup" as MediaSessionAction, null);
+      } catch {
+        /* Ignore. */
+      }
+      ms.playbackState = "none";
+    };
+  }, [target.person.name, target.video, close]);
   const active = ["preparing", "ringing", "connecting", "active"].includes(
     phase,
   );
