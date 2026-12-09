@@ -61,6 +61,48 @@ export function hasPasscode(userId: string) {
   return Boolean(readStored(userId));
 }
 
+// Автоблокировка: через сколько минут бездействия (или ухода в фон)
+// приложение блокируется кодом. -1 — никогда, 0 — сразу при уходе в фон.
+export const AUTO_LOCK_OPTIONS = [0, 1, 2, 5, 30, 60, -1] as const;
+export type AutoLockMinutes = (typeof AUTO_LOCK_OPTIONS)[number];
+
+function autoLockKey(userId: string) {
+  return `tract-autolock:${userId}`;
+}
+
+export function getAutoLock(userId: string): AutoLockMinutes {
+  try {
+    const raw = localStorage.getItem(autoLockKey(userId));
+    if (raw === null) return 5;
+    const n = Number(raw);
+    if (!Number.isFinite(n)) return 5;
+    if (n === -1) return -1;
+    if (AUTO_LOCK_OPTIONS.includes(n as AutoLockMinutes))
+      return n as AutoLockMinutes;
+    return 5;
+  } catch {
+    return 5;
+  }
+}
+
+export function setAutoLock(userId: string, minutes: AutoLockMinutes) {
+  try {
+    localStorage.setItem(autoLockKey(userId), String(minutes));
+  } catch {
+    /* ignore */
+  }
+}
+
+export function autoLockLabel(minutes: AutoLockMinutes) {
+  if (minutes === -1) return "Никогда";
+  if (minutes === 0) return "Сразу";
+  if (minutes === 1) return "1 минута";
+  if (minutes >= 2 && minutes <= 4) return `${minutes} минуты`;
+  if (minutes === 5) return "5 минут";
+  if (minutes < 60) return `${minutes} минут`;
+  return "1 час";
+}
+
 async function deriveKey(passcode: string, salt: ArrayBuffer) {
   const enc = new TextEncoder();
   const material = await crypto.subtle.importKey(

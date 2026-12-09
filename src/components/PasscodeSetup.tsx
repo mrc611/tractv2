@@ -4,7 +4,16 @@ import { useState } from "react";
 import { ArrowLeft, LoaderCircle, LockKeyhole } from "lucide-react";
 import { api } from "@/lib/types";
 import { haptic, tapHaptic } from "@/lib/haptics";
-import { removePasscode, setPasscode, verifyPasscode } from "@/lib/passcode";
+import {
+  removePasscode,
+  setPasscode,
+  verifyPasscode,
+  getAutoLock,
+  setAutoLock,
+  AUTO_LOCK_OPTIONS,
+  autoLockLabel,
+  type AutoLockMinutes,
+} from "@/lib/passcode";
 import { FormError } from "./ui";
 
 const DOT_COUNT = 4;
@@ -30,6 +39,9 @@ export function PasscodeSetup({
   const [currentCode, setCurrentCode] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [autoLock, setAutoLockState] = useState<AutoLockMinutes>(() =>
+    getAutoLock(userId),
+  );
 
   const append = (digit: string) => {
     if (busy || value.length >= DOT_COUNT) return;
@@ -186,6 +198,28 @@ export function PasscodeSetup({
                   </span>
                   <span className="tg-row-copy">Выключить код блокировки</span>
                 </button>
+                <div className="tg-row static" style={{ flexDirection: "column", alignItems: "stretch" }}>
+                  <span className="tg-row-copy" style={{ marginBottom: 8 }}>
+                    Автоблокировка
+                    <small>Через сколько времени бездействия</small>
+                  </span>
+                  <div className="tg-pill-tabs" style={{ flexWrap: "wrap" }}>
+                    {AUTO_LOCK_OPTIONS.map((m) => (
+                      <button
+                        key={m}
+                        type="button"
+                        className={m === autoLock ? "active" : ""}
+                        onClick={() => {
+                          tapHaptic();
+                          setAutoLockState(m);
+                          setAutoLock(userId, m);
+                        }}
+                      >
+                        {autoLockLabel(m)}
+                      </button>
+                    ))}
+                  </div>
+                </div>
                 <FormError error={error} />
               </>
             ) : (

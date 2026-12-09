@@ -107,7 +107,11 @@ import { isImage, preparePhoto } from "@/lib/image";
 import { markAppReady } from "./Splash";
 import { useKeyboard } from "@/lib/keyboard";
 import { PasscodeLock } from "./PasscodeLock";
-import { hasPasscode, removePasscode } from "@/lib/passcode";
+import {
+  hasPasscode,
+  removePasscode,
+  getAutoLock,
+} from "@/lib/passcode";
 
 type Attachment = {
   type: "photo" | "file" | "voice";
@@ -942,21 +946,54 @@ export default function Messenger({
       window.removeEventListener("online", resume);
     };
   }, [ready, sync]);
-  // Возвращение из фона блокирует приложение кодом, если он установлен на
-  // этом устройстве. Проверяем наличие кода в момент возврата: его могли
-  // включить или выключить в настройках без перезагрузки страницы.
+  // Автоблокировка кодом, как в Telegram iOS: по бездействию и по возврату
+  // из фона. Во время звонка и при свёрнутом приложении во время звонка
+  // отсчёт не идёт — приложение не блокируется.
   useEffect(() => {
+    if (!hasPasscode(data.me.id)) return;
     let hide = 0;
+    const callActive = () => Boolean(callTarget);
+    const canLock = () => hasPasscode(data.me.id) && !callActive();
     const handle = () => {
-      if (document.visibilityState === "hidden") hide = Date.now();
-      else if (hide) {
-        if (hasPasscode(data.me.id)) setPasscodeLocked(true);
-        hide = 0;
+      if (document.visibilityState === "hidden") {
+        hide = Date.now();
+        return;
       }
+      if (!hide) return;
+      const elapsed = Date.now() - hide;
+      hide = 0;
+      if (!canLock()) return;
+      const delay = getAutoLock(data.me.id);
+      if (delay === -1) return;
+      const threshold = delay === 0 ? 0 : delay * 60_000;
+      if (elapsed >= threshold) setPasscodeLocked(true);
     };
     document.addEventListener("visibilitychange", handle);
-    return () => document.removeEventListener("visibilitychange", handle);
-  }, [data.me.id]);
+    // Отсчёт бездействия в активном приложении.
+    let lastActivity = Date.now();
+    const bump = () => {
+      lastActivity = Date.now();
+    };
+    const events = ["pointerdown", "keydown", "touchstart", "scroll", "mousemove"];
+    events.forEach((e) =>
+      document.addEventListener(e, bump, { passive: true }),
+    );
+    const timer = window.setInterval(() => {
+      if (document.visibilityState !== "visible") return;
+      if (!canLock()) return;
+      const delay = getAutoLock(data.me.id);
+      if (delay <= 0 || delay === -1) return;
+      if (Date.now() - lastActivity >= delay * 60_000) {
+        setPasscodeLocked(true);
+        lastActivity = Date.now();
+      }
+    }, 10_000);
+    return () => {
+      document.removeEventListener("visibilitychange", handle);
+      events.forEach((e) => document.removeEventListener(e, bump));
+      window.clearInterval(timer);
+    };
+  }, [data.me.id, callTarget]);
   const act = useCallback(
     async (action: string, payload: Record<string, unknown> = {}) => {
       if (!ready)
