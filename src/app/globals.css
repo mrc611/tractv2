@@ -3861,17 +3861,6 @@ kbd {
 .call-date {
   white-space: nowrap;
 }
-.call-info {
-  width: 18px;
-  height: 18px;
-  border-radius: 50%;
-  border: 1px solid #52606e;
-  display: grid;
-  place-items: center;
-  font-style: normal;
-  font-size: 10px;
-  color: #b9c4cf;
-}
 .call-video {
   color: #7f8b98;
 }
@@ -4373,26 +4362,6 @@ kbd {
     font-size: 13px;
     color: #8e9aa7;
   }
-  .contact-index {
-    position: fixed;
-    right: 3px;
-    top: 50%;
-    transform: translateY(-50%);
-    z-index: 2;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 1px;
-    padding: 4px 1px;
-    border-radius: 10px;
-  }
-  .contact-index button {
-    width: 16px;
-    color: #7d8b99;
-    font-size: 9px;
-    line-height: 1.3;
-    font-weight: 600;
-  }
   .person-row.call-row {
     min-height: 66px;
     padding: 6px 12px;
@@ -4421,17 +4390,6 @@ kbd {
   }
   .call-date {
     white-space: nowrap;
-  }
-  .call-info {
-    width: 20px;
-    height: 20px;
-    border-radius: 50%;
-    border: 1px solid #5c646e;
-    display: grid;
-    place-items: center;
-    font-style: normal;
-    font-size: 11px;
-    color: #c7cdd5;
   }
   .call-video {
     color: #7f8b98;
@@ -6039,10 +5997,6 @@ textarea:-webkit-autofill {
 .call-side {
   color: #8b9b95;
 }
-.call-info {
-  border-color: #364641;
-  color: #b8c8c2;
-}
 
 /* ---------- performance: only one accent of glass, no per-row work ------- */
 .message-row {
@@ -6263,6 +6217,7 @@ a:focus-visible {
   .tg-tabs {
     --tab-padding: 8px;
     --tab-top: 6px;
+    touch-action: pan-y;
     left: 50%;
     right: auto;
     bottom: calc(10px + env(safe-area-inset-bottom));
@@ -6288,7 +6243,11 @@ a:focus-visible {
     background: #ffffff10;
     box-shadow: inset 0 1px 0 #ffffff1a;
     pointer-events: none;
-    transform: translate3d(calc(var(--tab-index) * 100%), 0, 0);
+    transform: translate3d(calc(var(--tab-drag-progress, var(--tab-index)) * 100%), 0, 0);
+    transition: transform 180ms cubic-bezier(0.32, 0.72, 0, 1);
+  }
+  .tg-tabs.dragging .tg-tab-indicator {
+    transition: none;
   }
   .tg-tabs .tg-tab {
     position: relative;

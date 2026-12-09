@@ -534,23 +534,22 @@ export default function ChatMessage({
             >
               <div className="message-menu-panel">
                 <div className="reaction-bar">
-                  <div className="reaction-heading">
-                    <span><SmilePlus size={15} aria-hidden="true" /> Реакции</span>
+                  <div className="reaction-controls">
+                    <div className="reaction-scroll reaction-quick" role="group" aria-label="Быстрые реакции">
+                      {QUICK_REACTIONS.map(reactionButton)}
+                      <button
+                        type="button"
+                        className="reaction-more"
+                        aria-label={more ? "Свернуть реакции" : "Ещё реакции"}
+                        aria-expanded={more}
+                        aria-controls={moreId}
+                        onClick={() => setMore(!more)}
+                      >
+                        <ChevronDown size={19} aria-hidden="true" />
+                      </button>
+                    </div>
                     <button type="button" className="message-menu-close" aria-label="Закрыть меню" onClick={closeMenu}>
                       <X size={18} aria-hidden="true" />
-                    </button>
-                  </div>
-                  <div className="reaction-scroll reaction-quick" role="group" aria-label="Быстрые реакции">
-                    {QUICK_REACTIONS.map(reactionButton)}
-                    <button
-                      type="button"
-                      className="reaction-more"
-                      aria-label={more ? "Свернуть реакции" : "Ещё реакции"}
-                      aria-expanded={more}
-                      aria-controls={moreId}
-                      onClick={() => setMore(!more)}
-                    >
-                      <ChevronDown size={19} aria-hidden="true" />
                     </button>
                   </div>
                   <div id={moreId} className="reaction-scroll reaction-grid" role="group" aria-label="Ещё реакции" hidden={!more}>

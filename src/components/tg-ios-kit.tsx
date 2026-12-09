@@ -155,7 +155,76 @@ export function TGTabBar<Id extends string>({
 }) {
   const indicator = useRef<HTMLSpanElement>(null);
   const tap = useRef<{ from: string; to: Id } | null>(null);
+  const drag = useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    startProgress: number;
+    tabWidth: number;
+    lastIndex: number;
+    active: boolean;
+  } | null>(null);
   const index = tabs.findIndex((tab) => tab.id === activeTab);
+  const startDrag = (event: ReactPointerEvent<HTMLElement>) => {
+    if (event.pointerType === "mouse" && event.button !== 0) return;
+    const lens = indicator.current;
+    const nav = event.currentTarget;
+    const firstTab = nav.querySelector<HTMLElement>(".tg-tab");
+    if (!lens || !firstTab) return;
+    const lensRect = lens.getBoundingClientRect();
+    if (
+      event.clientX < lensRect.left ||
+      event.clientX > lensRect.right ||
+      event.clientY < lensRect.top ||
+      event.clientY > lensRect.bottom
+    ) return;
+    const tabWidth = firstTab.getBoundingClientRect().width;
+    if (!tabWidth) return;
+    drag.current = {
+      pointerId: event.pointerId,
+      startX: event.clientX,
+      startY: event.clientY,
+      startProgress: index + (event.clientX - lensRect.left) / lensRect.width,
+      tabWidth,
+      lastIndex: index,
+      active: false,
+    };
+  };
+  const moveDrag = (event: ReactPointerEvent<HTMLElement>) => {
+    const current = drag.current;
+    if (!current || current.pointerId !== event.pointerId) return;
+    const dx = event.clientX - current.startX;
+    const dy = event.clientY - current.startY;
+    if (!current.active) {
+      if (Math.abs(dx) < 8 || Math.abs(dx) <= Math.abs(dy)) return;
+      current.active = true;
+      event.currentTarget.classList.add("dragging");
+      event.currentTarget.setPointerCapture(event.pointerId);
+      event.preventDefault();
+    }
+    event.preventDefault();
+    const progress = Math.max(
+      0,
+      Math.min(tabs.length - 1, current.startProgress + dx / current.tabWidth),
+    );
+    indicator.current?.style.setProperty("--tab-drag-progress", String(progress));
+    const nextIndex = Math.max(0, Math.min(tabs.length - 1, Math.round(progress)));
+    if (nextIndex !== current.lastIndex) {
+      current.lastIndex = nextIndex;
+      tapHaptic();
+      onChange(tabs[nextIndex].id);
+    }
+  };
+  const finishDrag = (event: ReactPointerEvent<HTMLElement>) => {
+    const current = drag.current;
+    if (!current || current.pointerId !== event.pointerId) return;
+    drag.current = null;
+    indicator.current?.style.removeProperty("--tab-drag-progress");
+    event.currentTarget.classList.remove("dragging");
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+  };
   useLayoutEffect(() => {
     const next = tap.current;
     tap.current = null;
@@ -169,7 +238,15 @@ export function TGTabBar<Id extends string>({
     return () => move.cancel();
   }, [activeTab, index]);
   return (
-    <nav className="tg-tabs" aria-label="Основная навигация" style={{ "--tab-count": tabs.length } as React.CSSProperties}>
+    <nav
+      className="tg-tabs"
+      aria-label="Основная навигация"
+      style={{ "--tab-count": tabs.length } as React.CSSProperties}
+      onPointerDown={startDrag}
+      onPointerMove={moveDrag}
+      onPointerUp={finishDrag}
+      onPointerCancel={finishDrag}
+    >
       <span ref={indicator} className="tg-tab-indicator" aria-hidden="true" style={{ "--tab-index": index } as React.CSSProperties} />
       {tabs.map(({ id, label, icon, badge }) => (
         <button

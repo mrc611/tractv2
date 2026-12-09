@@ -184,11 +184,6 @@ export function Sidebar({
     return { contactGroups, contactLetters };
   }, [data.people, data.me.id, mode, q]);
   const listRef = useRef<HTMLDivElement>(null);
-  const jumpToLetter = (letter: string) => {
-    listRef.current
-      ?.querySelector(`[data-letter="${letter}"]`)
-      ?.scrollIntoView({ block: "start" });
-  };
   const filtered = useMemo(() => {
     if (mode !== "chats") return [];
     return data.chats
@@ -309,12 +304,6 @@ export function Sidebar({
       row,
     );
   };
-  const sectionLabel = (label: string, count?: number) => (
-    <div className="list-label">
-      <span>{label}</span>
-      {count !== undefined && <span className="label-count">{count}</span>}
-    </div>
-  );
   return (
     <aside
       className="sidebar"
@@ -451,14 +440,6 @@ export function Sidebar({
                 {pinnedOpen && filtered.filter((c) => c.pinned).map(renderChat)}
               </>
             )}
-            {filtered.some((c) => !c.pinned) &&
-              sectionLabel(
-                filter === "unread"
-                  ? "Непрочитанные"
-                  : filter === "secret"
-                    ? "Секретные чаты"
-                    : "Все сообщения",
-              )}
             {filtered.filter((c) => !c.pinned).map(renderChat)}
             {!filtered.length && (
               <Empty
@@ -511,23 +492,9 @@ export function Sidebar({
                 text="Найдите собеседника по @ID или номеру телефона."
               />
             )}
-            {contactLetters.length > 1 && (
-              <div className="contact-index" aria-hidden="true">
-                {contactLetters.map((letter) => (
-                  <button
-                    key={letter}
-                    onClick={() => jumpToLetter(letter)}
-                    tabIndex={-1}
-                  >
-                    {letter}
-                  </button>
-                ))}
-              </div>
-            )}
           </div>
         ) : (
           <>
-            {sectionLabel("Недавние звонки")}
             {data.calls
               .filter((c) => callFilter === "all" || c.status === "missed")
               .filter((c) =>
@@ -583,7 +550,6 @@ export function Sidebar({
                               month: "2-digit",
                             })}
                       </span>
-                      <i className="call-info">i</i>
                     </span>
                     {c.video && <Video size={14} className="call-video" />}
                   </button>

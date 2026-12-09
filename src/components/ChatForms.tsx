@@ -106,8 +106,9 @@ export function ChatForm({
       title={edit ? "Настройки группы" : "Новый чат"}
       kicker={edit ? "УПРАВЛЕНИЕ ЧАТОМ" : "НАЧАТЬ ОБЩЕНИЕ"}
       onClose={onClose}
+      className={edit ? "" : "tg-new-chat-dialog"}
     >
-      <form onSubmit={submit} className="dialog-body form-stack">
+      <form onSubmit={submit} className={`dialog-body form-stack${edit ? "" : " tg-new-chat-form"}`}>
         {!edit && (
           <div className="segmented-tabs">
             {(
@@ -186,9 +187,12 @@ export function ChatForm({
             <button
               type="button"
               className={
-                "person-row " + (chosen.includes(p.id) ? "chosen" : "")
+                "person-row " +
+                (chosen.includes(p.id) ? "chosen" : "") +
+                (kind === "direct" ? " radio-choice" : "")
               }
               key={p.id}
+              aria-pressed={chosen.includes(p.id)}
               onClick={() =>
                 setChosen((x) =>
                   kind === "group"
@@ -214,10 +218,14 @@ export function ChatForm({
               </span>
               <span
                 className={
-                  "check-circle " + (chosen.includes(p.id) ? "checked" : "")
+                  "check-circle " +
+                  (chosen.includes(p.id) ? "checked" : "") +
+                  (kind === "direct" ? " radio" : "")
                 }
               >
-                {chosen.includes(p.id) && <Check size={13} />}
+                {kind === "direct"
+                  ? chosen.includes(p.id) && <i aria-hidden="true" />
+                  : chosen.includes(p.id) && <Check size={13} />}
               </span>
             </button>
           ))}

@@ -5,12 +5,13 @@ import { mediaDeliveries, members, messages } from "@/db/schema";
 import { currentUser, messageAccess, ApiError } from "@/lib/server";
 export const dynamic = "force-dynamic";
 
-// Server copies are temporary: once every chat member has fetched the file,
-// only the devices keep it.
+// Generic file attachments are a temporary relay. Photos and voice messages
+// stay on the server until their message is deleted.
 async function markDelivered(
   message: { id: string; chatId: string; type: string },
   userId: string,
 ) {
+  if (message.type !== "file") return;
   await db
     .insert(mediaDeliveries)
     .values({ messageId: message.id, userId })
@@ -23,10 +24,9 @@ async function markDelivered(
     .select({ value: sql<number>`count(*)::int` })
     .from(mediaDeliveries)
     .where(eq(mediaDeliveries.messageId, message.id));
-  // Photos and files are a temporary relay. Voice messages are stored on the
-  // server until the message is deleted, so they must not be replaced with a
-  // pointer that would 404 on a device without a cached copy.
-  if (message.type !== "voice" && done.value >= total.value)
+  // Once every member has downloaded a generic attachment, keep only the
+  // pointer; photos and voice messages remain durable on the server.
+  if (done.value >= total.value)
     await db
       .update(messages)
       .set({ media: "/api/media/" + message.id })

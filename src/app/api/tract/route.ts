@@ -934,7 +934,7 @@ async function handlePost(
           .onConflictDoNothing()
           .returning({ id: messages.id });
         if (created.length) {
-          if (media)
+          if (media && type === "file")
             await t
               .insert(mediaDeliveries)
               .values({ messageId: id, userId: uid })

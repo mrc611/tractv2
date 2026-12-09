@@ -387,6 +387,199 @@ html.tg-cropping body {
     transform: none;
   }
 }
+
+/* System light appearance; dark remains the default for the Tract canvas. */
+@media (prefers-color-scheme: light) {
+  :root {
+    color-scheme: light;
+    --ink: #f2f2f7;
+    --rail: #f2f2f7;
+    --sidebar: #f2f2f7;
+    --surface: #ffffff;
+    --surface-2: #ffffff;
+    --border: #e2e2e7;
+    --border-strong: #c7c7cc;
+    --field-border: #c7c7cc;
+    --text: #111114;
+    --muted: #6d6d72;
+    --dim: #8e8e93;
+    --blue: #007aff;
+    --accent: #007aff;
+    --accent-hover: #0069df;
+    --accent-ink: #ffffff;
+    --accent-wash: rgba(0, 122, 255, 0.12);
+    --green: #30b45a;
+    --danger: #ff3b30;
+    --sent: #dcedff;
+    --sent-raised: #dcedff;
+    --sent-border: #c8dff8;
+    --sent-muted: #34495e;
+    --bubble-sent: linear-gradient(155deg, #eaf5ff, #dcedff);
+  }
+
+  html,
+  body {
+    color-scheme: light;
+    background: var(--rail);
+    color: var(--text);
+  }
+  .messenger,
+  .sidebar,
+  .conversation,
+  .mobile-conversation > .conversation,
+  .tg-settings,
+  .tg-settings-page {
+    background-color: var(--ink);
+    color: var(--text);
+  }
+  .sidebar { border-color: var(--border); }
+  .sidebar-top { border-bottom-color: var(--border); }
+  .sidebar-footer {
+    background: color-mix(in srgb, #ffffff 78%, transparent);
+    border-top-color: var(--border);
+  }
+  .compose-new,
+  .search-box,
+  .filter-row > button:hover {
+    background: #e9e9ee;
+    border-color: transparent;
+    color: #55555a;
+  }
+  .compose-new { color: var(--accent); }
+  .search-box input { color: var(--text); }
+  .search-box input::placeholder { color: #8e8e93; }
+  .filter-row > button,
+  .filter-options,
+  .row-time,
+  .list-label,
+  .pinned-label,
+  .connection-status {
+    color: #73737a;
+  }
+  .filter-row > button.active,
+  .filter-options.active {
+    background: var(--accent-wash);
+    color: var(--accent);
+  }
+  .chat-row:not(.selected):hover { background: #e8e8ed; }
+  .chat-row.selected {
+    background: #dcecff;
+    border-color: transparent;
+    box-shadow: none;
+  }
+  .chat-row-head strong,
+  .chat-identity strong,
+  .tg-settings-root-title,
+  .tg-topbar-title {
+    color: #111114;
+  }
+  .chat-row-head strong > svg,
+  .row-time svg,
+  .online-count,
+  .you-prefix { color: var(--accent); }
+  .row-time,
+  .selected .row-time,
+  .chat-row-preview .preview-text,
+  .selected .preview-text,
+  .sender-prefix,
+  .chat-identity small,
+  .tg-hero-info p,
+  .tg-row-copy small {
+    color: #73737a;
+  }
+  .conversation-header {
+    background: color-mix(in srgb, #ffffff 82%, transparent);
+    border-bottom-color: var(--border);
+    backdrop-filter: blur(24px) saturate(160%);
+    -webkit-backdrop-filter: blur(24px) saturate(160%);
+  }
+  .mobile-back,
+  .conversation-tools .icon-button,
+  .tg-circle {
+    background: color-mix(in srgb, #ffffff 78%, transparent);
+    border-color: var(--border);
+    color: #333338;
+  }
+  .pinned-message {
+    background: #ffffff;
+    border-bottom-color: var(--border);
+  }
+  .composer-area,
+  .composer {
+    background: color-mix(in srgb, #ffffff 86%, transparent);
+    border-color: var(--border);
+    color: var(--text);
+    backdrop-filter: blur(24px) saturate(160%);
+    -webkit-backdrop-filter: blur(24px) saturate(160%);
+  }
+  .composer textarea,
+  .composer input { color: var(--text); }
+  .bubble {
+    background: #ffffff;
+    border-color: #e2e2e7;
+    color: #111114;
+  }
+  .outgoing .bubble {
+    background: var(--sent);
+    border-color: var(--sent-border);
+    color: #20364c;
+  }
+  .message-time,
+  .message-meta { color: #73737a; }
+  .tg-card,
+  .tg-section-group {
+    background: color-mix(in srgb, #ffffff 82%, transparent);
+    border-color: var(--border);
+    box-shadow: 0 8px 26px #0000000c;
+  }
+  .tg-row:active { background: #e9e9ee; }
+  .tg-row-copy,
+  .tg-row-copy strong { color: var(--text); }
+  .tg-chevron { color: #8e8e93; }
+  .tg-icon.blue { background: #e3f0ff; color: var(--accent); }
+  .tg-icon.red { background: #ffebe9; color: #d82c24; }
+  .tg-icon.orange { background: #fff3dc; color: #a56a00; }
+  .tg-icon.green { background: #e5f7ea; color: #198a39; }
+  .tg-icon.teal { background: #e2f6f3; color: #087f75; }
+  .tg-icon.grey { background: #ececf0; color: #67676e; }
+  .tg-hero-media { box-shadow: inset 0 0 0 1px #00000010, 0 14px 36px #00000020; }
+  .tg-tabs {
+    background: color-mix(in srgb, #ffffff 72%, transparent);
+    border-color: #ffffffc7;
+    box-shadow: inset 0 1px 0 #ffffffd9, 0 12px 30px #00000020;
+  }
+  .tg-tab { color: #5f6067; }
+  .tg-tab.active { color: var(--accent); }
+  .tg-tab-indicator {
+    background: #007aff18;
+    box-shadow: inset 0 1px 0 #ffffffa8;
+  }
+  .tg-topbar {
+    background: linear-gradient(180deg, #f2f2f7dd, #f2f2f700);
+  }
+  .dialog-backdrop { background: #20202755; }
+  .dialog,
+  .dialog-heading {
+    background: color-mix(in srgb, #ffffff 94%, transparent);
+    color: var(--text);
+  }
+  .dialog-heading { border-bottom-color: var(--border); }
+  .eyebrow,
+  .form-section-heading { color: #73737a; }
+  .segment-tabs,
+  .segmented-tabs { background: #e9e9ee; }
+  .message-menu::backdrop { background: #20202755; }
+  .reaction-bar,
+  .message-actions {
+    border-color: #ffffffa8;
+    background: color-mix(in srgb, #ffffff 76%, transparent);
+    box-shadow: inset 0 1px 0 #ffffffcc, 0 16px 42px #00000024;
+  }
+  .message-menu-close:hover { background: #e9e9ee; }
+  .tg-new-chat-dialog .dialog-heading {
+    background: color-mix(in srgb, #ffffff 76%, transparent);
+  }
+}
 .tg-cropper-bar {
   flex: none;
   display: flex;
@@ -772,5 +965,111 @@ html.tg-cropping body {
 @keyframes tg-dialog-in {
   from { opacity: 0; transform: translateY(10px) scale(0.99); }
   to { opacity: 1; transform: none; }
+}
+
+/* Telegram's new-chat surface is a low, scrollable selection sheet on mobile. */
+.check-circle.radio {
+  width: 24px;
+  height: 24px;
+  flex: 0 0 24px;
+  margin-right: 7px;
+  border: 2px solid color-mix(in srgb, var(--muted) 55%, transparent);
+  background: transparent;
+  transition: border-color 160ms ease, background 160ms ease;
+}
+.check-circle.radio.checked {
+  border-color: var(--accent);
+  background: var(--accent);
+}
+.check-circle.radio i {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #fff;
+}
+
+/* Lifted message actions use the same translucent material as iOS menus. */
+.reaction-bar,
+.message-actions {
+  border-color: #ffffff24;
+  background: color-mix(in srgb, var(--surface) 72%, transparent);
+  box-shadow: inset 0 1px 0 #ffffff20, 0 16px 42px #00000038;
+  backdrop-filter: blur(26px) saturate(175%);
+  -webkit-backdrop-filter: blur(26px) saturate(175%);
+}
+.reaction-controls {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.reaction-controls .reaction-quick {
+  flex: 1;
+  min-width: 0;
+}
+.reaction-controls .message-menu-close {
+  flex: 0 0 40px;
+  width: 40px;
+  height: 44px;
+}
+
+@media (max-width: 760px) {
+  .dialog-backdrop:has(.tg-new-chat-dialog) {
+    align-items: flex-end;
+    padding: 0;
+    background: #050b1670;
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+  }
+  .dialog.tg-new-chat-dialog {
+    width: 100%;
+    height: min(86dvh, 760px);
+    max-height: calc(100dvh - var(--sat) - 16px);
+    margin: 0;
+    border: 1px solid #ffffff20;
+    border-bottom: 0;
+    border-radius: 26px 26px 0 0;
+    background: color-mix(in srgb, var(--sidebar) 90%, transparent);
+    box-shadow: 0 -12px 40px #0000002b;
+    backdrop-filter: blur(28px) saturate(160%);
+    -webkit-backdrop-filter: blur(28px) saturate(160%);
+  }
+  .tg-new-chat-dialog .dialog-heading {
+    position: sticky;
+    padding-top: calc(var(--sat) + 22px);
+    border-bottom-color: var(--border);
+    background: color-mix(in srgb, var(--sidebar) 76%, transparent);
+    backdrop-filter: blur(24px) saturate(160%);
+    -webkit-backdrop-filter: blur(24px) saturate(160%);
+  }
+  .tg-new-chat-dialog .dialog-heading::before {
+    content: "";
+    position: absolute;
+    top: 8px;
+    left: 50%;
+    width: 36px;
+    height: 5px;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--muted) 40%, transparent);
+    transform: translateX(-50%);
+  }
+  .tg-new-chat-form {
+    flex: 1;
+    min-height: 0;
+    gap: 12px;
+    padding-bottom: calc(env(safe-area-inset-bottom) + 14px);
+  }
+  .tg-new-chat-form .pick-list {
+    flex: 1 1 auto;
+    min-height: 120px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  .tg-new-chat-form > .primary-btn {
+    position: sticky;
+    bottom: 0;
+    z-index: 2;
+    flex: 0 0 auto;
+    min-height: 50px;
+  }
 }
 
