@@ -1565,7 +1565,11 @@ export default function Messenger({
         (key === "tract-offline" ||
           key === "tract-signed-out" ||
           key.startsWith("tract-outbox:") ||
-          key.startsWith("tract-draft:"))
+          key.startsWith("tract-draft:") ||
+          // Decrypted secret chats and pinned peer keys are device-only and
+          // must not survive a logout on a shared device.
+          key.startsWith("tract-secret-store:") ||
+          key.startsWith("tract-trust:"))
       )
         localStorage.removeItem(key);
     }
