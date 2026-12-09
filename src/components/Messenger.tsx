@@ -238,7 +238,6 @@ export default function Messenger({
   const [passcodeLocked, setPasscodeLocked] = useState(
     hasPasscode(data.me.id),
   );
-  const passcodeHideTime = useRef(0);
   const searchRef = useRef<HTMLInputElement>(null),
     inputRef = useRef<HTMLTextAreaElement>(null),
     uploadRef = useRef<HTMLInputElement>(null),
@@ -944,14 +943,14 @@ export default function Messenger({
     };
   }, [ready, sync]);
   // Возвращение из фона блокирует приложение кодом, если он установлен на
-  // этом устройстве.
+  // этом устройстве. Проверяем наличие кода в момент возврата: его могли
+  // включить или выключить в настройках без перезагрузки страницы.
   useEffect(() => {
-    if (!hasPasscode(data.me.id)) return;
     let hide = 0;
     const handle = () => {
       if (document.visibilityState === "hidden") hide = Date.now();
       else if (hide) {
-        setPasscodeLocked(true);
+        if (hasPasscode(data.me.id)) setPasscodeLocked(true);
         hide = 0;
       }
     };

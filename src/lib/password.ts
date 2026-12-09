@@ -24,10 +24,10 @@ export function checkPassword(password: unknown, hash: string | null) {
   );
 }
 
-// Хеш блокирующего кода (пасс-кода): 4–128 символов, тот же scrypt, что и пароль аккаунта.
+// Хеш блокирующего кода (пасс-кода): ровно 4 цифры, тот же scrypt, что и пароль аккаунта.
 export function hashPasscode(code: unknown) {
-  if (typeof code !== "string" || code.length < 4 || code.length > 128) {
-    throw new ApiError("Код должен содержать от 4 до 128 символов");
+  if (typeof code !== "string" || !/^\d{4}$/.test(code)) {
+    throw new ApiError("Код должен состоять из 4 цифр");
   }
   const salt = randomBytes(16).toString("hex");
   return `${salt}:${scryptSync(code, salt, 64).toString("hex")}`;

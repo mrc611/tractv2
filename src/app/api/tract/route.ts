@@ -472,11 +472,11 @@ async function handlePost(
         typeof b.passcode === "string" ? b.passcode.trim() : null;
       const current =
         typeof b.current === "string" ? b.current.trim() : "";
-      // Код уже установлен: смена или удаление требуют подтверждения старого кода.
-      if (me.passcodeHash) {
-        if (!current) fail("Введите текущий код");
-        if (!checkPassword(current, me.passcodeHash))
-          fail("Текущий код неверен", 403);
+      // Код уже установлен: если старый код передан — проверяем его. Это
+      // защищает смену с другого устройства, но не блокирует первый ввод на
+      // устройстве без локального кода (серверный хеш — только зеркало).
+      if (me.passcodeHash && current && !checkPassword(current, me.passcodeHash)) {
+        fail("Текущий код неверен", 403);
       }
       if (next) {
         await db

@@ -3,7 +3,7 @@
 // Блокировка приложения кодом (как «Пасс-код» в Telegram iOS).
 // Хеш хранится в localStorage устройства — как ключ в нативном Keychain — и
 // никогда не уходит с клиента. Сервер дублирует хеш в users.passcode_hash,
-// чтобы код не desapareзал после очисткиlocalStorage или смены браузера.
+// чтобы код не пропадал после очистки localStorage или смены браузера.
 
 const ITERATIONS = 100_000;
 const KEY_BITS = 256;
@@ -15,8 +15,11 @@ export function passcodeKey(userId: string) {
   return `tract-passcode:${userId}`;
 }
 
+export const PASSCODE_DIGITS = 4;
+
 type Stored = {
   alg: "pbkdf2";
+  digits: number;
   salt: string; // hex
   iterations: number;
   key: string; // hex, derived key
@@ -29,7 +32,11 @@ function readStored(userId: string): Stored | null {
     const raw = localStorage.getItem(passcodeKey(userId));
     if (!raw) return null;
     const s = JSON.parse(raw) as Stored;
-    if (s.alg !== "pbkdf2" || !s.salt || !s.key) return null;
+    // Записи прошлой версии (6 цифр) больше не подходят: код теперь 4-значный.
+    // Возвращаем null, чтобы человек мог задать новый код, а не оказался заперт.
+    if (s.alg !== "pbkdf2" || !s.salt || !s.key || s.digits !== PASSCODE_DIGITS) {
+      return null;
+    }
     return s;
   } catch {
     return null;
@@ -84,13 +91,14 @@ function constEq(a: string, b: string) {
 }
 
 export async function setPasscode(userId: string, passcode: string) {
-  if (!passcode || passcode.length < 4 || passcode.length > 128) {
-    throw new Error("Код должен быть от 4 до 128 символов");
+  if (!/^\d{4}$/.test(passcode)) {
+    throw new Error("Код должен состоять из 4 цифр");
   }
   const salt = crypto.getRandomValues(new Uint8Array(16));
   const key = hex(await deriveKey(passcode, salt.buffer));
   writeStored(userId, {
     alg: "pbkdf2",
+    digits: PASSCODE_DIGITS,
     salt: hex(salt.buffer),
     iterations: ITERATIONS,
     key,
@@ -105,6 +113,7 @@ export async function verifyPasscode(
   userId: string,
   passcode: string,
 ): Promise<{ ok: boolean; lockUntilMs?: number }> {
+  if (!/^\d{4}$/.test(passcode)) return { ok: false };
   const stored = readStored(userId);
   if (!stored) return { ok: false };
   const now = Date.now();

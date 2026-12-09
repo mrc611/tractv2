@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { ArrowLeft, Check, LockKeyhole, LoaderCircle, X } from "lucide-react";
+import { ArrowLeft, LockKeyhole, LoaderCircle, X } from "lucide-react";
 import { haptic } from "@/lib/haptics";
 import { verifyPasscode, lockRemaining } from "@/lib/passcode";
 
@@ -28,7 +28,7 @@ export function PasscodeLock({
     timer.current = null;
   };
 
-  const DOT_COUNT = 6;
+  const DOT_COUNT = 4;
 
   useEffect(() => {
     const tick = () => {
@@ -49,7 +49,10 @@ export function PasscodeLock({
 
   const append = (digit: string) => {
     if (busy || isLocked || value.length >= DOT_COUNT) return;
-    setValue((v) => (v.length >= DOT_COUNT ? v : v + digit));
+    const next = value + digit;
+    setValue(next);
+    // Как в Telegram iOS: код проверяется сразу после ввода последней цифры.
+    if (next.length === DOT_COUNT) void submit(next);
   };
 
   const back = () => {
@@ -57,11 +60,12 @@ export function PasscodeLock({
     setValue((v) => v.slice(0, -1));
   };
 
-  const submit = async () => {
-    if (value.length !== DOT_COUNT || busy || isLocked) return;
+  const submit = async (codeOverride?: string) => {
+    const code = codeOverride ?? value;
+    if (code.length !== DOT_COUNT || busy || isLocked) return;
     setBusy(true);
     try {
-      const result = await verifyPasscode(userId, value);
+      const result = await verifyPasscode(userId, code);
       if (result.ok) {
         haptic(10);
         onUnlock();
@@ -98,7 +102,7 @@ export function PasscodeLock({
           <div className="tg-passcode-copy">
             <strong className="tg-passcode-title">Введите код</strong>
             <span className="tg-passcode-subtitle">
-              Введите код блокировки, чтобы открыть Tract.
+              Введите 4-значный код, чтобы открыть Tract.
             </span>
           </div>
         </div>
@@ -113,17 +117,17 @@ export function PasscodeLock({
             />
           ))}
         </div>
+        {busy && !wrong && (
+          <div className="tg-passcode-busy">
+            <LoaderCircle size={18} className="spin" />
+          </div>
+        )}
         {isLocked && (
           <div className="tg-passcode-lockout">
             <X size={16} />
             <span>
               Попробуйте ещё раз через <strong>{formattedRemaining()}</strong>
             </span>
-          </div>
-        )}
-        {!isLocked && value.length && value.length < DOT_COUNT && (
-          <div className="tg-passcode-hint">
-            Осталось {DOT_COUNT - value.length} цифр{value.length >= 5 ? "" : "ы"}
           </div>
         )}
         <div className="tg-passcode-keypad">
@@ -176,19 +180,6 @@ export function PasscodeLock({
             }}
           >
             Забыли код?
-          </button>
-          <button
-            type="button"
-            className="tg-passcode-submit"
-            disabled={busy || isLocked || value.length !== DOT_COUNT}
-            onClick={submit}
-          >
-            {busy ? (
-              <LoaderCircle size={17} className="spin" />
-            ) : (
-              <Check size={17} />
-            )}
-            Продолжить
           </button>
         </div>
         <div className="tg-passcode-error" role="alert" aria-live="polite">

@@ -1,14 +1,13 @@
 "use client";
 
-import { useCallback, useRef, useState } from "react";
-import { ArrowLeft, LockKeyhole } from "lucide-react";
+import { useState } from "react";
+import { ArrowLeft, LoaderCircle, LockKeyhole } from "lucide-react";
 import { api } from "@/lib/types";
 import { haptic } from "@/lib/haptics";
 import { removePasscode, setPasscode, verifyPasscode } from "@/lib/passcode";
 import { FormError } from "./ui";
 
-const DOT_COUNT = 6;
-const KEYS = ["123", "456", "789", "0"];
+const DOT_COUNT = 4;
 
 // Настройка кода блокировки приложения: включение, смена и выключение.
 // Хеш пишется и на сервер (аккаунт), и в localStorage устройства, так что
@@ -25,66 +24,75 @@ export function PasscodeSetup({
   const [step, setStep] = useState<"idle" | "current" | "new" | "confirm">(
     "idle",
   );
+  const [intent, setIntent] = useState<"change" | "remove">("change");
   const [value, setValue] = useState("");
   const [newCode, setNewCode] = useState("");
+  const [currentCode, setCurrentCode] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const timer = useRef<ReturnType<typeof setInterval> | null>(null);
-
-  const stop = () => {
-    if (timer.current) clearInterval(timer.current);
-    timer.current = null;
-  };
 
   const append = (digit: string) => {
     if (busy || value.length >= DOT_COUNT) return;
-    setValue((v) => (v.length >= DOT_COUNT ? v : v + digit));
+    const next = value + digit;
+    setValue(next);
+    // Как в Telegram iOS: шаг продолжается сразу после ввода последней цифры.
+    if (next.length === DOT_COUNT) void submit(next);
   };
-  const back = () => setValue((v) => v.slice(0, -1));
 
-  const submit = async () => {
-    if (value.length !== DOT_COUNT || busy) return;
+  const back = () => {
+    if (busy) return;
+    setValue((v) => v.slice(0, -1));
+  };
+
+  const submit = async (codeOverride?: string) => {
+    const code = codeOverride ?? value;
+    if (code.length !== DOT_COUNT || busy) return;
     setBusy(true);
     setError("");
     try {
       if (step === "current") {
-        const result = await verifyPasscode(userId, value);
+        const result = await verifyPasscode(userId, code);
         if (!result.ok) {
-          if (result.lockUntilMs) {
-            setError(`Повторите через ${Math.ceil(result.lockUntilMs / 1000)} с`);
-          } else {
-            setError("Неверный код");
-          }
+          setError(
+            result.lockUntilMs
+              ? `Повторите через ${Math.ceil(result.lockUntilMs / 1000)} с`
+              : "Неверный код",
+          );
           haptic([10, 60, 10]);
           setValue("");
           return;
         }
-        // Текущий код верен: предлагаем придумать новый.
+        setCurrentCode(code);
         setValue("");
-        setStep("new");
-      } else if (step === "new") {
-        if (value.length < 4) {
-          setError("Код должен быть не короче 4 цифр");
-          haptic([10, 60, 10]);
-          setValue("");
-          return;
+        if (intent === "remove") {
+          await api("passcode-set", { passcode: null, current: code });
+          removePasscode(userId);
+          haptic(10);
+          onDone(false);
+        } else {
+          setStep("new");
         }
-        setNewCode(value);
+      } else if (step === "new") {
+        setNewCode(code);
         setValue("");
         setStep("confirm");
       } else if (step === "confirm") {
-        if (value !== newCode) {
+        if (code !== newCode) {
           setError("Коды не совпадают");
           haptic([10, 60, 10]);
           setValue("");
           return;
         }
-        await finish(value);
+        await api("passcode-set", {
+          passcode: code,
+          current: currentCode || undefined,
+        });
+        await setPasscode(userId, code);
+        haptic(10);
+        onDone(true);
       }
     } catch (e) {
-      setError(
-        e instanceof Error ? e.message : "Не удалось сохранить код",
-      );
+      setError(e instanceof Error ? e.message : "Не удалось сохранить код");
       haptic([10, 60, 10]);
       setValue("");
     } finally {
@@ -92,35 +100,13 @@ export function PasscodeSetup({
     }
   };
 
-  async function finish(code: string) {
-    await api("passcode-set", { passcode: code });
-    await setPasscode(userId, code);
-    stop();
-    onDone(true);
-  }
-
-  async function removeCode() {
-    const result = await verifyPasscode(userId, value);
-    if (!result.ok) {
-      setError("Неверный код");
-      haptic([10, 60, 10]);
-      setValue("");
-      return;
-    }
-    await api("passcode-set", { passcode: null });
-    removePasscode(userId);
-    stop();
-    onDone(false);
-  }
-
-  const dots = (v: string) =>
-    [...Array(DOT_COUNT)].map((_, i) => (
-      <span
-        key={i}
-        className={`ps-dot${i < v.length ? " on" : ""}`}
-        aria-hidden="true"
-      />
-    ));
+  const dots = [...Array(DOT_COUNT)].map((_, i) => (
+    <span
+      key={i}
+      className={`tg-passcode-dot${i < value.length ? " on" : ""}`}
+      aria-hidden="true"
+    />
+  ));
 
   const stepLabel =
     step === "current"
@@ -134,7 +120,11 @@ export function PasscodeSetup({
   return (
     <section className="tg-settings-page" aria-label="Код блокировки">
       <header className="tg-header">
-        <button className="tg-circle" onClick={() => onDone(hasPasscode)}>
+        <button
+          type="button"
+          className="tg-circle"
+          onClick={() => onDone(hasPasscode)}
+        >
           <ArrowLeft size={22} />
         </button>
         <span className="tg-topbar-title">
@@ -159,9 +149,13 @@ export function PasscodeSetup({
                   </span>
                 </div>
                 <button
+                  type="button"
                   className="tg-row"
                   onClick={() => {
                     haptic();
+                    setIntent("change");
+                    setError("");
+                    setValue("");
                     setStep("current");
                   }}
                 >
@@ -172,9 +166,13 @@ export function PasscodeSetup({
                   <ArrowLeft size={17} className="tg-chevron" />
                 </button>
                 <button
+                  type="button"
                   className="tg-row danger"
                   onClick={() => {
                     haptic();
+                    setIntent("remove");
+                    setError("");
+                    setValue("");
                     setStep("current");
                   }}
                 >
@@ -188,9 +186,13 @@ export function PasscodeSetup({
             ) : (
               <>
                 <button
+                  type="button"
                   className="tg-row"
                   onClick={() => {
                     haptic();
+                    setIntent("change");
+                    setError("");
+                    setValue("");
                     setStep("new");
                   }}
                 >
@@ -201,53 +203,84 @@ export function PasscodeSetup({
                   <ArrowLeft size={17} className="tg-chevron" />
                 </button>
                 <p className="tg-help">
-                  Код защищает содержимое приложения на этом устройстве. Если
-                  забудете код — выйдете из аккаунта и войдёте снова.
+                  Придумайте 4-значный код. Он защищает содержимое приложения на
+                  этом устройстве. Если забудете код — выйдете из аккаунта и
+                  войдёте снова.
                 </p>
               </>
             )}
           </div>
         )}
         {step !== "idle" && (
-          <form className="tg-card tg-form tg-sub" onSubmit={(e) => {
-            e.preventDefault();
-            void submit();
-          }}>
+          <form
+            className="tg-card tg-form tg-sub tg-passcode-setup"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void submit();
+            }}
+          >
             <div className="form-section-heading">{stepLabel}</div>
-            <div className="tg-passcode-dots">{dots(value)}</div>
-            {error && <div className="form-error" role="alert">{error}</div>}
-            <div className="tg-settings-keypad">
-              {KEYS.map((row) => (
-                <div key={row} className="tg-settings-key-row">
+            <div className="tg-passcode-dots tg-passcode-dots-setup">
+              {dots}
+            </div>
+            {busy && (
+              <div className="tg-passcode-busy">
+                <LoaderCircle size={18} className="spin" />
+              </div>
+            )}
+            {error && (
+              <div className="form-error" role="alert">
+                {error}
+              </div>
+            )}
+            <div className="tg-passcode-keypad">
+              {["123", "456", "789"].map((row) => (
+                <div key={row} className="tg-passcode-key-row">
                   {row.split("").map((d) => (
                     <button
                       key={d}
                       type="button"
-                      className="tg-settings-key"
+                      className="tg-passcode-key"
+                      aria-label={d}
                       disabled={busy || value.length >= DOT_COUNT}
                       onClick={() => append(d)}
                     >
                       {d}
                     </button>
                   ))}
-                  {row === "0" && (
-                    <button
-                      type="button"
-                      className="tg-settings-key tg-settings-key-del"
-                      disabled={busy || !value.length}
-                      onClick={back}
-                    >
-                      <ArrowLeft size={22} />
-                    </button>
-                  )}
                 </div>
               ))}
+              <div className="tg-passcode-key-row">
+                <span className="tg-passcode-key-spacer" />
+                <button
+                  type="button"
+                  className="tg-passcode-key"
+                  aria-label="0"
+                  disabled={busy || value.length >= DOT_COUNT}
+                  onClick={() => append("0")}
+                >
+                  0
+                </button>
+                <button
+                  type="button"
+                  className="tg-passcode-key tg-passcode-key-del"
+                  aria-label="Удалить"
+                  disabled={busy || !value.length}
+                  onClick={back}
+                >
+                  <ArrowLeft size={22} />
+                </button>
+              </div>
             </div>
             {step === "current" && (
               <p className="tg-help">
-                Нужно подтвердить текущий код, чтобы{" "}
-                {hasPasscode ? "сменить или выключить блокировку" : "включить"
-                } блокировку.
+                Подтвердите текущий код, чтобы{" "}
+                {intent === "remove" ? "выключить" : "сменить"} блокировку.
+              </p>
+            )}
+            {step === "new" && (
+              <p className="tg-help">
+                Код из 4 цифр. Его нужно будет вводить при открытии Tract.
               </p>
             )}
             {step === "confirm" && (
