@@ -808,6 +808,13 @@ html.tg-cropping body {
   align-items: center;
   gap: 12px;
 }
+.tg-passcode-copy {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+}
 .tg-passcode-icon {
   color: #0a84ff;
   filter: drop-shadow(0 0 14px rgba(10, 132, 255, 0.45));
