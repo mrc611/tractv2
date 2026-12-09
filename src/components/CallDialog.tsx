@@ -12,7 +12,6 @@ import {
   RotateCcw,
   AlertCircle,
   Volume2,
-  VolumeX,
   ChevronDown,
 } from "lucide-react";
 import { api, type Person } from "@/lib/types";
@@ -595,8 +594,6 @@ export function CallDialog({
   async function applyOutputRoute(speakerOn: boolean) {
     const el = relayRef.current || remoteRef.current;
     if (!el) return;
-    // Android routing is handled by switchAudioRoute (input device). Only iOS
-    // needs setSinkId here.
     const ios =
       /iPhone|iPad|iPod/.test(navigator.userAgent) ||
       (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
@@ -606,7 +603,6 @@ export function CallDialog({
       return;
     }
     try {
-      // iOS only applies setSinkId to streams with more than one audio track.
       const stream = el.srcObject as MediaStream | null;
       if (stream && stream.getAudioTracks().length === 1) {
         const track = stream.getAudioTracks()[0];
@@ -632,7 +628,7 @@ export function CallDialog({
         chosen =
           outputs.find((d) => label(d).includes("default")) || outputs[0];
       if (chosen?.deviceId !== undefined) await el.setSinkId(chosen.deviceId);
-      el.volume = 1;
+      el.volume = speakerOn ? 1 : 0.35;
     } catch {
       el.volume = speakerOn ? 1 : 0.35;
     }
@@ -847,7 +843,7 @@ export function CallDialog({
                 }}
               >
                 <span className="call-btn-icon">
-                  {speaker ? <Volume2 size={24} /> : <VolumeX size={24} />}
+                  {speaker ? <Volume2 size={24} /> : <Phone size={24} />}
                 </span>
                 <small>Динамик</small>
               </button>

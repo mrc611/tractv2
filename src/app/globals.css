@@ -56,19 +56,19 @@
   --text: #f0f6ff;
   --muted: #adbed2;
   --dim: #96abc4;
-  --blue: #b5caff;
-  --accent: #7ce8c8;
-  --accent-hover: #c0faeb;
-  --accent-ink: #102822;
-  --accent-wash: #223b3b;
+  --blue: #0A84FF;
+  --accent: #0A84FF;
+  --accent-hover: #0A84FF;
+  --accent-ink: #ffffff;
+  --accent-wash: rgba(10, 132, 255, 0.16);
   --green: #7de3be;
   --danger: #ffa1a7;
-  --sent: #1a4244;
-  --sent-raised: #235153;
-  --sent-border: #37686a;
-  --sent-muted: #c0e2dc;
+  --sent: #182533;
+  --sent-raised: #2B5278;
+  --sent-border: #3d6290;
+  --sent-muted: #e6f0fb;
   --bubble-sent: linear-gradient(155deg, var(--sent-raised), var(--sent));
-  --font-display: Manrope, Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-display: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "Segoe UI", Roboto, sans-serif;
   --rail-w: 82px;
   --list-w: 346px;
 }
@@ -84,10 +84,12 @@ body {
   background: var(--rail);
   color: var(--text);
   font-family:
-    Inter,
     -apple-system,
     BlinkMacSystemFont,
+    "SF Pro Text",
+    "SF Pro Display",
     "Segoe UI",
+    Roboto,
     sans-serif;
   font-size: 14px;
   -webkit-font-smoothing: antialiased;
@@ -656,7 +658,7 @@ kbd {
   text-overflow: ellipsis;
   white-space: nowrap;
   color: #909caa;
-  font-size: 11.75px;
+  font-size: 15px;
   line-height: 1.45;
   letter-spacing: -0.16px;
 }
@@ -954,36 +956,27 @@ kbd {
 .bubble {
   position: relative;
   max-width: min(82%, 650px);
-  border-radius: 13px 13px 13px 4px;
-  background: #27323e;
-  border: 1px solid #35404d;
-  color: #e6edf5;
+  border-radius: 17px 17px 17px 6px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--text);
   box-shadow: 0 2px 4px #060a0e0d;
   min-width: 60px;
   padding: 9px 13px 10px;
   word-break: break-word;
 }
 .outgoing .bubble {
-  background: #335778;
-  border-color: #41688c;
-  border-radius: 13px 13px 4px 13px;
-  color: #f0f5fc;
+  background: var(--sent);
+  border-color: var(--sent-border);
+  border-radius: 17px 17px 6px 17px;
+  color: #ffffff;
 }
 .message-author {
   font-weight: 600;
-  font-size: 11.7px;
+  font-size: 17px;
   line-height: 1.4;
   margin-bottom: 4px;
   letter-spacing: 0.01px;
-}
-.message-author.lilac {
-  color: #c4a4dc;
-}
-.message-author.mint {
-  color: #8fc8b4;
-}
-.message-author.peach {
-  color: #e3b097;
 }
 .author-detail {
   font-weight: 400;
@@ -993,7 +986,7 @@ kbd {
   display: none;
 }
 .message-text {
-  font-size: 13px;
+  font-size: 17px;
   line-height: 1.5;
   letter-spacing: -0.1px;
   white-space: pre-wrap;
@@ -1010,7 +1003,7 @@ kbd {
   align-items: center;
   justify-content: flex-end;
   gap: 4px;
-  font-size: 9px;
+  font-size: 13px;
   line-height: 1.5;
   color: #94a3b2;
   font-weight: 400;
@@ -1081,7 +1074,7 @@ kbd {
 }
 .bubble.photo > .message-text {
   padding: 9px 8px 6px;
-  font-size: 12.8px;
+  font-size: 15px;
   line-height: 1.5;
 }
 .bubble.photo > .message-meta {
@@ -2222,29 +2215,39 @@ kbd {
   padding: 12px 2px;
   font-size: 11px;
 }
+/* iOS-style toggle switch (Telegram iOS settings rows). */
 .toggle {
-  width: 33px;
-  height: 19px;
-  padding: 3px;
-  display: flex;
+  position: relative;
+  width: 51px;
+  height: 31px;
+  padding: 0;
+  display: inline-flex;
   align-items: center;
-  background: #405061;
-  border-radius: 20px;
-  transition: background 0.2s;
+  justify-content: center;
+  background: #3a4756;
+  border-radius: 16px;
+  transition: background 0.2s ease;
 }
 .toggle span {
-  width: 13px;
-  height: 13px;
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 27px;
+  height: 27px;
   border-radius: 50%;
-  background: #c8d3de;
-  transition: transform 0.2s;
+  background: #c7c7cc;
+  transition: transform 0.2s cubic-bezier(0.32, 0.72, 0, 1);
+  box-shadow: 0 1px 3px rgba(0,0,0,0.3);
 }
 .toggle.on {
-  background: #6b9edc;
+  background: var(--accent, #0A84FF);
 }
 .toggle.on span {
-  background: white;
-  transform: translateX(14px);
+  background: #fff;
+  transform: translateX(20px);
+}
+.toggle:active span {
+  transform: translateX(var(--_tx, var(--on, 20px))) scale(0.96);
 }
 .info-profile {
   display: flex;
@@ -3919,6 +3922,17 @@ kbd {
 .tg-settings-page.expanded .tg-settings-scroll {
   padding-top: 0;
 }
+.tg-settings-root .tg-settings-scroll {
+  padding-top: calc(var(--sat) + 8px);
+}
+.tg-settings-root-title {
+  margin: 0;
+  padding: 8px 20px 20px;
+  font-size: 34px;
+  line-height: 1.12;
+  letter-spacing: -0.5px;
+  font-weight: 700;
+}
 .tg-topbar {
   position: absolute;
   z-index: 4;
@@ -3930,6 +3944,13 @@ kbd {
   justify-content: space-between;
   padding: calc(var(--sat) + 8px) 12px 8px;
   pointer-events: none;
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--ink) 55%, transparent),
+    transparent
+  );
+  backdrop-filter: blur(20px) saturate(160%);
+  -webkit-backdrop-filter: blur(20px) saturate(160%);
 }
 .tg-topbar > * {
   pointer-events: auto;
@@ -4049,7 +4070,10 @@ kbd {
   color: #eef1f6;
 }
 .tg-row + .tg-row {
-  border-top: 1px solid #ffffff0b;
+  border-top: 0.5px solid #ffffff0f;
+}
+.tg-row:active {
+  background: #ffffff0a;
 }
 .tg-row.static {
   cursor: default;
@@ -4233,6 +4257,9 @@ kbd {
     border-radius: 0;
   }
   html.tg-viewing-avatar .tg-tabs {
+    display: none;
+  }
+  html:has(.tg-passcode-settings) .tg-tabs {
     display: none;
   }
   .sidebar-top {
@@ -5196,7 +5223,7 @@ body {
 :root {
   --ease-spring: cubic-bezier(0.32, 0.72, 0, 1);
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
-  --r-bubble: 18px;
+  --r-bubble: 17px;
   --r-row: 16px;
   --r-card: 20px;
 }
@@ -6234,21 +6261,22 @@ a:focus-visible {
    app paint the whole window, like a native tab bar. */
 @media (max-width: 760px) {
   .tg-tabs {
-    --tab-padding: 10px;
+    --tab-padding: 8px;
     --tab-top: 6px;
-    left: 0;
-    right: 0;
-    bottom: 0;
-    width: 100%;
-    max-width: none;
-    height: calc(66px + env(safe-area-inset-bottom));
-    padding: var(--tab-top) var(--tab-padding) calc(6px + env(safe-area-inset-bottom));
-    transform: none;
-    border-radius: 24px 24px 0 0;
-    border-left: 0;
-    border-right: 0;
-    border-bottom: 0;
-    background: var(--rail);
+    left: 50%;
+    right: auto;
+    bottom: calc(10px + env(safe-area-inset-bottom));
+    width: min(440px, calc(100% - 32px));
+    max-width: calc(100% - 32px);
+    height: 66px;
+    padding: var(--tab-top) var(--tab-padding);
+    transform: translateX(-50%);
+    border-radius: 34px;
+    border: 1px solid #ffffff20;
+    background: color-mix(in srgb, var(--rail) 68%, transparent);
+    box-shadow: inset 0 1px 0 #ffffff20, 0 10px 32px #00000055;
+    backdrop-filter: blur(30px) saturate(180%);
+    -webkit-backdrop-filter: blur(30px) saturate(180%);
   }
   .tg-tab-indicator {
     position: absolute;
@@ -6256,8 +6284,9 @@ a:focus-visible {
     left: var(--tab-padding);
     width: calc((100% - 2 * var(--tab-padding)) / var(--tab-count));
     height: 54px;
-    border-radius: 17px;
-    background: var(--accent-wash);
+    border-radius: 28px;
+    background: #ffffff10;
+    box-shadow: inset 0 1px 0 #ffffff1a;
     pointer-events: none;
     transform: translate3d(calc(var(--tab-index) * 100%), 0, 0);
   }
@@ -6976,7 +7005,7 @@ html[data-keyboard="open"] .message-menu {
   border: 1px solid var(--border);
   border-radius: var(--r-bubble) var(--r-bubble) var(--r-bubble) 6px;
   background: var(--surface);
-  font-size: 14px;
+  font-size: 15px;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }

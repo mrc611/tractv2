@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { ArrowLeft, LoaderCircle, LockKeyhole } from "lucide-react";
+import { ArrowLeft, Lock, LoaderCircle } from "lucide-react";
 import { api } from "@/lib/types";
 import { haptic, tapHaptic } from "@/lib/haptics";
 import {
@@ -136,18 +136,6 @@ export function PasscodeSetup({
       className="tg-settings-page tg-passcode-settings"
       aria-label="Код блокировки"
     >
-      <header className="tg-header">
-        <button
-          type="button"
-          className="tg-circle"
-          onClick={() => onDone(hasPasscode)}
-        >
-          <ArrowLeft size={22} />
-        </button>
-        <span className="tg-topbar-title">
-          {hasPasscode ? "Код блокировки" : "Включить код блокировки"}
-        </span>
-      </header>
       <div className="tg-settings-scroll">
         {step === "idle" && (
           <div className="tg-card tg-section-group">
@@ -155,7 +143,7 @@ export function PasscodeSetup({
               <>
                 <div className="tg-row static">
                   <span className="tg-icon blue">
-                    <LockKeyhole size={17} />
+                    <Lock size={17} />
                   </span>
                   <span className="tg-row-copy">
                     Код блокировки включён
@@ -177,7 +165,7 @@ export function PasscodeSetup({
                   }}
                 >
                   <span className="tg-icon grey">
-                    <LockKeyhole size={17} />
+                    <Lock size={17} />
                   </span>
                   <span className="tg-row-copy">Изменить код</span>
                   <ArrowLeft size={17} className="tg-chevron" />
@@ -194,7 +182,7 @@ export function PasscodeSetup({
                   }}
                 >
                   <span className="tg-icon red">
-                    <LockKeyhole size={17} />
+                    <Lock size={17} />
                   </span>
                   <span className="tg-row-copy">Выключить код блокировки</span>
                 </button>
@@ -236,7 +224,7 @@ export function PasscodeSetup({
                   }}
                 >
                   <span className="tg-icon blue">
-                    <LockKeyhole size={17} />
+                    <Lock size={17} />
                   </span>
                   <span className="tg-row-copy">Включить код блокировки</span>
                   <ArrowLeft size={17} className="tg-chevron" />

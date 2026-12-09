@@ -536,11 +536,11 @@ export function MobileSettings({
       inert={!active}
     >
       <div
-        className={`tg-settings-page${expanded ? " expanded" : ""}`}
+        className={`tg-settings-page tg-settings-root${expanded ? " expanded" : ""}`}
         inert={screen !== null || full}
       >
-        {topbar("Настройки", onClose)}
         <div className="tg-settings-scroll" ref={scroll}>
+          <h1 className="tg-settings-root-title">Настройки</h1>
           <TGExpandableProfileHeader
             name={name}
             subtitle={<>

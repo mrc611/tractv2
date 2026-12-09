@@ -345,13 +345,7 @@ export async function snapshot(u: DbUser): Promise<Snapshot> {
       .select()
       .from(users)
       .where(
-        or(
-          eq(users.workspace, u.workspace),
-          inArray(users.id, [
-            u.id,
-            ...new Set(allMembers.map((m) => m.userId)),
-          ]),
-        ),
+        inArray(users.id, [u.id, ...directPeerIds]),
       )
   )
     .filter(

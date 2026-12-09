@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { ArrowLeft, LockKeyhole, LoaderCircle, X } from "lucide-react";
+import { ArrowLeft, Lock, LoaderCircle, X } from "lucide-react";
 import { haptic, tapHaptic } from "@/lib/haptics";
 import { verifyPasscode, lockRemaining } from "@/lib/passcode";
 
@@ -19,7 +19,7 @@ export function PasscodeLock({
 }) {
   const [value, setValue] = useState("");
   const [wrong, setWrong] = useState(false);
-  const [lockUntilMs, setLockUntilMs] = useState(0);
+  const [lockUntilMs, setLockUntilMs] = useState(() => lockRemaining(userId));
   const [busy, setBusy] = useState(false);
   const timer = useRef<ReturnType<typeof setInterval> | null>(null);
 
@@ -100,7 +100,7 @@ export function PasscodeLock({
       <div className="tg-passcode-backdrop" />
       <div className={`tg-passcode-card${wrong ? " tg-passcode-wrong" : ""}`}>
         <div className="tg-passcode-head">
-          <LockKeyhole size={24} className="tg-passcode-icon" />
+          <Lock size={26} className="tg-passcode-icon" />
           <div className="tg-passcode-copy">
             <strong className="tg-passcode-title">Введите код</strong>
             <span className="tg-passcode-subtitle">
