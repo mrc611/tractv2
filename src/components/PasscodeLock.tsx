@@ -49,6 +49,7 @@ export function PasscodeLock({
 
   const append = (digit: string) => {
     if (busy || isLocked || value.length >= DOT_COUNT) return;
+    haptic();
     const next = value + digit;
     setValue(next);
     // Как в Telegram iOS: код проверяется сразу после ввода последней цифры.
@@ -57,6 +58,7 @@ export function PasscodeLock({
 
   const back = () => {
     if (busy || isLocked) return;
+    haptic();
     setValue((v) => v.slice(0, -1));
   };
 

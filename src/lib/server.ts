@@ -13,6 +13,7 @@ import {
 import {
   and,
   eq,
+  ne,
   gt,
   inArray,
   or,
@@ -247,8 +248,10 @@ export async function snapshot(u: DbUser): Promise<Snapshot> {
       .delete(calls)
       .where(lt(calls.createdAt, new Date(now - 90 * 86400000)));
   }
-  // Media is a temporary relay: after an hour the server copy is gone and
-  // only devices that downloaded it keep a copy in their local cache.
+  // Photos and files are a temporary relay: after an hour the server copy is
+  // gone and only devices that downloaded it keep a copy in their local cache.
+  // Voice messages are the exception: people expect them to stay playable until
+  // the message itself is deleted, so they are never swept from the server.
   const sweepAt = Date.now();
   if (ids.length && sweepAt - lastMediaSweep > 60000) {
     lastMediaSweep = sweepAt;
@@ -260,6 +263,7 @@ export async function snapshot(u: DbUser): Promise<Snapshot> {
           inArray(messages.chatId, ids),
           isNotNull(messages.media),
           like(messages.media, "data:%"),
+          ne(messages.type, "voice"),
           lt(messages.createdAt, new Date(sweepAt - 60 * 60000)),
         ),
       );
@@ -286,7 +290,7 @@ export async function snapshot(u: DbUser): Promise<Snapshot> {
             createdAt: messages.createdAt,
             media: sql<
               string | null
-            >`case when ${messages.media} like 'data:%' or ${messages.media} like '/api/media/%' then ${withBase("/api/media/")}::text || ${messages.id}::text else ${messages.media} end`,
+            >`case when ${messages.type} = 'voice' then ${withBase("/api/media/")}::text || ${messages.id}::text when ${messages.media} like 'data:%' or ${messages.media} like '/api/media/%' then ${withBase("/api/media/")}::text || ${messages.id}::text else ${messages.media} end`,
           })
           .from(messages)
           .where(

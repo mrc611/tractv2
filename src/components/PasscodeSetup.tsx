@@ -33,6 +33,7 @@ export function PasscodeSetup({
 
   const append = (digit: string) => {
     if (busy || value.length >= DOT_COUNT) return;
+    haptic();
     const next = value + digit;
     setValue(next);
     // Как в Telegram iOS: шаг продолжается сразу после ввода последней цифры.
@@ -41,6 +42,7 @@ export function PasscodeSetup({
 
   const back = () => {
     if (busy) return;
+    haptic();
     setValue((v) => v.slice(0, -1));
   };
 

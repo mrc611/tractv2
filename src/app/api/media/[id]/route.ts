@@ -23,10 +23,10 @@ async function markDelivered(
     .select({ value: sql<number>`count(*)::int` })
     .from(mediaDeliveries)
     .where(eq(mediaDeliveries.messageId, message.id));
-  // Every attachment, including voice notes, is only a temporary relay. The
-  // device cache is the durable copy; the server removes its copy as soon as
-  // all members have fetched it (or after the TTL sweep in snapshot()).
-  if (done.value >= total.value)
+  // Photos and files are a temporary relay. Voice messages are stored on the
+  // server until the message is deleted, so they must not be replaced with a
+  // pointer that would 404 on a device without a cached copy.
+  if (message.type !== "voice" && done.value >= total.value)
     await db
       .update(messages)
       .set({ media: "/api/media/" + message.id })
