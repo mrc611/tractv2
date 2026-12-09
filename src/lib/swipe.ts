@@ -182,7 +182,7 @@ export function bindHorizontalSwipe(
     cancelAnimationFrame(settleFrame);
     const interval = duration / Math.max(1, positions.length - 1);
     const tick = () => {
-      const state = animation.playState;
+      const state: string = animation.playState;
       if (state === "finished" || state === "idle" || state === "canceled") {
         settleFrame = 0;
         return;
