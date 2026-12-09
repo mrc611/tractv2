@@ -13,12 +13,14 @@ import {
   members,
   messages,
   calls,
+  contacts,
   pushSubscriptions,
   sessions,
   mediaDeliveries,
   messageHidden,
   invites,
   loginHandoffs,
+  recoveryCodes,
 } from "@/db/schema";
 import {
   eq,
@@ -143,6 +145,8 @@ const MUTATING = new Set([
   "preferences",
   "device-key",
   "create-chat",
+  "add-contact",
+  "remove-contact",
   "chat-edit",
   "chat-delete",
   "chat-pin",
@@ -367,6 +371,58 @@ async function handlePost(
       await session(id, cookiePolicy);
       return json({ ok: true });
     }
+    if (action === "recovery-redeem") {
+      await limit("recovery-redeem:" + ip, 20);
+      const rawLogin =
+        typeof b.login === "string"
+          ? b.login
+          : typeof b.handle === "string"
+            ? b.handle
+            : "";
+      const login = rawLogin.trim().replace(/^@+/, "").toLowerCase();
+      const code = String(b.code || "")
+        .trim()
+        .toUpperCase()
+        .replace(/\s+/g, "");
+      const nextPassword = value(b.password, 128, 8);
+      if (!login || code.length < 8) fail("Введите ID и код восстановления");
+      const [p] = await db
+        .select()
+        .from(users)
+        .where(
+          or(
+            eq(users.handle, login),
+            eq(users.phone, rawLogin.trim()),
+          ),
+        )
+        .limit(1);
+      if (!p) throw new ApiError("Пользователь не найден", 404);
+      const codeHash = digest("recovery:" + code);
+      const [row] = await db
+        .select()
+        .from(recoveryCodes)
+        .where(
+          and(
+            eq(recoveryCodes.userId, p.id),
+            eq(recoveryCodes.codeHash, codeHash),
+            isNull(recoveryCodes.usedAt),
+          ),
+        )
+        .limit(1);
+      if (!row) throw new ApiError("Код восстановления недействителен", 401);
+      await db.transaction(async (tx) => {
+        await tx
+          .update(recoveryCodes)
+          .set({ usedAt: new Date() })
+          .where(eq(recoveryCodes.id, row.id));
+        await tx
+          .update(users)
+          .set({ password: hashPassword(nextPassword) })
+          .where(eq(users.id, p.id));
+        await tx.delete(sessions).where(eq(sessions.userId, p.id));
+      });
+      return json({ ok: true });
+    }
     if (!u) throw new ApiError("Сессия завершена. Войдите ещё раз.", 401);
     const me = u;
     const uid = me.id;
@@ -515,10 +571,61 @@ async function handlePost(
       }
       return json({ ok: true });
     }
+    if (action === "recovery-codes-status") {
+      const rows = await db
+        .select({ usedAt: recoveryCodes.usedAt })
+        .from(recoveryCodes)
+        .where(eq(recoveryCodes.userId, uid));
+      return json({
+        total: rows.length,
+        unused: rows.filter((row) => !row.usedAt).length,
+      });
+    }
+    if (action === "recovery-codes-generate") {
+      await limit("recovery-generate:" + uid, 5);
+      await db
+        .delete(recoveryCodes)
+        .where(
+          and(eq(recoveryCodes.userId, uid), isNull(recoveryCodes.usedAt)),
+        );
+      const codes: string[] = [];
+      for (let i = 0; i < 8; i++) {
+        const code = randomBytes(6).toString("hex").toUpperCase();
+        codes.push(code);
+        await db.insert(recoveryCodes).values({
+          id: randomUUID(),
+          userId: uid,
+          codeHash: digest("recovery:" + code),
+        });
+      }
+      return json({ codes });
+    }
+    if (action === "recovery-codes-revoke") {
+      await db.delete(recoveryCodes).where(eq(recoveryCodes.userId, uid));
+      return json({ ok: true });
+    }
     if (action === "profile") {
       const changes: Partial<typeof users.$inferInsert> = {};
       if (typeof b.name === "string") changes.name = value(b.name, 60, 2);
       if (typeof b.bio === "string") changes.bio = value(b.bio, 180, 0);
+      if (typeof b.email === "string") {
+        const raw = b.email.trim();
+        if (raw) {
+          if (raw.length > 254) fail("Некорректный email");
+          const email = raw.toLowerCase();
+          if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))
+            fail("Некорректный email");
+          const [clash] = await db
+            .select({ id: users.id })
+            .from(users)
+            .where(and(eq(users.email, email), ne(users.id, uid)))
+            .limit(1);
+          if (clash) fail("Этот email уже используется", 409);
+          changes.email = email;
+        } else {
+          changes.email = null;
+        }
+      }
       if (typeof b.handle === "string") {
         const handle = b.handle
           .trim()
@@ -753,7 +860,7 @@ async function handlePost(
         (kind !== "group" && ids.length !== 1)
       )
         fail("Выберите участников чата");
-      const contacts = await db
+      const participants = await db
         .select()
         .from(users)
         .where(
@@ -763,7 +870,14 @@ async function handlePost(
             ...(me.role === "admin" ? [] : [ne(users.role, "admin")]),
           ),
         );
-      if (contacts.length !== ids.length) fail("Участник не найден");
+      if (participants.length !== ids.length) fail("Участник не найден");
+      // Starting a direct chat makes the peer an explicit contact: it stays in
+      // the directory even if this chat is deleted later.
+      if (kind === "direct")
+        await db
+          .insert(contacts)
+          .values({ ownerId: uid, contactId: ids[0] })
+          .onConflictDoNothing();
       if (kind !== "group") {
         const rooms = await db
           .select({ id: chats.id })
@@ -787,7 +901,7 @@ async function handlePost(
         }
       }
       const id = randomUUID(),
-        name = kind === "group" ? value(b.name, 70, 2) : contacts[0].name;
+        name = kind === "group" ? value(b.name, 70, 2) : participants[0].name;
       await db.transaction(async (t) => {
         await t.insert(chats).values({
           id,
@@ -801,7 +915,7 @@ async function handlePost(
                   : b.style === "weekend"
                     ? "weekend"
                     : "alpine")
-              : contacts[0].avatar,
+                             : participants[0].avatar,
           owner: uid,
           description:
             kind === "group" ? value(b.description ?? "", 350, 0) : "",
@@ -811,6 +925,31 @@ async function handlePost(
           .values([uid, ...ids].map((userId) => ({ chatId: id, userId })));
       });
       return json({ id });
+    }
+    if (action === "add-contact") {
+      await limit("add-contact:" + uid, 240);
+      const userId = value(b.userId, 160);
+      const [target] = await db
+        .select({ id: users.id, role: users.role })
+        .from(users)
+        .where(and(eq(users.id, userId), eq(users.workspace, me.workspace)))
+        .limit(1);
+      if (!target || target.id === uid) fail("Пользователь не найден", 404);
+      if (me.role !== "admin" && target.role === "admin")
+        fail("Пользователь не найден", 404);
+      await db
+        .insert(contacts)
+        .values({ ownerId: uid, contactId: userId })
+        .onConflictDoNothing();
+      return json({ ok: true });
+    }
+    if (action === "remove-contact") {
+      await limit("add-contact:" + uid, 240);
+      const userId = value(b.userId, 160);
+      await db
+        .delete(contacts)
+        .where(and(eq(contacts.ownerId, uid), eq(contacts.contactId, userId)));
+      return json({ ok: true });
     }
     if (
       action === "read" ||

@@ -57,6 +57,8 @@ import {
   ArrowRight,
   Copy,
   Headphones,
+  UserPlus,
+  UserX,
 } from "lucide-react";
 import {
   api,
@@ -1121,6 +1123,7 @@ export default function Messenger({
         readAt: createdAt,
       });
       setData((current) => mergeSecretStore(current, data.me.id));
+      void api("add-contact", { userId: p.id }).catch(() => {});
       await api("secret-send", {
         toUser: p.id,
         kind: "invite",
@@ -1152,6 +1155,35 @@ export default function Messenger({
       setModal(null);
       setPerson(null);
       setCallTarget({ person: p, video, chatId: id });
+    } catch (e) {
+      notify((e as Error).message);
+    }
+  };
+  const toggleContact = async (p: Person) => {
+    const isContact = data.contactIds.includes(p.id);
+    try {
+      await api(isContact ? "remove-contact" : "add-contact", {
+        userId: p.id,
+      });
+      const ids = new Set(
+        isContact
+          ? data.contactIds.filter((id) => id !== p.id)
+          : [...data.contactIds, p.id],
+      );
+      // A removed contact that shares no chat drops out of the directory.
+      const keep = isContact
+        ? data.chats.some((c) => c.memberIds.includes(p.id))
+        : true;
+      setData((current) => ({
+        ...current,
+        contactIds: [...ids],
+        people: keep
+          ? current.people.some((x) => x.id === p.id)
+            ? current.people
+            : [...current.people, p]
+          : current.people.filter((x) => x.id !== p.id),
+      }));
+      notify(isContact ? "Контакт удалён" : "Контакт добавлен");
     } catch (e) {
       notify((e as Error).message);
     }
@@ -2540,6 +2572,8 @@ export default function Messenger({
           onSecret={() => direct(person, true)}
           onCall={(video) => void callPerson(person, video)}
           onOpenChat={(id) => selectChat(id)}
+          isContact={data.contactIds.includes(person.id)}
+          onToggleContact={() => void toggleContact(person)}
         />
       )}
       {person && !mobileViewport && (
@@ -2593,6 +2627,24 @@ export default function Messenger({
                   <LockKeyhole size={19} />
                 </span>
                 Секретно
+              </button>
+              <button
+                className="tg-profile-danger"
+                onClick={() => {
+                  setPerson(null);
+                  void toggleContact(person);
+                }}
+              >
+                <span>
+                  {data.contactIds.includes(person.id) ? (
+                    <UserX size={19} />
+                  ) : (
+                    <UserPlus size={19} />
+                  )}
+                </span>
+                {data.contactIds.includes(person.id)
+                  ? "Удалить из контактов"
+                  : "Добавить в контакты"}
               </button>
             </div>
             <div className="tg-profile-card">

@@ -133,6 +133,7 @@ export function MobileSettings({
   const [screen, setScreen] = useState<Screen>(null),
     [name, setName] = useState(data.me.name),
     [bio, setBio] = useState(data.me.bio),
+    [email, setEmail] = useState(data.me.email || ""),
     [handle, setHandle] = useState(data.me.handle || ""),
     [discoverable, setDiscoverable] = useState(data.me.discoverable !== false),
     [busy, setBusy] = useState(false),
@@ -145,6 +146,11 @@ export function MobileSettings({
     [expanded, setExpanded] = useState(false),
     [full, setFull] = useState(false),
     [sessions, setSessions] = useState<DeviceSession[] | null>(null),
+    [recoveryTotal, setRecoveryTotal] = useState(0),
+    [recoveryUnused, setRecoveryUnused] = useState<number | null>(null),
+    [recoveryCodes, setRecoveryCodes] = useState<string[]>([]),
+    [recoveryBusy, setRecoveryBusy] = useState(false),
+    [confirmRevokeRecovery, setConfirmRevokeRecovery] = useState(false),
     [confirmEnd, setConfirmEnd] = useState(false),
     [usage, setUsage] = useState(0),
     [confirmClear, setConfirmClear] = useState(false),
@@ -259,6 +265,7 @@ export function MobileSettings({
     const timer = window.setTimeout(() => {
       setName(data.me.name);
       setBio(data.me.bio);
+      setEmail(data.me.email || "");
       setHandle(data.me.handle || "");
       setDiscoverable(data.me.discoverable !== false);
     }, 0);
@@ -287,6 +294,21 @@ export function MobileSettings({
           setSessions(
             (result as { sessions?: DeviceSession[] }).sessions || [],
           );
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [screen]);
+  useEffect(() => {
+    if (screen !== "privacy") return;
+    let alive = true;
+    void api("recovery-codes-status")
+      .then((result) => {
+        if (alive) {
+          setRecoveryTotal(Number(result.total || 0));
+          setRecoveryUnused(Number(result.unused || 0));
+        }
       })
       .catch(() => {});
     return () => {
@@ -379,7 +401,7 @@ export function MobileSettings({
     setBusy(true);
     setError("");
     try {
-      await action("profile", { name, bio, handle, discoverable });
+      await action("profile", { name, bio, email, handle, discoverable });
       notify("Профиль сохранён");
       setScreen(null);
     } catch (e) {
@@ -880,6 +902,19 @@ export function MobileSettings({
                     />
                   </label>
                   <label className="tg-edit-row">
+                    <span>Email</span>
+                    <input
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value.trim())}
+                      maxLength={254}
+                      placeholder="name@example.com"
+                      type="email"
+                      autoCapitalize="none"
+                      autoCorrect="off"
+                      spellCheck={false}
+                    />
+                  </label>
+                  <label className="tg-edit-row">
                     <span>Имя пользователя</span>
                     <input
                       value={handle ? "@" + handle : ""}
@@ -1069,6 +1104,114 @@ export function MobileSettings({
                     UserRound,
                     "red",
                   )}
+                </TGSectionGroup>
+                <TGSectionGroup>
+                  <div className="tg-row static">
+                    <span className="tg-icon grey">
+                      <KeyRound size={17} />
+                    </span>
+                    <span className="tg-row-copy">
+                      Коды восстановления
+                      <small>
+                        {recoveryUnused === null
+                          ? "Загружаем…"
+                          : `Неиспользованных: ${recoveryUnused} из ${recoveryTotal}`}
+                      </small>
+                    </span>
+                  </div>
+                  {recoveryCodes.length > 0 && (
+                    <div className="tg-sub" style={{ padding: "12px" }}>
+                      <p className="tg-help">
+                        Сохраните эти коды в надёжном месте. Они показываются
+                        один раз.
+                      </p>
+                      <div style={{ display: "grid", gap: 6 }}>
+                        {recoveryCodes.map((code) => (
+                          <code key={code} style={{ userSelect: "all" }}>
+                            {code}
+                          </code>
+                        ))}
+                      </div>
+                      <button
+                        type="button"
+                        className="secondary-btn"
+                        onClick={() => setRecoveryCodes([])}
+                      >
+                        Я сохранил коды
+                      </button>
+                    </div>
+                  )}
+                  <button
+                    type="button"
+                    className="tg-row"
+                    disabled={recoveryBusy}
+                    onClick={async () => {
+                      if (recoveryBusy) return;
+                      setRecoveryBusy(true);
+                      setError("");
+                      try {
+                        const result = await api("recovery-codes-generate");
+                        setRecoveryCodes(
+                          (result as { codes?: string[] }).codes || [],
+                        );
+                        const status = await api("recovery-codes-status");
+                        setRecoveryTotal(Number(status.total || 0));
+                        setRecoveryUnused(Number(status.unused || 0));
+                        notify("Созданы новые коды восстановления");
+                      } catch (e) {
+                        setError((e as Error).message);
+                      } finally {
+                        setRecoveryBusy(false);
+                      }
+                    }}
+                  >
+                    <span className="tg-icon blue">
+                      <KeyRound size={17} />
+                    </span>
+                    <span className="tg-row-copy">
+                      Создать 8 кодов
+                      <small>Старые неиспользованные коды будут отозваны</small>
+                    </span>
+                    {recoveryBusy && <LoaderCircle size={17} className="spin" />}
+                  </button>
+                  {recoveryUnused ? (
+                    <button
+                      type="button"
+                      className="tg-row danger"
+                      disabled={recoveryBusy}
+                      onClick={() => {
+                        tapHaptic();
+                        if (confirmRevokeRecovery) {
+                          void (async () => {
+                            setRecoveryBusy(true);
+                            setError("");
+                            try {
+                              await api("recovery-codes-revoke");
+                              setRecoveryCodes([]);
+                              const status = await api("recovery-codes-status");
+                              setRecoveryTotal(Number(status.total || 0));
+                              setRecoveryUnused(Number(status.unused || 0));
+                              setConfirmRevokeRecovery(false);
+                              notify("Коды восстановления отозваны");
+                            } catch (e) {
+                              setError((e as Error).message);
+                            } finally {
+                              setRecoveryBusy(false);
+                            }
+                          })();
+                        } else setConfirmRevokeRecovery(true);
+                      }}
+                    >
+                      <span className="tg-icon red">
+                        <Trash2 size={17} />
+                      </span>
+                      <span className="tg-row-copy">
+                        {confirmRevokeRecovery
+                          ? "Нажмите ещё раз, чтобы отозвать"
+                          : "Отозвать все коды"}
+                      </span>
+                    </button>
+                  ) : null}
                 </TGSectionGroup>
                 <FormError error={error} />
               </div>

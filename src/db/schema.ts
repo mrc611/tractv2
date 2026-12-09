@@ -19,6 +19,7 @@ export const users = pgTable(
     workspace: text("workspace").notNull(),
     name: text("name").notNull(),
     phone: text("phone").unique(),
+    email: text("email"),
     handle: text("handle"),
     discoverable: boolean("discoverable").notNull().default(true),
     password: text("password"),
@@ -44,6 +45,9 @@ export const users = pgTable(
     uniqueIndex("tract_users_handle_unique")
       .on(t.handle)
       .where(sql`${t.handle} is not null`),
+    uniqueIndex("tract_users_email_unique")
+      .on(t.email)
+      .where(sql`${t.email} is not null`),
   ],
 );
 // Profile photos live out of line: raw bytes in their own row, addressed by a
@@ -80,6 +84,22 @@ export const invites = pgTable(
   },
   (t) => [index("tract_invites_workspace").on(t.workspace)],
 );
+export const recoveryCodes = pgTable(
+  "tract_recovery_codes",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    codeHash: text("code_hash").notNull(),
+    usedAt: timestamp("used_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [index("tract_recovery_codes_user").on(t.userId)],
+);
+
 export const sessions = pgTable("tract_sessions", {
   token: text("token").primaryKey(),
   userId: text("user_id")
@@ -123,6 +143,27 @@ export const members = pgTable(
   (t) => [
     primaryKey({ columns: [t.chatId, t.userId] }),
     index("tract_members_user").on(t.userId),
+  ],
+);
+// An explicit, exclusive relationship that survives chat deletion. Created when
+// a user starts a direct chat with someone (or adds them manually) so the
+// directory stays stable until the owner removes the contact themselves.
+export const contacts = pgTable(
+  "tract_contacts",
+  {
+    ownerId: text("owner_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    contactId: text("contact_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.ownerId, t.contactId] }),
+    index("tract_contacts_contact").on(t.contactId),
   ],
 );
 export const messages = pgTable(

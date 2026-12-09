@@ -37,6 +37,11 @@ export function AuthScreen({
   const [standalone, setStandalone] = useState(false);
   const [codeMode, setCodeMode] = useState(false);
   const [handoff, setHandoff] = useState("");
+  const [recoveryMode, setRecoveryMode] = useState(false);
+  const [recoveryLogin, setRecoveryLogin] = useState("");
+  const [recoveryCode, setRecoveryCode] = useState("");
+  const [recoveryPassword, setRecoveryPassword] = useState("");
+  const [recoveryRepeat, setRecoveryRepeat] = useState("");
   useKeyboard();
 
   useEffect(() => {
@@ -74,6 +79,25 @@ export function AuthScreen({
     setBusy(true);
     setError("");
     try {
+      if (recoveryMode) {
+        if (recoveryPassword !== recoveryRepeat) {
+          throw new Error("Пароли не совпадают");
+        }
+        await api("recovery-redeem", {
+          login: recoveryLogin,
+          code: recoveryCode,
+          password: recoveryPassword,
+        });
+        setRecoveryMode(false);
+        setLogin(recoveryLogin);
+        setPassword("");
+        setRecoveryCode("");
+        setRecoveryPassword("");
+        setRecoveryRepeat("");
+        setError("");
+        setBusy(false);
+        return;
+      }
       const wasRegistration = registration;
       if (codeMode) await api("handoff-login", { code: handoff });
       else
@@ -123,7 +147,15 @@ export function AuthScreen({
           <Brand />
           <span>Tract</span>
         </div>
-        <h1 id="auth-title">{registration ? "Создать аккаунт" : codeMode ? "Вход по коду" : "Вход в Tract"}</h1>
+        <h1 id="auth-title">
+          {recoveryMode
+            ? "Восстановление доступа"
+            : registration
+              ? "Создать аккаунт"
+              : codeMode
+                ? "Вход по коду"
+                : "Вход в Tract"}
+        </h1>
         {!registration && !codeMode && (
           <p className="auth-form-note">Войдите, чтобы открыть свои чаты.</p>
         )}
@@ -132,7 +164,84 @@ export function AuthScreen({
             <ShieldCheck size={15} /> Сеанс завершён. Войдите снова.
           </p>
         )}
-        {codeMode ? (
+        {recoveryMode ? (
+          <form className="auth-form" onSubmit={submit}>
+            <p className="auth-form-note">
+              Введите ID, код восстановления и новый пароль.
+            </p>
+            <label className="auth-field">
+              ID (логин)
+              <input
+                name="login"
+                autoComplete="username"
+                required
+                minLength={3}
+                maxLength={32}
+                value={recoveryLogin}
+                onChange={(event) =>
+                  setRecoveryLogin(
+                    event.target.value.replace(/^@+/, "").toLowerCase(),
+                  )
+                }
+              />
+            </label>
+            <label className="auth-field">
+              Код восстановления
+              <input
+                name="recoveryCode"
+                autoComplete="one-time-code"
+                autoCapitalize="characters"
+                autoCorrect="off"
+                spellCheck={false}
+                required
+                minLength={8}
+                maxLength={20}
+                value={recoveryCode}
+                onChange={(event) =>
+                  setRecoveryCode(
+                    event.target.value.toUpperCase().replace(/\s+/g, ""),
+                  )
+                }
+              />
+            </label>
+            <label className="auth-field">
+              Новый пароль
+              <input
+                type="password"
+                name="password"
+                autoComplete="new-password"
+                minLength={8}
+                maxLength={128}
+                required
+                value={recoveryPassword}
+                onChange={(event) => setRecoveryPassword(event.target.value)}
+              />
+            </label>
+            <label className="auth-field">
+              Повторите пароль
+              <input
+                type="password"
+                name="passwordRepeat"
+                autoComplete="new-password"
+                minLength={8}
+                maxLength={128}
+                required
+                value={recoveryRepeat}
+                onChange={(event) => setRecoveryRepeat(event.target.value)}
+              />
+            </label>
+            <FormError error={error} />
+            <button className="auth-submit" type="submit" disabled={busy}>
+              {busy ? (
+                <LoaderCircle className="spin" size={18} />
+              ) : (
+                <KeyRound size={17} />
+              )}
+              Сбросить пароль
+              <ArrowRight size={17} />
+            </button>
+          </form>
+        ) : codeMode ? (
           <form className="auth-form" onSubmit={submit}>
             <p className="auth-code-note">
               Откройте Tract в Safari, где вы уже вошли, — код показан в
@@ -234,6 +343,30 @@ export function AuthScreen({
             <ArrowRight size={17} />
           </button>
         </form>
+        )}
+        {!recoveryMode && !codeMode && !registration && (
+          <button
+            className="auth-switch"
+            type="button"
+            onClick={() => {
+              setRecoveryMode(true);
+              setError("");
+            }}
+          >
+            Забыли пароль? <strong>Восстановить доступ по коду</strong>
+          </button>
+        )}
+        {recoveryMode && (
+          <button
+            className="auth-switch"
+            type="button"
+            onClick={() => {
+              setRecoveryMode(false);
+              setError("");
+            }}
+          >
+            <strong>Вернуться ко входу</strong>
+          </button>
         )}
         {(standalone || codeMode) && !registration && (
           <button

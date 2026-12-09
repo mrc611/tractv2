@@ -10,6 +10,7 @@ export type Person = {
   role: string;
   workspaceMember?: boolean;
   phone?: string | null;
+  email?: string | null;
 };
 export type Me = Person & {
   preferences: Record<string, string | boolean>;
@@ -65,6 +66,8 @@ export type Call = {
 export type Snapshot = {
   me: Me;
   people: Person[];
+  // Explicit contacts (survive chat deletion). Chats subset, not vice versa.
+  contactIds: string[];
   chats: Chat[];
   messages: Message[];
   calls: Call[];

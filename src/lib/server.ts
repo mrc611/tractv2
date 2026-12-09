@@ -7,6 +7,7 @@ import {
   members,
   messages,
   calls,
+  contacts,
   rateLimits,
   messageHidden,
 } from "@/db/schema";
@@ -338,13 +339,34 @@ export async function snapshot(u: DbUser): Promise<Snapshot> {
           .map((m) => m.userId),
       ),
   );
+  // The directory is the user's explicit contact list plus the people they
+  // already share a direct/secret chat with, so deleting a chat no longer
+  // drops a contact. Administrators manage the whole workspace and therefore
+  // see every user in it.
+  const contactIds = u.role === "admin"
+    ? []
+    : (
+        await db
+          .select({ contactId: contacts.contactId })
+          .from(contacts)
+          .where(eq(contacts.ownerId, u.id))
+      ).map((r) => r.contactId);
   const people = (
-    await db
-      .select()
-      .from(users)
-      .where(
-        inArray(users.id, [u.id, ...directPeerIds]),
-      )
+    u.role === "admin"
+      ? await db
+          .select()
+          .from(users)
+          .where(eq(users.workspace, u.workspace))
+      : await db
+          .select()
+          .from(users)
+          .where(
+            inArray(users.id, [
+              u.id,
+              ...directPeerIds,
+              ...contactIds,
+            ]),
+          )
   )
     .filter(
       (p) =>
@@ -366,6 +388,7 @@ export async function snapshot(u: DbUser): Promise<Snapshot> {
   return {
     me: {
       ...publicUser(u, true),
+      email: u.email,
       workspace: u.workspace,
       preferences: u.preferences,
       discoverable: u.discoverable,
@@ -373,6 +396,7 @@ export async function snapshot(u: DbUser): Promise<Snapshot> {
       passcode: Boolean(u.passcodeHash),
     },
     people,
+    contactIds,
     chats: mine.map(({ chat: c, member: m }) => {
       const memberIds = allMembers
         .filter((x) => x.chatId === c.id)

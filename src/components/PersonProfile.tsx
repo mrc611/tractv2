@@ -10,6 +10,8 @@ import {
   LockKeyhole,
   MessageCircle,
   Phone,
+  UserMinus,
+  UserPlus,
   Video,
 } from "lucide-react";
 import type { Person, Snapshot } from "@/lib/types";
@@ -40,6 +42,8 @@ export function PersonProfile({
   onSecret,
   onCall,
   onOpenChat,
+  isContact,
+  onToggleContact,
 }: {
   person: Person;
   data: Snapshot;
@@ -48,6 +52,8 @@ export function PersonProfile({
   onSecret: () => void;
   onCall: (video: boolean) => void;
   onOpenChat: (id: string) => void;
+  isContact: boolean;
+  onToggleContact: () => void;
 }) {
   const surface = useRef<HTMLDivElement>(null);
   const scroll = useRef<HTMLDivElement>(null);
