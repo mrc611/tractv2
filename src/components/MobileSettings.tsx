@@ -301,11 +301,13 @@ export function MobileSettings({
       .catch(() => {});
   }, [screen, confirmClear]);
   const pref = data.me.preferences;
-  const [theme, setTheme] = useState<"dark" | "light">("dark");
-  useEffect(() => {
-    const saved = localStorage.getItem("tract-theme");
-    if (saved === "light" || saved === "dark") setTheme(saved);
-  }, []);
+  const [theme, setTheme] = useState<"dark" | "light">(() =>
+    typeof window === "undefined"
+      ? "dark"
+      : localStorage.getItem("tract-theme") === "light"
+        ? "light"
+        : "dark",
+  );
   useEffect(() => {
     document.documentElement.dataset.tractTheme = theme;
     localStorage.setItem("tract-theme", theme);
