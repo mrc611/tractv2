@@ -81,7 +81,6 @@ import {
   writeSecretStore,
 } from "@/lib/secret-store";
 import { clearMediaCache, startPwa } from "@/lib/pwa";
-import { ENVELOPE_PREFIX } from "@/lib/protocol";
 import { disablePush, ensurePush } from "@/lib/push-client";
 import { syncAppBadge } from "@/lib/badge";
 import { MOBILE_TABS, MobileTabs, type MobileTab } from "./MobileTabs";
@@ -370,7 +369,7 @@ export default function Messenger({
             fileName: null,
             duration: 0,
             replyTo: q.replyTo || null,
-            encrypted: String(q.text).startsWith(ENVELOPE_PREFIX),
+            encrypted: /^611\./.test(String(q.text)),
             edited: false,
             reactions: {},
             createdAt: q.createdAt || new Date().toISOString(),

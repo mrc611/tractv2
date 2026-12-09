@@ -1,5 +1,11 @@
 import { api } from "./types";
-import { ENVELOPE_PREFIX, ENVELOPE_RE, PROTOCOL_NAME } from "./protocol";
+import {
+  ENVELOPE_PREFIX,
+  LEGACY_ENVELOPE_PREFIX,
+  ENVELOPE_RE,
+  PROTOCOL_NAME,
+  LEGACY_PROTOCOL_NAME,
+} from "./protocol";
 const b64 = (a: ArrayBuffer) => btoa(String.fromCharCode(...new Uint8Array(a)));
 const bytes = (s: string) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
 const ids = new Map<string, Promise<CryptoKeyPair>>();
@@ -124,10 +130,11 @@ export async function publishKey(id: string, existing: string | null) {
 // HKDF-SHA-256 bound to the chat id, and AES-256-GCM with the chat id as
 // associated data. The same string is documented in docs/611-protocol.md.
 
-const protocolAad = (chat: string) =>
-  new TextEncoder().encode(PROTOCOL_NAME + "|" + chat);
+const protocolAad = (protocol: string, chat: string) =>
+  new TextEncoder().encode(protocol + "|" + chat);
 
-async function shared(id: string, peer: string | null, chat: string) {
+// Legacy 611/1: static X25519 shared secret, kept only to decrypt old envelopes.
+async function sharedLegacy(id: string, peer: string | null, chat: string) {
   if (!peer)
     throw new Error(
       "Подождите, пока собеседник войдёт в Tract: для шифрования нужен ключ его устройства.",
@@ -157,7 +164,7 @@ async function shared(id: string, peer: string | null, chat: string) {
     {
       name: "HKDF",
       hash: "SHA-256",
-      salt: new TextEncoder().encode(PROTOCOL_NAME + ":" + chat),
+      salt: new TextEncoder().encode(LEGACY_PROTOCOL_NAME + ":" + chat),
       info: new TextEncoder().encode("Tract 611 Secret Chat v1"),
     },
     key,
@@ -168,36 +175,147 @@ async function shared(id: string, peer: string | null, chat: string) {
   localStorage.setItem("tract-trust:" + id + ":" + chat, peer);
   return derived;
 }
+
+// 611/2: per-message ephemeral X25519 key. The sender discards the ephemeral
+// private key after sealing, so a later compromise of the long-term device key
+// cannot reveal previously sent messages (forward secrecy). Each message is
+// independent and self-contained.
 export async function encrypt(
   id: string,
   peer: string | null,
   chat: string,
   text: string,
 ) {
-  const key = await shared(id, peer, chat),
-    iv = crypto.getRandomValues(new Uint8Array(12)),
-    sealed = await crypto.subtle.encrypt(
-      { name: "AES-GCM", iv, additionalData: protocolAad(chat) },
-      key,
-      new TextEncoder().encode(text),
+  if (!peer)
+    throw new Error(
+      "Подождите, пока собеседник войдёт в Tract: для шифрования нужен ключ его устройства.",
     );
-  return `${ENVELOPE_PREFIX}${b64(iv.buffer)}.${b64(sealed)}`;
+  const pinned = localStorage.getItem("tract-trust:" + id + ":" + chat);
+  if (pinned && pinned !== peer)
+    throw new Error(
+      "Ключ собеседника изменился. Создайте новый секретный чат после проверки.",
+    );
+  const eph = (await crypto.subtle.generateKey(
+    { name: "X25519" },
+    true,
+    ["deriveBits"],
+  )) as CryptoKeyPair;
+  const ephPubRaw = await crypto.subtle.exportKey("raw", eph.publicKey);
+  const ephPubB64 = b64(ephPubRaw);
+  const peerPub = await crypto.subtle.importKey(
+    "raw",
+    bytes(peer),
+    { name: "X25519" },
+    false,
+    [],
+  );
+  const bits = await crypto.subtle.deriveBits(
+    { name: "X25519", public: peerPub },
+    eph.privateKey,
+    256,
+  );
+  const hkdf = await crypto.subtle.importKey("raw", bits, "HKDF", false, [
+    "deriveKey",
+  ]);
+  const key = await crypto.subtle.deriveKey(
+    {
+      name: "HKDF",
+      hash: "SHA-256",
+      salt: new TextEncoder().encode(PROTOCOL_NAME + ":" + chat),
+      info: new TextEncoder().encode("Tract 611 Secret Chat v2"),
+    },
+    hkdf,
+    { name: "AES-GCM", length: 256 },
+    false,
+    ["encrypt"],
+  );
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const sealed = await crypto.subtle.encrypt(
+    {
+      name: "AES-GCM",
+      iv,
+      additionalData: protocolAad(PROTOCOL_NAME, chat),
+    },
+    key,
+    new TextEncoder().encode(text),
+  );
+  localStorage.setItem("tract-trust:" + id + ":" + chat, peer);
+  return `${ENVELOPE_PREFIX}${ephPubB64}.${b64(iv.buffer)}.${b64(sealed)}`;
 }
+
 export async function decrypt(
   id: string,
   peer: string | null,
   chat: string,
   cipher: string,
 ) {
-  const match = ENVELOPE_RE.exec(cipher);
-  if (!match) throw new Error("Некорректный формат 611/1");
-  const [, iv, body] = match;
-  const key = await shared(id, peer, chat);
+  if (cipher.startsWith(LEGACY_ENVELOPE_PREFIX)) {
+    const match = /^611\.1\.([A-Za-z0-9+/=]+)\.([A-Za-z0-9+/=]+)$/.exec(
+      cipher,
+    );
+    if (!match) throw new Error("Некорректный формат 611/1");
+    const [, iv, body] = match;
+    const key = await sharedLegacy(id, peer, chat);
+    return new TextDecoder().decode(
+      await crypto.subtle.decrypt(
+        {
+          name: "AES-GCM",
+          iv: bytes(iv),
+          additionalData: protocolAad(LEGACY_PROTOCOL_NAME, chat),
+        },
+        key,
+        bytes(body),
+      ),
+    );
+  }
+  if (!cipher.startsWith(ENVELOPE_PREFIX))
+    throw new Error("Некорректный формат 611/2");
+  const parts = cipher.slice(ENVELOPE_PREFIX.length).split(".");
+  if (parts.length !== 3) throw new Error("Некорректный формат 611/2");
+  const [ephPubB64, ivB64, bodyB64] = parts;
+  const pinned = localStorage.getItem("tract-trust:" + id + ":" + chat);
+  if (peer && pinned && pinned !== peer)
+    throw new Error(
+      "Ключ собеседника изменился. Создайте новый секретный чат после проверки.",
+    );
+  const pair = await identity(id);
+  const ephPub = await crypto.subtle.importKey(
+    "raw",
+    bytes(ephPubB64),
+    { name: "X25519" },
+    false,
+    [],
+  );
+  const bits = await crypto.subtle.deriveBits(
+    { name: "X25519", public: ephPub },
+    pair.privateKey,
+    256,
+  );
+  const hkdf = await crypto.subtle.importKey("raw", bits, "HKDF", false, [
+    "deriveKey",
+  ]);
+  const key = await crypto.subtle.deriveKey(
+    {
+      name: "HKDF",
+      hash: "SHA-256",
+      salt: new TextEncoder().encode(PROTOCOL_NAME + ":" + chat),
+      info: new TextEncoder().encode("Tract 611 Secret Chat v2"),
+    },
+    hkdf,
+    { name: "AES-GCM", length: 256 },
+    false,
+    ["decrypt"],
+  );
+  if (peer) localStorage.setItem("tract-trust:" + id + ":" + chat, peer);
   return new TextDecoder().decode(
     await crypto.subtle.decrypt(
-      { name: "AES-GCM", iv: bytes(iv), additionalData: protocolAad(chat) },
+      {
+        name: "AES-GCM",
+        iv: bytes(ivB64),
+        additionalData: protocolAad(PROTOCOL_NAME, chat),
+      },
       key,
-      bytes(body),
+      bytes(bodyB64),
     ),
   );
 }
