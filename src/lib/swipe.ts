@@ -34,6 +34,7 @@ type Gesture = {
   paintedOffset?: number;
   pausedAt?: number;
   actionSwipe?: string;
+  paintedLeader?: number;
 };
 
 export function swipeMotionEnabled(element: HTMLElement) {
@@ -104,7 +105,10 @@ export function bindHorizontalSwipe(
     (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
   let gesture: Gesture | undefined;
   let frame = 0;
+  let settleFrame = 0;
   let settling: Animation[] = [];
+  let draggingTabs: HTMLElement[] = [];
+  let committed = false;
   let underlay: HTMLElement | undefined;
   let translated = false;
 
@@ -124,8 +128,76 @@ export function bindHorizontalSwipe(
     }
     settling = [];
   };
+  // The resting active tab is React's `.tg-tab.active`, committed only at the
+  // end of the swipe — which is why the highlight reads late and the state
+  // update can freeze a frame at the very moment it appears. During a swipe we
+  // flip that same class ourselves from the indicator's progress, so the icon
+  // lights up the instant the lens crosses into the next tab. reset() (return
+  // to origin) or the commit (React confirms the destination) hands it back.
+  const tabElements = () => {
+    const tabs = indicator?.element.closest<HTMLElement>(".tg-tabs");
+    return tabs ? Array.from(tabs.querySelectorAll<HTMLElement>(".tg-tab")) : [];
+  };
+  const beginTabDrag = (g: Gesture) => {
+    if (!indicator || draggingTabs.length) return;
+    draggingTabs = tabElements();
+    if (!draggingTabs.length) return;
+    // The resting 0.18s color/background transition would lag every frame of
+    // the drag; drive the highlight crisply and hand the transition back later.
+    for (const tab of draggingTabs) tab.style.transition = "none";
+    g.paintedLeader = indicator.index;
+  };
+  const paintLeader = (g: Gesture, offset = g.offset) => {
+    if (!indicator || !g.width) return;
+    if (!draggingTabs.length) beginTabDrag(g);
+    if (!draggingTabs.length) return;
+    const position = indicator.index - (g.destination ? offset / g.width : 0);
+    const leader = Math.max(0, Math.min(draggingTabs.length - 1, Math.round(position)));
+    if (leader === g.paintedLeader) return;
+    g.paintedLeader = leader;
+    for (let index = 0; index < draggingTabs.length; index += 1) {
+      draggingTabs[index].classList.toggle("active", index === leader);
+    }
+  };
+  const clearTabDrag = () => {
+    if (!draggingTabs.length) return;
+    for (const tab of draggingTabs) tab.style.transition = "";
+    draggingTabs = [];
+  };
+  const restoreRestingActive = () => {
+    if (!indicator) return;
+    const tabs = tabElements();
+    for (let index = 0; index < tabs.length; index += 1) {
+      tabs[index].classList.toggle("active", index === indicator.index);
+    }
+  };
+  const driveSettleLeader = (
+    animation: Animation,
+    g: Gesture,
+    positions: number[],
+    duration: number,
+  ) => {
+    // Keep the highlight under the lens while the release spring runs on the
+    // compositor: read the animation clock, never layout or computed style.
+    cancelAnimationFrame(settleFrame);
+    const interval = duration / Math.max(1, positions.length - 1);
+    const tick = () => {
+      const state = animation.playState;
+      if (state === "finished" || state === "idle" || state === "canceled") {
+        settleFrame = 0;
+        return;
+      }
+      const time = typeof animation.currentTime === "number" ? animation.currentTime : 0;
+      const index = Math.min(positions.length - 1, Math.max(0, Math.round(time / interval)));
+      paintLeader(g, positions[index]);
+      settleFrame = requestAnimationFrame(tick);
+    };
+    settleFrame = requestAnimationFrame(tick);
+  };
   const reset = () => {
     cancelSettling();
+    cancelAnimationFrame(settleFrame);
+    settleFrame = 0;
     if (translated) {
       element.style.transform = "";
       if (indicator) {
@@ -133,7 +205,11 @@ export function bindHorizontalSwipe(
         // Restore the resting CSS transition after JS drove it per frame.
         indicator.element.style.transition = "";
       }
+      // React commits the destination's `.tg-tab.active` on a real switch; only
+      // the return-to-origin path has to restore the tab the gesture started on.
+      if (!committed) restoreRestingActive();
     }
+    clearTabDrag();
     translated = false;
     reveal();
   };
@@ -176,6 +252,8 @@ export function bindHorizontalSwipe(
     return tracks;
   };
   const paint = (g: Gesture, offset = g.offset) => {
+    cancelAnimationFrame(settleFrame);
+    settleFrame = 0;
     if (!translated && indicator) {
       indicator.element.getAnimations?.().find((animation) => animation.id === "tract-tab-tap")?.cancel();
       // CSS transitions would lag every frame that this gesture writes and
@@ -186,6 +264,7 @@ export function bindHorizontalSwipe(
     for (const track of tracks(g)) track.element.style.transform = track.transform(offset);
     translated = true;
     g.paintedOffset = offset;
+    paintLeader(g, offset);
   };
   const updateOffset = (g: Gesture, x: number) => {
     const dx = x - g.x;
@@ -215,7 +294,11 @@ export function bindHorizontalSwipe(
     const projected = projectedSwipeOffset(g.offset, velocity) * g.direction;
     const commit = !cancelled && projected >= g.width / 2 ? g.destination?.commit : undefined;
     if (!g.motion) {
-      commit?.();
+      if (commit) {
+        committed = true;
+        clearTabDrag();
+        commit();
+      }
       return;
     }
 
@@ -229,8 +312,13 @@ export function bindHorizontalSwipe(
     paint(g, from);
     const to = commit ? g.direction * g.width : 0;
     if (to === from) {
-      if (commit) commit();
-      else reset();
+      if (commit) {
+        committed = true;
+        clearTabDrag();
+        commit();
+      } else {
+        reset();
+      }
       return;
     }
     const initialVelocity = g.destination
@@ -248,7 +336,17 @@ export function bindHorizontalSwipe(
     });
     // On commit, keep the surface off-screen until React activates the new
     // panel. The layout-effect cleanup then removes the transform and underlay.
-    settling[0].onfinish = commit ?? reset;
+    settling[0].onfinish = commit
+      ? () => {
+          committed = true;
+          clearTabDrag();
+          commit();
+        }
+      : reset;
+    const indicatorAnimation = settling[settling.length - 1];
+    if (indicator && translated && indicatorAnimation) {
+      driveSettleLeader(indicatorAnimation, g, positions, duration);
+    }
   };
   const acceptsTarget = (target: EventTarget | null) => {
     if (!(target instanceof Node) || (canStart && !canStart())) return false;
@@ -281,6 +379,7 @@ export function bindHorizontalSwipe(
       captured: false,
       actionSwipe: swipeActionAt(event.target, event.clientX)?.dataset.tgSwipe,
     };
+    committed = false;
     if (settling.length) {
       const time = settling[0].currentTime;
       gesture.pausedAt = typeof time === "number" ? time : 0;
