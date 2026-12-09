@@ -6251,11 +6251,11 @@ a:focus-visible {
     left: 50%;
     right: auto;
     bottom: calc(10px + env(safe-area-inset-bottom));
-    width: min(440px, calc(100% - 106px));
+    width: min(440px, calc(100% - 32px));
     max-width: none;
     height: 66px;
     padding: var(--tab-top) var(--tab-padding);
-    transform: translateX(calc(-50% - 37px));
+    transform: translateX(-50%);
     border-radius: 34px;
     border: 1px solid #ffffff20;
     background: color-mix(in srgb, var(--rail) 68%, transparent);

@@ -231,7 +231,6 @@ export function TGTabBar<Id extends string>({
     if (nextIndex !== current.lastIndex) {
       current.lastIndex = nextIndex;
       tapHaptic();
-      onChange(tabs[nextIndex].id);
     }
   };
   const finishDrag = (event: ReactPointerEvent<HTMLElement>) => {
@@ -242,6 +241,10 @@ export function TGTabBar<Id extends string>({
     event.currentTarget.classList.remove("dragging");
     if (event.currentTarget.hasPointerCapture(event.pointerId)) {
       event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+    if (current.active) {
+      const next = tabs[current.lastIndex]?.id;
+      if (next && next !== activeTab) onChange(next);
     }
   };
   useLayoutEffect(() => {
