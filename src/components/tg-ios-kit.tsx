@@ -224,7 +224,7 @@ export function TGPillTabs<Id extends string>({
             className={option.id === activeId ? "active" : ""}
             aria-pressed={option.id === activeId}
             onClick={(event) => {
-              if (event.detail > 0 && option.id !== activeId) haptic();
+              if (event.detail > 0 && option.id !== activeId) tapHaptic();
               onSelect(option.id);
             }}
           >

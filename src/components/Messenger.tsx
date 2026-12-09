@@ -102,7 +102,7 @@ import ChatMessage, { type MessageActions } from "./ChatMessage";
 import { ChatForm, ChatInfo } from "./ChatForms";
 import { Admin } from "./Admin";
 import { CallDialog, type CallTarget } from "./CallDialog";
-import { haptic } from "@/lib/haptics";
+import { haptic, tapHaptic } from "@/lib/haptics";
 import { isImage, preparePhoto } from "@/lib/image";
 import { markAppReady } from "./Splash";
 import { useKeyboard } from "@/lib/keyboard";
@@ -2597,7 +2597,7 @@ export default function Messenger({
               <button
                 className="secondary-btn"
                 onClick={() => {
-                  haptic();
+                  tapHaptic();
                   void deleteMessages("me").catch((e) =>
                     notify((e as Error).message),
                   );
@@ -2608,7 +2608,7 @@ export default function Messenger({
               <button
                 className="danger-btn"
                 onClick={() => {
-                  haptic();
+                  tapHaptic();
                   void deleteMessages("everyone").catch((e) =>
                     notify((e as Error).message),
                   );
@@ -2640,7 +2640,7 @@ export default function Messenger({
                 className="danger-btn"
                 disabled={confirmBusy}
                 onClick={async () => {
-                  haptic();
+                  tapHaptic();
                   setConfirmBusy(true);
                   try {
                     await confirm.run();

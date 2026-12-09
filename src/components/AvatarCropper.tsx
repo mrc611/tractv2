@@ -9,7 +9,7 @@ import {
 import { createPortal } from "react-dom";
 import { ChevronLeft } from "lucide-react";
 import { avatarFromCrop } from "@/lib/image";
-import { haptic } from "@/lib/haptics";
+import { tapHaptic } from "@/lib/haptics";
 
 type View = { x: number; y: number; zoom: number };
 
@@ -150,7 +150,7 @@ export function AvatarCropper({
       natural.h - size,
       Math.max(0, natural.h / 2 - view.y / scale - size / 2),
     );
-    haptic();
+    tapHaptic();
     onDone(avatarFromCrop(img, { x, y, size }));
   };
 

@@ -79,6 +79,9 @@ const RULES: [string, Mode][] = [
   // overlay the real tap never reaches a switch, so iOS 26.5+ stays silent.
   [".tg-passcode-lock button, .tg-passcode-settings button", "tap"],
   [".bubble.text, .bubble.photo", "hold"],
+  // The kit's rule: every button gives a light tick, like the tab bar. Attached
+  // after the bubble overlay so controls inside a message sit above it.
+  ["button:not(.click-away), [role='button']", "tap"],
 ];
 
 /** Start attaching tick overlays (iPhone only). Returns a stop function. */

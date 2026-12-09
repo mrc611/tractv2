@@ -32,8 +32,14 @@ export function tapHaptic() {
 }
 
 /** Duration in ms or a vibrate pattern. Older iOS versions may play one tick. */
+let lastHapticAt = 0;
 export function haptic(pattern: number | number[] = 12) {
   if (typeof window === "undefined") return;
+  // A tap can reach both the global handler and the control's own onClick.
+  // Collapse such near-simultaneous calls into one tick.
+  const now = Date.now();
+  if (now - lastHapticAt < 45) return;
+  lastHapticAt = now;
   try {
     if (canVibrate()) {
       navigator.vibrate(pattern);

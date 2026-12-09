@@ -43,7 +43,7 @@ import { hasPasscode } from "@/lib/passcode";
 import { AvatarCropper } from "./AvatarCropper";
 import { PasscodeSetup } from "./PasscodeSetup";
 import { useScreenHistory } from "@/lib/nav";
-import { haptic } from "@/lib/haptics";
+import { tapHaptic } from "@/lib/haptics";
 type InstallPrompt = Event & {
   prompt: () => Promise<void>;
   userChoice: Promise<{ outcome: string }>;
@@ -704,7 +704,7 @@ export function MobileSettings({
             <button
               className="tg-row danger"
               onClick={() => {
-                haptic();
+                tapHaptic();
                 if (confirmLogout) onLogout();
                 else setConfirmLogout(true);
               }}
@@ -938,7 +938,7 @@ export function MobileSettings({
                       className="tg-row danger"
                       disabled={busy}
                       onClick={() => {
-                        haptic();
+                        tapHaptic();
                         if (confirmEnd) void endOthers();
                         else setConfirmEnd(true);
                       }}
@@ -1067,7 +1067,7 @@ export function MobileSettings({
                     className="tg-row danger"
                     disabled={busy}
                     onClick={() => {
-                      haptic();
+                      tapHaptic();
                       if (confirmClear) void clearData();
                       else setConfirmClear(true);
                     }}

@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Bell, Keyboard, MessageSquareMore, Sparkles, SquareDot, Vibrate } from "lucide-react";
 import { CHANGELOG } from "@/lib/changelog";
-import { haptic } from "@/lib/haptics";
+import { tapHaptic } from "@/lib/haptics";
 import { useSheetDrag } from "@/lib/sheet-drag";
 
 const SEEN_KEY = "tract-whats-new";
@@ -49,7 +49,7 @@ export function WhatsNew() {
 
   const close = () => {
     seen();
-    haptic(10);
+    tapHaptic();
     setClosing(true);
     window.setTimeout(() => setOpen(false), 220);
   };

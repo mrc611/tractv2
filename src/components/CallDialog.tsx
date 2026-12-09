@@ -16,7 +16,7 @@ import {
   ChevronDown,
 } from "lucide-react";
 import { api, type Person } from "@/lib/types";
-import { haptic, stopHaptic } from "@/lib/haptics";
+import { haptic, stopHaptic, tapHaptic } from "@/lib/haptics";
 import { Avatar, formatDuration } from "./ui";
 export type CallTarget = {
   person: Person;
@@ -443,7 +443,7 @@ export function CallDialog({
                 className="call-btn decline"
                 aria-label="Отклонить звонок"
                 onClick={() => {
-                  haptic();
+                  tapHaptic();
                   close();
                 }}
               >
@@ -457,7 +457,7 @@ export function CallDialog({
                 className="call-btn accept"
                 aria-label="Принять звонок"
                 onClick={() => {
-                  haptic();
+                  tapHaptic();
                   void start();
                 }}
               >
@@ -475,7 +475,7 @@ export function CallDialog({
                 className={"call-btn" + (muted ? " off" : "")}
                 aria-label={muted ? "Включить микрофон" : "Выключить микрофон"}
                 onClick={() => {
-                  haptic();
+                  tapHaptic();
                   local.current
                     ?.getAudioTracks()
                     .forEach((t) => (t.enabled = muted));
@@ -496,7 +496,7 @@ export function CallDialog({
                     : "Включить громкую связь"
                 }
                 onClick={() => {
-                  haptic();
+                  tapHaptic();
                   const next = !speaker;
                   setSpeaker(next);
                   if (remoteRef.current)
@@ -514,7 +514,7 @@ export function CallDialog({
                   className={"call-btn" + (camera ? "" : " off")}
                   aria-label="Переключить камеру"
                   onClick={() => {
-                    haptic();
+                    tapHaptic();
                     local.current
                       ?.getVideoTracks()
                       .forEach((t) => (t.enabled = !camera));
@@ -532,7 +532,7 @@ export function CallDialog({
                 className="call-btn hangup"
                 aria-label="Завершить звонок"
                 onClick={() => {
-                  haptic();
+                  tapHaptic();
                   close();
                 }}
               >
@@ -552,7 +552,7 @@ export function CallDialog({
                   phase === "error" ? "Повторить звонок" : "Позвонить"
                 }
                 onClick={() => {
-                  haptic();
+                  tapHaptic();
                   void start();
                 }}
               >
@@ -572,7 +572,7 @@ export function CallDialog({
                 className="call-btn hangup"
                 aria-label="Закрыть"
                 onClick={() => {
-                  haptic();
+                  tapHaptic();
                   close();
                 }}
               >

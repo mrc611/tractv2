@@ -19,6 +19,7 @@ export function NativeFeel() {
       (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
     const stopTicks = ios ? startIosTicks() : undefined;
     let hold: ReturnType<typeof trackTouchHold> | undefined;
+    let holdTicked = false;
     const down = (e: PointerEvent) => {
       if (e.pointerType !== "touch" || !e.isPrimary) return;
       const target = e.target as Element | null;
@@ -30,10 +31,31 @@ export function NativeFeel() {
       // Tabs and switches tick once when they activate. The hold tick would
       // add a second vibration before the release on Android.
       if (el.closest(".tg-tab, [role='switch']")) return;
+      holdTicked = false;
       hold?.cancel();
       hold = trackTouchHold(e, () => {
-        if (el.isConnected && !el.matches(":disabled, [aria-disabled='true']")) haptic();
+        if (el.isConnected && !el.matches(":disabled, [aria-disabled='true']")) {
+          holdTicked = true;
+          haptic();
+        }
       });
+    };
+
+    // Android / Vibration API: a light tick on every tap of a pressable
+    // control, matching the kit's tab-bar feedback. iOS uses the native tick
+    // overlay above instead, so nothing double-fires there.
+    const tap = (event: MouseEvent) => {
+      if (event.detail === 0) return; // keyboard activation
+      if (holdTicked) {
+        holdTicked = false;
+        return; // the hold already ticked
+      }
+      const target = event.target as Element | null;
+      if (!target?.closest || target.closest(SKIP)) return;
+      if (target.closest(".click-away, a[href], .ios-tick")) return;
+      const el = target.closest(PRESSABLE);
+      if (!el || el.matches(":disabled, [aria-disabled='true']")) return;
+      haptic();
     };
 
     // Like UIKit: once a touch turns into a scroll or swipe, nothing under the
@@ -86,7 +108,10 @@ export function NativeFeel() {
     document.addEventListener("touchmove", touchMove, { passive: true });
     document.addEventListener("touchend", touchEnd, { passive: true });
     document.addEventListener("touchcancel", touchEnd, { passive: true });
-    if (vibrates) document.addEventListener("pointerdown", down, { passive: true });
+    if (vibrates) {
+      document.addEventListener("pointerdown", down, { passive: true });
+      document.addEventListener("click", tap);
+    }
 
     // iOS 26 standalone: the window is short by the status-bar height
     // (WebKit 313800) and env(safe-area-inset-top) can read 0 (WebKit
@@ -127,6 +152,7 @@ export function NativeFeel() {
       window.removeEventListener("orientationchange", measureTop);
       window.removeEventListener("resize", measureTop);
       document.removeEventListener("pointerdown", down);
+      document.removeEventListener("click", tap);
       document.removeEventListener("touchstart", touchStart);
       document.removeEventListener("touchmove", touchMove);
       document.removeEventListener("touchend", touchEnd);
