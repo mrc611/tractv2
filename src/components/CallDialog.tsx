@@ -809,44 +809,6 @@ export function CallDialog({
           )}
           {active && phase !== "incoming" && (
             <>
-              <button
-                type="button"
-                className={"call-btn" + (muted ? " off" : "")}
-                aria-label={muted ? "Включить микрофон" : "Выключить микрофон"}
-                onClick={() => {
-                  tapHaptic();
-                  local.current
-                    ?.getAudioTracks()
-                    .forEach((t) => (t.enabled = muted));
-                  setMuted(!muted);
-                }}
-              >
-                <span className="call-btn-icon">
-                  {muted ? <MicOff size={24} /> : <Mic size={24} />}
-                </span>
-                <small>Микрофон</small>
-              </button>
-              <button
-                type="button"
-                className={"call-btn" + (speaker ? "" : " off")}
-                aria-label={
-                  speaker
-                    ? "Выключить громкую связь"
-                    : "Включить громкую связь"
-                }
-                onClick={() => {
-                  tapHaptic();
-                  const next = !speaker;
-                  setSpeaker(next);
-                  void switchAudioRoute(next);
-                  void applyOutputRoute(next);
-                }}
-              >
-                <span className="call-btn-icon">
-                  {speaker ? <Volume2 size={24} /> : <Phone size={24} />}
-                </span>
-                <small>Динамик</small>
-              </button>
               {target.video && (
                 <button
                   type="button"
@@ -868,6 +830,23 @@ export function CallDialog({
               )}
               <button
                 type="button"
+                className={"call-btn" + (muted ? " off" : "")}
+                aria-label={muted ? "Включить микрофон" : "Выключить микрофон"}
+                onClick={() => {
+                  tapHaptic();
+                  local.current
+                    ?.getAudioTracks()
+                    .forEach((t) => (t.enabled = muted));
+                  setMuted(!muted);
+                }}
+              >
+                <span className="call-btn-icon">
+                  {muted ? <MicOff size={24} /> : <Mic size={24} />}
+                </span>
+                <small>Микрофон</small>
+              </button>
+              <button
+                type="button"
                 className="call-btn hangup"
                 aria-label="Завершить звонок"
                 onClick={() => {
@@ -876,9 +855,30 @@ export function CallDialog({
                 }}
               >
                 <span className="call-btn-icon">
-                  <PhoneOff size={26} />
+                  <PhoneOff size={28} />
                 </span>
                 <small>Завершить</small>
+              </button>
+              <button
+                type="button"
+                className={"call-btn" + (speaker ? "" : " off")}
+                aria-label={
+                  speaker
+                    ? "Выключить громкую связь"
+                    : "Включить громкую связь"
+                }
+                onClick={() => {
+                  tapHaptic();
+                  const next = !speaker;
+                  setSpeaker(next);
+                  void switchAudioRoute(next);
+                  void applyOutputRoute(next);
+                }}
+              >
+                <span className="call-btn-icon">
+                  {speaker ? <Volume2 size={24} /> : <Phone size={24} />}
+                </span>
+                <small>Динамик</small>
               </button>
             </>
           )}

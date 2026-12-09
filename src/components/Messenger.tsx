@@ -181,6 +181,19 @@ export default function Messenger({
   build: string;
   version: string;
 }) {
+  useEffect(() => {
+    const applyTheme = () => {
+      const saved = localStorage.getItem("tract-theme");
+      document.documentElement.dataset.tractTheme = saved === "light" ? "light" : "dark";
+    };
+    applyTheme();
+    window.addEventListener("storage", applyTheme);
+    window.addEventListener("tract:theme-change", applyTheme);
+    return () => {
+      window.removeEventListener("storage", applyTheme);
+      window.removeEventListener("tract:theme-change", applyTheme);
+    };
+  }, []);
   const [data, setData] = useState(() => {
       // Server-rendered and first client render must match: local secret chats
       // are merged after hydration by the first sync.
@@ -254,6 +267,10 @@ export default function Messenger({
     discardRecord = useRef(false),
     toastTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined),
     pending = useRef(0),
+    pendingSearch = useRef(false),
+    avatarLong = useRef(false),
+    avatarPress = useRef(0),
+    avatarPressTimer = useRef<number | null>(null),
     nearBottom = useRef(true),
     dataRef = useRef(data),
     flushing = useRef(false),
@@ -285,6 +302,21 @@ export default function Messenger({
       setSearch("");
     }
   }, [closeSettings]);
+  const openSearch = useCallback(() => {
+    if (activeTab === "chats") {
+      searchRef.current?.focus();
+      return;
+    }
+    // The search lives in the chats list, so land there first and focus it
+    // after the tab switch has committed.
+    pendingSearch.current = true;
+    switchTab("chats");
+  }, [activeTab, switchTab]);
+  useEffect(() => {
+    if (!pendingSearch.current || activeTab !== "chats") return;
+    pendingSearch.current = false;
+    searchRef.current?.focus();
+  }, [activeTab]);
 
   const closeConversation = useCallback(() => {
     setMobileChat(false);
@@ -1851,7 +1883,34 @@ export default function Messenger({
                 <button
                   className="header-avatar"
                   aria-label="Профиль"
+                  onPointerDown={(event) => {
+                    avatarLong.current = false;
+                    avatarPress.current = Date.now();
+                    avatarPressTimer.current = window.setTimeout(() => {
+                      if (Date.now() - avatarPress.current > 500) {
+                        avatarLong.current = true;
+                        setMenu(true);
+                      }
+                    }, 500);
+                  }}
+                  onPointerUp={() => {
+                    if (avatarPressTimer.current) {
+                      clearTimeout(avatarPressTimer.current);
+                      avatarPressTimer.current = null;
+                    }
+                  }}
+                  onPointerCancel={() => {
+                    if (avatarPressTimer.current) {
+                      clearTimeout(avatarPressTimer.current);
+                      avatarPressTimer.current = null;
+                    }
+                  }}
                   onClick={() => {
+                    if (avatarLong.current) {
+                      avatarLong.current = false;
+                      setMenu(true);
+                      return;
+                    }
                     if (
                       peer &&
                       (chat.kind === "direct" || chat.kind === "secret")
@@ -2167,13 +2226,14 @@ export default function Messenger({
                         className="attach-button"
                         size={21}
                       />
+                      <div className="composer-field">
                       <textarea
                         rows={1}
                         ref={inputRef}
                         placeholder={
                           chat.kind === "secret"
                             ? "Секретное сообщение…"
-                            : "Написать сообщение…"
+                            : "Сообщение"
                         }
                         value={draft}
                         maxLength={6000}
@@ -2269,6 +2329,7 @@ export default function Messenger({
                             </div>
                           </>
                         )}
+                      </div>
                       </div>
                       {draft.trim() || attachment ? (
                         <button
@@ -2726,7 +2787,12 @@ export default function Messenger({
         />
       )}
       {!mobileChat && (
-        <MobileTabs active={activeTab} unread={unreadTotal} onSelect={switchTab} />
+        <MobileTabs
+          active={activeTab}
+          unread={unreadTotal}
+          onSelect={switchTab}
+          onSearch={openSearch}
+        />
       )}
       {toast && (
         <div className="toast" role="status">

@@ -439,6 +439,12 @@ export default function ChatMessage({
               src={m.media || ""}
               alt={m.fileName || "Фотография в чате"}
               loading="eager"
+              onError={(event) => {
+                // The server copy may already be gone; show a calm placeholder
+                // instead of the browser's broken-image glyph.
+                event.currentTarget.style.display = "none";
+                event.currentTarget.parentElement?.classList.add("photo-missing");
+              }}
             />
           </button>
         )}

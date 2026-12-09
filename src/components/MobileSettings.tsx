@@ -174,6 +174,15 @@ export function MobileSettings({
     else setExpanded(true);
   }, [expanded]);
   useScreenHistory(active && screen !== null, closeSubpage);
+  // Pushed settings screens cover the tab bar, like a native navigation stack.
+  useEffect(() => {
+    const root = document.documentElement;
+    if (active && (screen !== null || full)) root.dataset.tgSubpage = "1";
+    else delete root.dataset.tgSubpage;
+    return () => {
+      delete root.dataset.tgSubpage;
+    };
+  }, [active, screen, full]);
   const runUpdate = async () => {
     if (updateState === "checking" || updateState === "reloading") return;
     setUpdateState("checking");
@@ -292,6 +301,16 @@ export function MobileSettings({
       .catch(() => {});
   }, [screen, confirmClear]);
   const pref = data.me.preferences;
+  const [theme, setTheme] = useState<"dark" | "light">("dark");
+  useEffect(() => {
+    const saved = localStorage.getItem("tract-theme");
+    if (saved === "light" || saved === "dark") setTheme(saved);
+  }, []);
+  useEffect(() => {
+    document.documentElement.dataset.tractTheme = theme;
+    localStorage.setItem("tract-theme", theme);
+    window.dispatchEvent(new Event("tract:theme-change"));
+  }, [theme]);
   const pushOn = pushState === "on" && pref.notifications !== false;
   async function setPref(key: string, enabled: boolean) {
     setError("");
@@ -1271,16 +1290,14 @@ export function MobileSettings({
             ) : (
               <div className="tg-sub">
                 <TGSectionGroup>
-                  <div className="tg-row static">
-                    <span className="tg-icon blue">
-                      <Palette size={17} />
-                    </span>
+                  <button className="tg-row" onClick={() => setTheme(theme === "dark" ? "light" : "dark")} aria-label="Переключить тему">
+                    <span className="tg-icon blue"><Palette size={17} /></span>
                     <span className="tg-row-copy">
                       Тема
-                      <small>Tract Classic</small>
+                      <small>{theme === "dark" ? "Тёмная" : "Светлая"} · нажмите, чтобы сменить</small>
                     </span>
                     <Check size={17} className="tg-chevron" />
-                  </div>
+                  </button>
                   {toggleRow(
                     "animations",
                     "Плавные анимации",

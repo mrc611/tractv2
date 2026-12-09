@@ -13,10 +13,12 @@ export function MobileTabs({
   active,
   unread,
   onSelect,
+  onSearch,
 }: {
   active: MobileTab;
   unread: number;
   onSelect: (tab: MobileTab) => void;
+  onSearch: () => void;
 }) {
   return (
     <TGTabBar
@@ -26,6 +28,7 @@ export function MobileTabs({
       }))}
       activeTab={active}
       onChange={onSelect}
+      onSearch={onSearch}
     />
   );
 }

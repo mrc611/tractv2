@@ -884,7 +884,7 @@ kbd {
   flex-direction: column;
   min-height: 0;
   flex: 1;
-  background: #131c24;
+  background: var(--ink);
   overflow: hidden;
 }
 /* The chat canvas is intentionally plain: no texture or wallpaper. */
@@ -1055,6 +1055,28 @@ kbd {
 .photo-content:hover > img {
   filter: brightness(1.06);
   transform: scale(1.012);
+}
+.photo-content.photo-missing {
+  background:
+    radial-gradient(circle at 30% 22%, #24394b, transparent 62%),
+    linear-gradient(150deg, #16232e, #0e161d);
+}
+.photo-content.photo-missing::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='48' height='48' viewBox='0 0 24 24' fill='none' stroke='%238da6ba' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M21 19V7a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2Z'/%3E%3Ccircle cx='12' cy='13' r='3.4'/%3E%3Cpath d='m8.5 5 1-2h5l1 2'/%3E%3C/svg%3E") center / 40px 40px no-repeat;
+  opacity: 0.6;
+  pointer-events: none;
+}
+html[data-tract-theme="light"] .photo-content.photo-missing {
+  background:
+    radial-gradient(circle at 30% 22%, #ffffff, transparent 62%),
+    linear-gradient(150deg, #e8edf3, #d5dee7);
+}
+html[data-tract-theme="light"] .photo-content.photo-missing::after {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='48' height='48' viewBox='0 0 24 24' fill='none' stroke='%236c7c8d' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M21 19V7a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2Z'/%3E%3Ccircle cx='12' cy='13' r='3.4'/%3E%3Cpath d='m8.5 5 1-2h5l1 2'/%3E%3C/svg%3E");
+  opacity: 0.7;
 }
 .photo-location {
   position: absolute;
@@ -3869,6 +3891,9 @@ kbd {
 .tg-tabs {
   display: none;
 }
+.tg-search-fab {
+  display: none;
+}
 .tg-settings {
   position: fixed;
   inset: 0;
@@ -4295,15 +4320,15 @@ kbd {
     min-width: 54px !important;
   }
   .chat-row-head strong {
-    font-size: 16px;
+    font-size: 17px;
     font-weight: 600;
   }
   .preview-text {
-    font-size: 13.5px;
+    font-size: 15px;
     color: #8e9aa7;
   }
   .row-time {
-    font-size: 11.5px;
+    font-size: 12.5px;
     color: #7f8b98;
   }
   .unread-badge {
@@ -4354,12 +4379,15 @@ kbd {
     height: 54px !important;
     min-width: 54px !important;
   }
+  .person-row.contact {
+    position: relative;
+  }
   .person-row.contact .row-copy strong {
-    font-size: 16px;
+    font-size: 17px;
     font-weight: 600;
   }
   .person-row.contact .row-copy small {
-    font-size: 13px;
+    font-size: 15px;
     color: #8e9aa7;
   }
   .person-row.call-row {
@@ -4372,16 +4400,18 @@ kbd {
     height: 54px !important;
     min-width: 54px !important;
   }
+  .person-row.call-row {
+    position: relative;
+  }
   .person-row.call-row .row-copy strong {
-    font-size: 16px;
+    font-size: 17px;
     font-weight: 600;
   }
   .person-row.call-row .row-copy small {
-    font-size: 13px;
+    font-size: 15px;
     color: #8e9aa7;
   }
-  .call-side {
-    margin-left: auto;
+  .call-side {margin-left: auto;
     display: flex;
     align-items: center;
     gap: 10px;
@@ -5073,7 +5103,7 @@ textarea:-webkit-autofill {
     display: flex;
     width: 100%;
     z-index: 2;
-    background: #131c24;
+    background: var(--ink);
     box-shadow: -18px 0 44px #000000a6;
     will-change: transform;
   }
@@ -5082,22 +5112,22 @@ textarea:-webkit-autofill {
 /* Seamless app background all the way to the iOS home-indicator area. */
 html,
 body {
-  background: #131c24;
+  background: var(--rail);
   min-height: 100dvh;
 }
 .messenger {
-  background: #131c24;
+  background: var(--ink);
 }
 @media (max-width: 760px) {
   body {
-    background: #131c24;
+    background: var(--rail);
   }
   .tg-tabs {
     bottom: calc(env(safe-area-inset-bottom) + 6px);
   }
   .messenger.mobile-conversation > .sidebar,
   .messenger.mobile-conversation > .conversation {
-    background: #131c24;
+    background: var(--ink);
   }
 }
 
@@ -6221,11 +6251,11 @@ a:focus-visible {
     left: 50%;
     right: auto;
     bottom: calc(10px + env(safe-area-inset-bottom));
-    width: min(440px, calc(100% - 32px));
-    max-width: calc(100% - 32px);
+    width: min(440px, calc(100% - 106px));
+    max-width: none;
     height: 66px;
     padding: var(--tab-top) var(--tab-padding);
-    transform: translateX(-50%);
+    transform: translateX(calc(-50% - 37px));
     border-radius: 34px;
     border: 1px solid #ffffff20;
     background: color-mix(in srgb, var(--rail) 68%, transparent);
@@ -6249,6 +6279,37 @@ a:focus-visible {
   .tg-tabs.dragging .tg-tab-indicator {
     transition: none;
   }
+  .tg-search-fab {
+    display: grid;
+    position: fixed;
+    z-index: 40;
+    place-items: center;
+    right: max(16px, calc(50% - 257px));
+    bottom: calc(10px + env(safe-area-inset-bottom));
+    width: 66px;
+    height: 66px;
+    padding: 0;
+    border: 1px solid #ffffff20;
+    border-radius: 50%;
+    color: var(--text);
+    background: color-mix(in srgb, var(--rail) 68%, transparent);
+    box-shadow: inset 0 1px 0 #ffffff20, 0 10px 32px #00000055;
+    backdrop-filter: blur(30px) saturate(180%);
+    -webkit-backdrop-filter: blur(30px) saturate(180%);
+    transition: transform 0.12s ease, opacity 0.16s ease;
+  }
+  .tg-search-fab:active {
+    transform: scale(0.94);
+  }
+  html[data-tg-subpage] .tg-search-fab {
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+  }
+  html.tg-viewing-avatar .tg-search-fab,
+  html:has(.tg-passcode-settings) .tg-search-fab {
+    display: none;
+  }
   .tg-tabs .tg-tab {
     position: relative;
     flex: 1 1 0;
@@ -6257,6 +6318,14 @@ a:focus-visible {
   }
   .tg-tabs .tg-tab.active {
     background: transparent;
+  }
+  .tg-tabs {
+    transition: opacity 0.16s ease;
+  }
+  html[data-tg-subpage] .tg-tabs {
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
   }
   .tg-settings-scroll {
     padding-bottom: calc(84px + env(safe-area-inset-bottom));
@@ -7070,6 +7139,10 @@ html[data-keyboard="open"] .message-menu {
     bottom: auto;
     top: calc(var(--app-h) - 66px - env(safe-area-inset-bottom));
   }
+  .tg-search-fab {
+    bottom: auto;
+    top: calc(var(--app-h) - 66px - env(safe-area-inset-bottom));
+  }
 }
 
 /* iPhone tick overlays (lib/ios-tick.ts): a real switch must be what the
@@ -7383,10 +7456,19 @@ html[data-keyboard="open"] .message-menu {
   background: rgba(255, 255, 255, 0.26);
 }
 .call-btn small {
-  font-size: 11px;
-  font-weight: 400;
-  color: rgba(255, 255, 255, 0.7);
-  white-space: nowrap;
+  display: none;
+}
+.call-screen .call-controls > button.call-btn.hangup {
+  width: 80px;
+}
+.call-btn.hangup .call-btn-icon {
+  width: 72px;
+  height: 72px;
+  border-radius: 36px;
+}
+.call-btn.hangup svg {
+  width: 30px;
+  height: 30px;
 }
 .call-btn.accept .call-btn-icon {
   background: #34c759;

@@ -101,10 +101,31 @@ export function ChatForm({
       setBusy(false);
     }
   };
+  // Telegram opens a one-to-one chat on the first tap; there is no radio
+  // button or confirmation footer for the personal tab.
+  const openDirect = async (personId: string) => {
+    if (busy) return;
+    setError("");
+    setBusy(true);
+    try {
+      const r = await action("create-chat", {
+        kind: "direct",
+        name: "",
+        description: "",
+        people: [personId],
+        style,
+      });
+      onDone(String(r.id));
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
   return (
     <Dialog
       title={edit ? "Настройки группы" : "Новый чат"}
-      kicker={edit ? "УПРАВЛЕНИЕ ЧАТОМ" : "НАЧАТЬ ОБЩЕНИЕ"}
+      kicker={edit ? "УПРАВЛЕНИЕ ЧАТОМ" : undefined}
       onClose={onClose}
       className={edit ? "" : "tg-new-chat-dialog"}
     >
@@ -192,16 +213,18 @@ export function ChatForm({
                 (kind === "direct" ? " radio-choice" : "")
               }
               key={p.id}
-              aria-pressed={chosen.includes(p.id)}
-              onClick={() =>
+              aria-pressed={kind === "group" ? chosen.includes(p.id) : undefined}
+              onClick={() => {
+                if (kind === "direct") {
+                  void openDirect(p.id);
+                  return;
+                }
                 setChosen((x) =>
-                  kind === "group"
-                    ? x.includes(p.id)
-                      ? x.filter((i) => i !== p.id)
-                      : [...x, p.id]
-                    : [p.id],
-                )
-              }
+                  x.includes(p.id)
+                    ? x.filter((i) => i !== p.id)
+                    : [...x, p.id],
+                );
+              }}
             >
               <Avatar
                 name={p.name}
@@ -216,17 +239,15 @@ export function ChatForm({
                   {p.online ? "в сети" : p.bio || "Контакт Tract"}
                 </small>
               </span>
-              <span
-                className={
-                  "check-circle " +
-                  (chosen.includes(p.id) ? "checked" : "") +
-                  (kind === "direct" ? " radio" : "")
-                }
-              >
-                {kind === "direct"
-                  ? chosen.includes(p.id) && <i aria-hidden="true" />
-                  : chosen.includes(p.id) && <Check size={13} />}
-              </span>
+              {kind === "group" && (
+                <span
+                  className={
+                    "check-circle " + (chosen.includes(p.id) ? "checked" : "")
+                  }
+                >
+                  {chosen.includes(p.id) && <Check size={13} />}
+                </span>
+              )}
             </button>
           ))}
           {!people.length && (
@@ -250,6 +271,7 @@ export function ChatForm({
           </button>
         )}
         <FormError error={error} />
+        {(kind === "group" || edit) && (
         <button
           className="primary-btn"
           disabled={
@@ -265,10 +287,9 @@ export function ChatForm({
           )}{" "}
           {edit
             ? "Сохранить изменения"
-            : kind === "group"
-              ? "Создать группу"
-              : "Открыть чат"}
+            : "Создать группу"}
         </button>
+        )}
       </form>
     </Dialog>
   );

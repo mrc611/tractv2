@@ -13,7 +13,6 @@ import {
   Pin,
   ChevronDown,
   ChevronRight,
-  CheckCheck,
   SlidersHorizontal,
   LockKeyhole,
   Mic,
@@ -258,12 +257,6 @@ export function Sidebar({
               {c.kind === "secret" && <LockKeyhole size={12} />} {c.name}
             </strong>
             <span className="row-time">
-              {outgoing &&
-                (c.readAt && m && new Date(m.createdAt) > new Date(c.readAt) ? (
-                  <Check size={13} />
-                ) : (
-                  <CheckCheck size={14} />
-                ))}{" "}
               {stamp}
             </span>
           </span>
@@ -313,8 +306,9 @@ export function Sidebar({
     >
       <TGHeader
         className="sidebar-top"
-        title={mode === "chats" ? "Сообщения" : mode === "contacts" ? "Контакты" : "Звонки"}
+        title={mode === "chats" ? "Чаты" : mode === "contacts" ? "Контакты" : "Звонки"}
         scrollRef={listRef}
+        largeTitle={mode !== "chats"}
         rightAction={
             <IconButton
               icon={
@@ -342,10 +336,10 @@ export function Sidebar({
           onChange={setSearch}
           placeholder={
             mode === "chats"
-              ? "Поиск по чатам"
+              ? "Поиск"
               : mode === "contacts"
-                ? "Найти контакт"
-                : "Поиск звонков"
+                ? "Поиск"
+                : "Поиск"
           }
           shortcut
           inputRef={searchRef}

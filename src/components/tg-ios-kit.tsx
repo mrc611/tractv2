@@ -22,7 +22,7 @@ import {
   useTransform,
 } from "framer-motion";
 import { createPortal } from "react-dom";
-import { X } from "lucide-react";
+import { Search, X } from "lucide-react";
 import { swipeActionAt } from "@/lib/action-swipe";
 import { haptic, tapHaptic } from "@/lib/haptics";
 import { animateX, bindHorizontalSwipe, swipeMotionEnabled } from "@/lib/swipe";
@@ -99,15 +99,25 @@ function TGListHeading({
   title,
   action,
   scrollRef,
+  largeTitle,
 }: {
   title: string;
   action: ReactNode;
   scrollRef: RefObject<HTMLDivElement | null>;
+  largeTitle: boolean;
 }) {
   const { scrollY } = useScroll({ container: scrollRef });
   const reduce = useReducedMotion();
   const large = useTransform(scrollY, [0, 36], [1, 0]);
   const compact = useTransform(scrollY, [14, 44], [0, 1]);
+  if (!largeTitle) {
+    return (
+      <div className="sidebar-heading tg-header-heading compact-only">
+        <span className="tg-header-compact">{title}</span>
+        <div className="heading-actions">{action}</div>
+      </div>
+    );
+  }
   return (
     <div className="sidebar-heading tg-header-heading">
       <motion.h1 style={reduce ? undefined : { opacity: large }}>{title}</motion.h1>
@@ -127,18 +137,27 @@ export function TGHeader({
   title,
   rightAction,
   scrollRef,
+  largeTitle = true,
   className = "",
   children,
 }: {
   title?: string;
   rightAction?: ReactNode;
   scrollRef?: RefObject<HTMLDivElement | null>;
+  largeTitle?: boolean;
   className?: string;
   children: ReactNode;
 }) {
   return (
     <header className={`tg-header ${className}`}>
-      {title && scrollRef && <TGListHeading title={title} action={rightAction} scrollRef={scrollRef} />}
+      {title && scrollRef && (
+        <TGListHeading
+          title={title}
+          action={rightAction}
+          scrollRef={scrollRef}
+          largeTitle={largeTitle}
+        />
+      )}
       {children}
     </header>
   );
@@ -148,10 +167,12 @@ export function TGTabBar<Id extends string>({
   tabs,
   activeTab,
   onChange,
+  onSearch,
 }: {
   tabs: { id: Id; label: string; icon: ReactNode; badge?: number }[];
   activeTab: Id;
   onChange: (tab: Id) => void;
+  onSearch?: () => void;
 }) {
   const indicator = useRef<HTMLSpanElement>(null);
   const tap = useRef<{ from: string; to: Id } | null>(null);
@@ -184,7 +205,7 @@ export function TGTabBar<Id extends string>({
       pointerId: event.pointerId,
       startX: event.clientX,
       startY: event.clientY,
-      startProgress: index + (event.clientX - lensRect.left) / lensRect.width,
+      startProgress: index,
       tabWidth,
       lastIndex: index,
       active: false,
@@ -238,6 +259,7 @@ export function TGTabBar<Id extends string>({
     return () => move.cancel();
   }, [activeTab, index]);
   return (
+    <>
     <nav
       className="tg-tabs"
       aria-label="Основная навигация"
@@ -275,6 +297,20 @@ export function TGTabBar<Id extends string>({
         </button>
       ))}
     </nav>
+    {onSearch && (
+      <button
+        type="button"
+        className="tg-search-fab"
+        aria-label="Поиск"
+        onClick={() => {
+          tapHaptic();
+          onSearch();
+        }}
+      >
+        <Search size={24} strokeWidth={1.9} />
+      </button>
+    )}
+    </>
   );
 }
 
@@ -630,9 +666,6 @@ export function TGExpandableProfileHeader({
           </div>
         )}
       </div>
-      <div className="tg-hint">
-        {expanded ? "Тяните вниз, чтобы открыть фото" : "Тяните вниз, чтобы увеличить фото"}
-      </div>
     </>
   );
 }
@@ -664,6 +697,8 @@ export function TGPhotoViewer({
   const stage = useRef<HTMLDivElement>(null);
   const backdrop = useRef<HTMLDivElement>(null);
   const close = useRef(onClose);
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
+  const failed = !!src && failedSrc === src;
   useEffect(() => {
     close.current = onClose;
   }, [onClose]);
@@ -859,8 +894,14 @@ export function TGPhotoViewer({
         onPointerCancel={cancel}
         onDoubleClick={(event) => event.preventDefault()}
       >
-        {src ? (
-          <img className="tg-photo-image" src={src} alt={name} draggable={false} />
+        {src && !failed ? (
+          <img
+            className="tg-photo-image"
+            src={src}
+            alt={name}
+            draggable={false}
+            onError={() => setFailedSrc(src)}
+          />
         ) : (
           <span className="tg-photo-fallback" aria-hidden="true">
             {name.trim().split(/\s+/).slice(0, 2).map((word) => Array.from(word)[0]).join("")}
