@@ -6275,6 +6275,7 @@ a:focus-visible {
     pointer-events: none;
     transform: translate3d(calc(var(--tab-drag-progress, var(--tab-index)) * 100%), 0, 0);
     transition: transform 180ms cubic-bezier(0.32, 0.72, 0, 1);
+    will-change: transform;
   }
   .tg-tabs.dragging .tg-tab-indicator {
     transition: none;
