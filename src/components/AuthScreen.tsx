@@ -28,7 +28,7 @@ export function AuthScreen({
   const [registration, setRegistration] = useState(false);
   const [invite, setInvite] = useState("");
   const [name, setName] = useState("");
-  const [phone, setPhone] = useState("");
+  const [login, setLogin] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -79,7 +79,7 @@ export function AuthScreen({
       else
         await api(wasRegistration ? "register" : "login", {
           name,
-          phone,
+          login,
           password,
           ...(wasRegistration && invite ? { invite } : {}),
         });
@@ -188,12 +188,19 @@ export function AuthScreen({
             </label>
           )}
           <label className="auth-field">
-            Номер телефона
-            <PhoneInput
-              name="phone"
+            ID (логин)
+            <input
+              name="login"
+              autoComplete="username"
               required
-              value={phone}
-              onChange={setPhone}
+              minLength={3}
+              maxLength={32}
+              value={login}
+              onChange={(event) =>
+                setLogin(
+                  event.target.value.replace(/^@+/, "").toLowerCase(),
+                )
+              }
             />
           </label>
           <label className="auth-field">

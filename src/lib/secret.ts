@@ -237,8 +237,9 @@ export async function encrypt(
       additionalData: protocolAad(PROTOCOL_NAME, chat),
     },
     key,
-    new TextEncoder().encode(text),
-  );
+          new TextEncoder().encode((() => { let p = text + "\u0000"; while (p.length < 256 || p.length % 256 !== 0) p += " "; return p; })()),
+    );
+  // Pad to a fixed block size to hide message length (metadata).
   localStorage.setItem("tract-trust:" + id + ":" + chat, peer);
   return `${ENVELOPE_PREFIX}${ephPubB64}.${b64(iv.buffer)}.${b64(sealed)}`;
 }
@@ -307,7 +308,7 @@ export async function decrypt(
     ["decrypt"],
   );
   if (peer) localStorage.setItem("tract-trust:" + id + ":" + chat, peer);
-  return new TextDecoder().decode(
+  const raw = new TextDecoder().decode(
     await crypto.subtle.decrypt(
       {
         name: "AES-GCM",
@@ -318,6 +319,8 @@ export async function decrypt(
       bytes(bodyB64),
     ),
   );
+  const idx = raw.indexOf("\u0000");
+  return idx >= 0 ? raw.slice(0, idx) : raw;
 }
 export async function fingerprint(key: string) {
   const hash = await crypto.subtle.digest("SHA-256", bytes(key));

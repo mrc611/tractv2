@@ -69,12 +69,16 @@ function trimTotal() {
 export function putSecret(envelope: SecretEnvelope) {
   prune();
   const now = Date.now();
+  // Round the stored timestamp to reduce metadata precision (who/when).
+  const rounded = new Date(
+    Math.floor(new Date(envelope.createdAt).getTime() / 60000) * 60000,
+  ).toISOString();
   let items = queues.get(envelope.to);
   if (!items) {
     items = [];
     queues.set(envelope.to, items);
   }
-  items.push({ ...envelope, expiresAt: now + TTL_MS });
+  items.push({ ...envelope, createdAt: rounded, expiresAt: now + TTL_MS });
   setTotal(total() + 1);
   while (items.length > MAX_PER_USER) {
     items.shift();

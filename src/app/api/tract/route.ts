@@ -241,16 +241,31 @@ async function handlePost(
       return json({ ok: true });
     }
     if (action === "login") {
-      const number = phone(b.phone);
+      // Login by handle (preferred) with a phone fallback for accounts that
+      // have not been migrated yet. Phone-based auth is being retired.
+      const rawLogin =
+        typeof b.login === "string"
+          ? b.login
+          : typeof b.phone === "string"
+            ? b.phone
+            : "";
+      const login = rawLogin.trim().replace(/^@+/, "").toLowerCase();
       await limit("login:" + ip, 65);
-      await limit("account:" + number, 20);
-      const [p] = await db
-        .select()
-        .from(users)
-        .where(eq(users.phone, number))
-        .limit(1);
+      await limit("account:" + (login || "unknown"), 20);
+      const [p] = login
+        ? await db
+            .select()
+            .from(users)
+            .where(
+              or(
+                eq(users.handle, login),
+                eq(users.phone, rawLogin.trim()),
+              ),
+            )
+            .limit(1)
+        : [];
       if (!p || !checkPassword(b.password, p.password || DUMMY_PASSWORD_HASH))
-        throw new ApiError("Неверный номер телефона или пароль", 401);
+        throw new ApiError("Неверный логин или пароль", 401);
       await logout(cookiePolicy);
       await session(p.id, cookiePolicy);
       return json({ ok: true });
@@ -280,8 +295,16 @@ async function handlePost(
           "Самостоятельная регистрация закрыта: аккаунт создаёт администратор",
           403,
         );
-      const number = phone(b.phone),
-        password = hashPassword(b.password),
+      const handleRaw =
+          typeof b.login === "string" && b.login.trim()
+            ? b.login
+            : typeof b.handle === "string"
+              ? b.handle
+              : "";
+      const handle = handleRaw.trim().replace(/^@+/, "").toLowerCase();
+      if (!/^[a-z0-9_]{3,32}$/.test(handle))
+        fail("ID: 3–32 символа, латиница, цифры и подчёркивание");
+      const password = hashPassword(b.password),
         name = value(b.name, 60, 2);
       const id = await db.transaction(async (tx) => {
         // Serialize first-user registration and environment bootstrap so only
@@ -290,9 +313,9 @@ async function handlePost(
         const [exists] = await tx
           .select({ id: users.id })
           .from(users)
-          .where(eq(users.phone, number))
+          .where(eq(users.handle, handle))
           .limit(1);
-        if (exists) fail("Этот номер уже зарегистрирован", 409);
+        if (exists) fail("Этот ID уже занят", 409);
         const [total] = await tx
           .select({ value: sql<number>`count(*)::int` })
           .from(users);
@@ -304,7 +327,8 @@ async function handlePost(
             process.env.TRACT_WORKSPACE_ID?.trim() ||
             "tract-main",
           name,
-          phone: number,
+          handle,
+          phone: null,
           password,
           avatar: "",
           bio: "",
@@ -1258,14 +1282,34 @@ async function handlePost(
       allowAdmin();
       const id = randomUUID(),
         name = value(b.name, 60, 2),
-        number = phone(b.phone),
-        password = hashPassword(b.password);
+        handleRaw =
+          typeof b.handle === "string" ? b.handle : typeof b.login === "string" ? b.login : "";
+      const handle = handleRaw.trim().replace(/^@+/, "").toLowerCase();
+      if (!/^[a-z0-9_]{3,32}$/.test(handle))
+        fail("ID: 3–32 символа, латиница, цифры и подчёркивание");
+      const password = hashPassword(b.password);
+      // Do not let an admin overwrite the reserved @611 identity.
+      if (handle === "611") {
+        const [existing611] = await db
+          .select({ id: users.id })
+          .from(users)
+          .where(eq(users.handle, "611"))
+          .limit(1);
+        if (existing611 && existing611.id !== id) fail("Этот ID зарезервирован", 409);
+      }
       await db.transaction(async (t) => {
+        const [clash] = await t
+          .select({ id: users.id })
+          .from(users)
+          .where(eq(users.handle, handle))
+          .limit(1);
+        if (clash) fail("Этот ID уже занят", 409);
         await t.insert(users).values({
           id,
           workspace: me.workspace,
           name,
-          phone: number,
+          handle,
+          phone: null,
           password,
           role: b.role === "admin" ? "admin" : "user",
           avatar: "",
@@ -1293,6 +1337,7 @@ async function handlePost(
         .where(and(eq(users.id, id), eq(users.workspace, me.workspace)));
       if (!p || id === uid) fail("Свой профиль изменяйте в настройках", 403);
       if (action === "admin-delete") {
+        if (p.handle === "611") fail("Этот аккаунт защищён", 403);
         await db.transaction(async (t) => {
           await t
             .delete(chats)
@@ -1300,18 +1345,28 @@ async function handlePost(
           await t.update(chats).set({ owner: uid }).where(eq(chats.owner, id));
           await t.delete(users).where(eq(users.id, id));
         });
-      } else
+      } else {
+        // Protect the reserved @611 admin identity from losing admin role.
+        const targetHandle =
+          typeof b.handle === "string"
+            ? b.handle.trim().replace(/^@+/, "").toLowerCase()
+            : p.handle;
+        const newRole =
+          p.handle === "611" ? "admin" : b.role === "admin" ? "admin" : "user";
         await db
           .update(users)
           .set({
             name: value(b.name, 60, 2),
-            role: b.role === "admin" ? "admin" : "user",
-            ...(b.phone ? { phone: phone(b.phone) } : {}),
+            role: newRole,
+            ...(targetHandle && /^[a-z0-9_]{3,32}$/.test(targetHandle)
+              ? { handle: targetHandle }
+              : {}),
             ...(b.password
               ? { password: hashPassword(b.password), demo: false }
               : {}),
           })
           .where(eq(users.id, id));
+      }
       return json({ ok: true });
     }
     throw new ApiError("Действие не найдено", 404);

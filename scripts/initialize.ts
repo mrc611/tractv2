@@ -157,11 +157,16 @@ async function main() {
         preserved: remainingUsers.length,
       };
 
+    const adminHandle =
+      (process.env.BOOTSTRAP_ADMIN_LOGIN?.trim() || "admin")
+        .replace(/^@+/, "")
+        .toLowerCase();
     const id = randomUUID();
     await tx.insert(users).values({
       id,
       workspace,
       name: process.env.BOOTSTRAP_ADMIN_NAME?.trim() || "Tract Administrator",
+      handle: adminHandle,
       phone: number,
       password: hashPassword(rawPassword),
       avatar: "",

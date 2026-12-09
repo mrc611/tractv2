@@ -457,7 +457,7 @@ export function MobileSettings({
     try {
       await action("admin-create", {
         name: adminName,
-        phone: adminPhone,
+        handle: adminPhone,
         password: adminPassword,
         role: adminRole,
       });
@@ -1230,11 +1230,17 @@ export function MobileSettings({
                     />
                   </label>
                   <label className="field">
-                    Телефон
-                    <PhoneInput
+                    ID (логин)
+                    <input
                       value={adminPhone}
-                      onChange={setAdminPhone}
+                      onChange={(e) =>
+                        setAdminPhone(
+                          e.target.value.replace(/^@+/, "").toLowerCase(),
+                        )
+                      }
                       required
+                      minLength={3}
+                      maxLength={32}
                     />
                   </label>
                   <label className="field">
