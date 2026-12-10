@@ -757,8 +757,14 @@ export function TGExpandableProfileHeader({
   );
 }
 
-export function TGSectionGroup({ children }: { children: ReactNode }) {
-  return <div className="tg-card tg-section-group">{children}</div>;
+export function TGSectionGroup({
+  children,
+  className = "",
+}: {
+  children: ReactNode;
+  className?: string;
+}) {
+  return <div className={"tg-card tg-section-group " + className}>{children}</div>;
 }
 
 // A Telegram-style photo viewer: the picture sits on a blurred copy of

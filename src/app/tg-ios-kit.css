@@ -1369,7 +1369,7 @@ html[data-tract-theme="light"] .tg-new-chat-dialog { background: #f2f2f7; color:
     border: 0;
     padding: 11px 2px;
     height: 46px;
-    max-height: min(360px, 42vh);
+    max-height: min(560px, 62vh);
     overflow-y: auto;
     font-size: 17px;
     line-height: 1.3;
@@ -2165,4 +2165,345 @@ html[data-tract-theme="light"]
   .rich-text
   a {
   color: #0a6cff;
+}
+
+/* Telegram iOS neutral palette for the list screens and contact profile:
+   near-black background, #2c2c2e cards and search, #8e8e93 secondary
+   text, white names. Dark theme only — the light theme keeps its own
+   rules above. Final section of the last-imported sheet, so it wins
+   equal-specificity ties against the desktop rules in globals.css. */
+:root:not([data-tract-theme="light"]) .sidebar {
+  background: #1c1c1e;
+}
+.sidebar {
+  position: relative;
+}
+:root:not([data-tract-theme="light"]) .sidebar .search-box {
+  background: #2c2c2e;
+  border-color: transparent;
+}
+:root:not([data-tract-theme="light"]) .sidebar .search-box input {
+  color: #ffffff;
+}
+:root:not([data-tract-theme="light"])
+  .sidebar
+  .search-box
+  input::placeholder {
+  color: #8e8e93;
+}
+.sidebar .chat-row {
+  min-height: 76px;
+  padding: 10px 16px;
+  border-radius: 0;
+}
+.sidebar .chat-row-head strong {
+  font-size: 16.5px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+:root:not([data-tract-theme="light"]) .sidebar .chat-row-head strong {
+  color: #ffffff;
+}
+.sidebar .chat-row-head strong:has(> svg) {
+  color: #63cf7d;
+}
+.sidebar .preview-text {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  white-space: normal;
+  font-size: 14.5px;
+  line-height: 1.35;
+}
+:root:not([data-tract-theme="light"]) .sidebar .preview-text {
+  color: #8e8e93;
+}
+.sidebar .row-time {
+  font-size: 13px;
+}
+:root:not([data-tract-theme="light"]) .sidebar .row-time,
+:root:not([data-tract-theme="light"]) .sidebar .row-time svg {
+  color: #8e8e93;
+}
+:root:not([data-tract-theme="light"]) .sidebar .unread-badge {
+  background: #0a84ff;
+  color: #ffffff;
+  border-radius: 999px;
+}
+:root:not([data-tract-theme="light"]) .sidebar .unread-badge.muted {
+  background: #48484a;
+  color: #ffffff;
+}
+.sidebar[data-tab-panel="chats"] .filter-row.tg-pill-tabs {
+  border-radius: 20px;
+  padding: 2px;
+}
+.sidebar[data-tab-panel="chats"] .filter-row.tg-pill-tabs > button {
+  border-radius: 18px;
+  min-height: 34px;
+  font-size: 14px;
+}
+:root:not([data-tract-theme="light"])
+  .sidebar[data-tab-panel="chats"]
+  .filter-row.tg-pill-tabs {
+  background: #2c2c2e;
+}
+:root:not([data-tract-theme="light"])
+  .sidebar[data-tab-panel="chats"]
+  .filter-row.tg-pill-tabs
+  > button.active
+  .tg-filter-pill {
+  background: #000000;
+}
+:root:not([data-tract-theme="light"])
+  .sidebar[data-tab-panel="chats"]
+  .filter-row.tg-pill-tabs
+  > button
+  span {
+  background: #48484a;
+  color: #ffffff;
+}
+
+/* Contacts: letter sections, plain invite row, 50px avatars, index. */
+.sidebar .contact-letter {
+  display: block;
+  padding: 20px 16px 5px;
+  font-size: 15px;
+  font-weight: 400;
+  letter-spacing: 0;
+}
+:root:not([data-tract-theme="light"]) .sidebar .contact-letter {
+  color: #8e8e93;
+}
+.sidebar .contacts-view .invite-row {
+  min-height: 56px;
+  padding: 8px 16px;
+  font-size: 17px;
+  font-weight: 400;
+}
+:root:not([data-tract-theme="light"]) .sidebar .contacts-view .invite-row {
+  color: #ffffff;
+}
+.sidebar .contacts-view .invite-icon {
+  width: auto;
+  height: auto;
+  background: transparent;
+}
+:root:not([data-tract-theme="light"]) .sidebar .contacts-view .invite-icon {
+  color: #ffffff;
+}
+.sidebar .contacts-view .person-row.contact {
+  min-height: 68px;
+  padding: 9px 16px;
+  border-radius: 0;
+}
+.sidebar .contacts-view .person-row.contact .avatar {
+  width: 50px !important;
+  height: 50px !important;
+  min-width: 50px !important;
+}
+.sidebar .contacts-view .row-copy strong {
+  font-size: 17px;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+}
+:root:not([data-tract-theme="light"])
+  .sidebar
+  .contacts-view
+  .row-copy
+  strong {
+  color: #ffffff;
+}
+.sidebar .contacts-view .row-copy small {
+  font-size: 14px;
+}
+:root:not([data-tract-theme="light"])
+  .sidebar
+  .contacts-view
+  .row-copy
+  small,
+:root:not([data-tract-theme="light"])
+  .sidebar
+  .contacts-view
+  .row-copy
+  small.online-text {
+  color: #8e8e93;
+}
+.contacts-index {
+  position: absolute;
+  right: 5px;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 6;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  pointer-events: none;
+}
+.contacts-index button {
+  pointer-events: auto;
+  padding: 1px 4px;
+  font-size: 10.5px;
+  line-height: 1.4;
+  color: #8e8e93;
+  background: transparent;
+  cursor: pointer;
+}
+.contacts-index button:active {
+  color: #ffffff;
+}
+
+/* Floating tab bar: dark pill, black active segment. */
+:root:not([data-tract-theme="light"]) .tg-tabs {
+  background: rgba(43, 43, 47, 0.92);
+  border-color: transparent;
+  box-shadow: 0 10px 32px #00000059;
+}
+:root:not([data-tract-theme="light"]) .tg-tab {
+  color: #8e8e93;
+}
+:root:not([data-tract-theme="light"]) .tg-tab.active {
+  color: #ffffff;
+}
+:root:not([data-tract-theme="light"]) .tg-tab-indicator {
+  background: #000000;
+  box-shadow: none;
+}
+
+/* Contact profile: neutral cards, plain icon tiles, label/value rows. */
+.tg-profile-screen .tg-hero-info h2 {
+  font-size: 27px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+.tg-profile-screen .tg-hero-info p {
+  font-size: 15.5px;
+}
+:root:not([data-tract-theme="light"]) .tg-profile-screen .tg-hero-info p {
+  color: #8e8e93;
+}
+@media (max-width: 760px) {
+  .tg-profile-screen .tg-topbar-title {
+    display: none;
+  }
+}
+:root:not([data-tract-theme="light"]) .tg-profile-screen .tg-settings-page {
+  background: #1c1c1e;
+}
+:root:not([data-tract-theme="light"]) .tg-profile-screen .tg-circle {
+  background: #2c2c2e;
+  border-color: transparent;
+  color: #ffffff;
+}
+.tg-profile-screen .tg-profile-actions {
+  margin: 4px 16px 6px;
+  gap: 10px;
+}
+.tg-profile-screen .tg-profile-actions button,
+:root:not([data-tract-theme="light"])
+  .tg-profile-screen
+  .tg-profile-actions
+  button {
+  border: 0;
+  border-radius: 16px;
+  min-height: 68px;
+  padding: 10px 4px 8px;
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+}
+:root:not([data-tract-theme="light"])
+  .tg-profile-screen
+  .tg-profile-actions
+  button {
+  background: #2c2c2e;
+  color: #ffffff;
+}
+.tg-profile-screen .tg-profile-actions button span,
+:root:not([data-tract-theme="light"])
+  .tg-profile-screen
+  .tg-profile-actions
+  button
+  span {
+  width: auto;
+  height: auto;
+  margin-bottom: 5px;
+  background: transparent;
+  border-radius: 0;
+}
+:root:not([data-tract-theme="light"])
+  .tg-profile-screen
+  .tg-profile-actions
+  button
+  span {
+  color: #ffffff;
+}
+.tg-profile-screen .tg-profile-actions button span svg {
+  width: 23px;
+  height: 23px;
+}
+:root:not([data-tract-theme="light"])
+  .tg-profile-screen
+  .tg-profile-actions
+  button:active {
+  background: #3a3a3c;
+}
+.tg-profile-screen .tg-section-label {
+  padding: 20px 28px 7px;
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+:root:not([data-tract-theme="light"]) .tg-profile-screen .tg-section-label {
+  color: #8e8e93;
+}
+:root:not([data-tract-theme="light"])
+  .tg-profile-screen
+  .tg-section-group {
+  background: #2c2c2e;
+  border-radius: 20px;
+}
+.tg-profile-screen .tg-profile-info .tg-row {
+  padding: 11px 18px;
+}
+.tg-profile-screen .tg-profile-info .tg-row-copy {
+  font-size: 14px;
+  font-weight: 400;
+  gap: 1px;
+}
+:root:not([data-tract-theme="light"])
+  .tg-profile-screen
+  .tg-profile-info
+  .tg-row-copy {
+  color: #8e8e93;
+}
+.tg-profile-screen .tg-profile-info .tg-row-copy small {
+  display: block;
+  font-size: 16.5px;
+  line-height: 1.35;
+}
+:root:not([data-tract-theme="light"])
+  .tg-profile-screen
+  .tg-profile-info
+  .tg-row-copy
+  small {
+  color: #ffffff;
+}
+.tg-profile-screen .tg-profile-shared .tg-row {
+  padding: 10px 16px;
+}
+.tg-profile-screen .tg-profile-shared .tg-row-copy {
+  font-size: 16px;
+  font-weight: 500;
+}
+.tg-profile-screen .tg-profile-shared .tg-row-copy small {
+  font-size: 14px;
+}
+:root:not([data-tract-theme="light"])
+  .tg-profile-screen
+  .tg-profile-shared
+  .tg-row-copy
+  small {
+  color: #8e8e93;
 }

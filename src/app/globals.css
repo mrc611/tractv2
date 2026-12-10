@@ -1372,7 +1372,7 @@ html[data-tract-theme="light"] .photo-content.photo-missing::after {
   line-height: 1.5;
   font-size: 13px;
   height: 35px;
-  max-height: min(360px, 42vh);
+  max-height: min(560px, 62vh);
   overflow-y: auto;
   scrollbar-width: none;
 }
@@ -8159,6 +8159,34 @@ html[data-tract-call="1"] .id-login-promo {
   font-size: 15px;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+/* Expand affordance at the top-right corner of a grown channel input:
+   long posts continue in the full-screen editor. */
+.composer-field {
+  position: relative;
+}
+.composer-field.has-expand textarea {
+  padding-right: 36px;
+}
+.composer-expand {
+  position: absolute;
+  top: 7px;
+  right: 7px;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: var(--surface-2, #26353b);
+  color: var(--muted);
+  cursor: pointer;
+  transition:
+    transform 0.12s var(--ease-out, cubic-bezier(0.22, 1, 0.36, 1)),
+    color 0.15s ease,
+    background-color 0.15s ease;
+}
+.composer-expand:active {
+  transform: scale(0.92);
 }
 
 /* Full-screen channel post editor (Telegram's “Текст” sheet). */

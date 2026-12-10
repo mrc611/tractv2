@@ -3,10 +3,8 @@
 import { useRef, useState } from "react";
 import { AsYouType } from "libphonenumber-js/min";
 import {
-  AtSign,
   ChevronLeft,
   ChevronRight,
-  Info,
   LockKeyhole,
   MessageCircle,
   Phone,
@@ -132,12 +130,9 @@ export function PersonProfile({
                 Секретно
               </button>
             </div>
-            <TGSectionGroup>
+            <TGSectionGroup className="tg-profile-info">
               {phone && (
                 <div className="tg-row static">
-                  <span className="tg-icon green">
-                    <Phone size={17} />
-                  </span>
                   <span className="tg-row-copy">
                     мобильный
                     <small>{phone}</small>
@@ -146,9 +141,6 @@ export function PersonProfile({
               )}
               {person.handle && (
                 <div className="tg-row static">
-                  <span className="tg-icon blue">
-                    <AtSign size={17} />
-                  </span>
                   <span className="tg-row-copy">
                     имя пользователя
                     <small>@{person.handle}</small>
@@ -156,9 +148,6 @@ export function PersonProfile({
                 </div>
               )}
               <div className="tg-row static">
-                <span className="tg-icon grey">
-                  <Info size={17} />
-                </span>
                 <span className="tg-row-copy">
                   о себе
                   <small>{person.bio || "Пользователь Tract"}</small>
@@ -190,7 +179,7 @@ export function PersonProfile({
                 <div className="tg-section-label">
                   {"Общие чаты · " + shared.length}
                 </div>
-                <TGSectionGroup>
+                <TGSectionGroup className="tg-profile-shared">
                   {shared.map((chat) => (
                     <button
                       type="button"
@@ -198,7 +187,7 @@ export function PersonProfile({
                       key={chat.id}
                       onClick={() => onOpenChat(chat.id)}
                     >
-                      <Avatar name={chat.name} src={chat.avatar} size={30} />
+                      <Avatar name={chat.name} src={chat.avatar} size={48} />
                       <span className="tg-row-copy">
                         {chat.name}
                         <small>{members(chat.memberIds.length)}</small>

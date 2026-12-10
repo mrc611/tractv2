@@ -392,8 +392,8 @@ export default function Messenger({
     if (!element) return;
     element.style.height = "auto";
     const max = Math.max(
-      120,
-      Math.min(360, Math.floor(window.innerHeight * 0.42)),
+      180,
+      Math.min(560, Math.floor(window.innerHeight * 0.6)),
     );
     element.style.height = Math.min(element.scrollHeight, max) + "px";
   }
@@ -2926,24 +2926,17 @@ export default function Messenger({
                         className="attach-button"
                         size={21}
                       />
-                      {chat.kind === "channel" &&
-                      chat.owner === data.me.id ? (
-                        <button
-                          type="button"
-                          className="composer-field channel-compose-field"
-                          aria-label="Открыть редактор публикации"
-                          onClick={() => setPostEditorOpen(true)}
-                        >
-                          <span className="channel-compose-text">
-                            {draft.trim()
-                              ? stripRichText(draft).split("\n")[0] ||
-                                "Редактирование публикации"
-                              : "Публикация в канале…"}
-                          </span>
-                          <Pencil size={17} aria-hidden="true" />
-                        </button>
-                      ) : (
-                        <div className="composer-field">
+                      <div
+                        className={
+                          "composer-field" +
+                          (chat.kind === "channel" &&
+                          chat.owner === data.me.id &&
+                          (draft.split("\n").length >= 4 ||
+                            draft.length >= 240)
+                            ? " has-expand"
+                            : "")
+                        }
+                      >
                       <textarea
                         rows={1}
                         ref={inputRef}
@@ -3003,6 +2996,22 @@ export default function Messenger({
                               applyRichFormat(format);
                               return;
                             }
+                          }
+                          if (
+                            chat.kind === "channel" &&
+                            chat.owner === data.me.id
+                          ) {
+                            // Posts are multi-paragraph: Enter is a newline
+                            // here, Ctrl/Cmd+Enter publishes. Long posts
+                            // continue in the full-screen editor.
+                            if (
+                              (e.metaKey || e.ctrlKey) &&
+                              e.key === "Enter"
+                            ) {
+                              e.preventDefault();
+                              void send();
+                            }
+                            return;
                           }
                           if (
                             e.key === "Enter" &&
@@ -3074,16 +3083,37 @@ export default function Messenger({
                           </>
                         )}
                       </div>
+                      {chat.kind === "channel" &&
+                        chat.owner === data.me.id &&
+                        (draft.split("\n").length >= 4 ||
+                          draft.length >= 240) && (
+                          <button
+                            type="button"
+                            className="composer-expand"
+                            aria-label="Открыть редактор публикации"
+                            title="Редактор публикации"
+                            onClick={() => setPostEditorOpen(true)}
+                          >
+                            <Expand size={16} aria-hidden="true" />
+                          </button>
+                        )}
                         </div>
-                      )}
-                      {!(chat.kind === "channel" &&
-                        chat.owner === data.me.id) &&
-                        (draft.trim() || attachment ? (
+                      {draft.trim() || attachment ? (
                         <button
                           className="send-button"
                           type="submit"
-                          title="Отправить сообщение"
-                          aria-label="Отправить сообщение"
+                          title={
+                            chat.kind === "channel" &&
+                            chat.owner === data.me.id
+                              ? "Опубликовать"
+                              : "Отправить сообщение"
+                          }
+                          aria-label={
+                            chat.kind === "channel" &&
+                            chat.owner === data.me.id
+                              ? "Опубликовать"
+                              : "Отправить сообщение"
+                          }
                           disabled={sending || !ready}
                         >
                           {sending ? (
@@ -3102,7 +3132,7 @@ export default function Messenger({
                         >
                           <Mic size={20} />
                         </button>
-                      ))}
+                      )}
                     </>
                   )}
                 </form>

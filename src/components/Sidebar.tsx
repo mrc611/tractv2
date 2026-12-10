@@ -337,7 +337,7 @@ export function Sidebar({
         <Avatar
           name={c.name}
           src={c.avatar}
-          size={46}
+          size={54}
           online={c.kind !== "group" && c.kind !== "channel" && p?.online}
         />
         <span className="chat-row-content">
@@ -550,7 +550,18 @@ export function Sidebar({
             label="Фильтры чатов"
             options={[
               { id: "all", label: "Все", count: data.chats.filter((c) => c.kind !== "saved").length },
-              { id: "direct", label: "Личные" },
+              {
+                id: "direct",
+                label: "Личные",
+                count:
+                  data.chats
+                    .filter(
+                      (c) =>
+                        (c.kind === "direct" || c.kind === "secret") &&
+                        c.unread > 0,
+                    )
+                    .reduce((sum, c) => sum + c.unread, 0) || undefined,
+              },
               { id: "group", label: "Группы" },
             ]}
             activeId={filter}
@@ -777,6 +788,32 @@ export function Sidebar({
           </>
         )}
       </div>
+      {mode === "contacts" && contactLetters.length > 1 && (
+        <nav className="contacts-index" aria-label="Быстрый переход к букве">
+          {contactLetters.map((letter) => (
+            <button
+              type="button"
+              key={letter}
+              onClick={() => {
+                const container = listRef.current;
+                if (!container) return;
+                const target = container.querySelector<HTMLElement>(
+                  `[data-letter="${CSS.escape(letter)}"]`,
+                );
+                if (!target) return;
+                const top =
+                  target.getBoundingClientRect().top -
+                  container.getBoundingClientRect().top +
+                  container.scrollTop -
+                  6;
+                container.scrollTo({ top, behavior: "smooth" });
+              }}
+            >
+              {letter}
+            </button>
+          ))}
+        </nav>
+      )}
       <div className="sidebar-footer">
         <span
           className={
