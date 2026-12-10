@@ -889,7 +889,25 @@ async function handlePost(
     }
     if (action === "secret-fetch") {
       await limit("secret-fetch:" + uid, 1800);
-      return json({ items: takeSecrets(uid) });
+      const items = takeSecrets(uid);
+      // Envelopes are one-shot, so the sender's public profile (needed for
+      // the name/avatar and the public key) must ride along with this
+      // response. The client only materialises a previously unknown sender
+      // when accepting an invite, which is exactly when they become a
+      // contact; other kinds use the profile transiently for decryption.
+      const senderIds = [...new Set(items.map((item) => item.from))];
+      const senders = senderIds.length
+        ? await db
+            .select()
+            .from(users)
+            .where(
+              and(
+                inArray(users.id, senderIds),
+                eq(users.workspace, me.workspace),
+              ),
+            )
+        : [];
+      return json({ items, senders: senders.map((s) => publicUser(s)) });
     }
     if (action === "secret-ack") {
       // Kept for older clients: delivery is already one-shot in takeSecrets().

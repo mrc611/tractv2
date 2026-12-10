@@ -313,7 +313,8 @@ export default function ChatMessage({
     </button>
   );
   const rx = Object.entries(m.reactions).filter(([, ids]) => ids.length);
-  const author = person?.name || "Удалённый пользователь";
+  const author =
+    person?.name || (group ? "Участник чата" : "Собеседник");
   return (
     <motion.div
       id={"msg-" + m.id}

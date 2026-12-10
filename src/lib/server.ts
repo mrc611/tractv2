@@ -362,9 +362,9 @@ export async function snapshot(u: DbUser): Promise<Snapshot> {
       .orderBy(desc(calls.createdAt))
       .limit(70),
   ]);
-  // Regular members must not see administrator accounts anywhere in the UI.
-  // Administrators stay visible when they already share a personal chat with
-  // the member, otherwise names and avatars in existing conversations break.
+  // Direct/secret peers are needed once below to backfill legacy direct
+  // chats into the contacts table; they no longer grant directory
+  // visibility by themselves.
   const directPeerIds = new Set(
     mine
       .filter(({ chat }) => chat.kind === "direct" || chat.kind === "secret")
@@ -374,23 +374,40 @@ export async function snapshot(u: DbUser): Promise<Snapshot> {
           .map((m) => m.userId),
       ),
   );
-  // The directory is the user's explicit contact list plus the people they
-  // already share a direct/secret chat with, so deleting a chat no longer
-  // drops a contact. Administrators manage the whole workspace and therefore
-  // see every user in it. Channel owners also stay visible so subscribers can
-  // see who publishes in their channels, even for administrator-owned ones
-  // like the official Tract channel.
+  // Visibility rule: a regular user sees another person only after adding
+  // them to contacts. Sharing a group, channel subscription, call history or
+  // a legacy direct chat must NOT by itself expose the person in the
+  // directory. The exceptions are deliberate and narrow:
+  //  - starting a direct chat makes the peer a contact of the initiator
+  //    (below, including a one-time backfill for legacy direct chats), and
+  //  - accepting a secret-chat invite adds the inviter as a contact.
+  // Administrators still receive the whole workspace because the admin
+  // panel needs it; their contacts tab is filtered client-side by
+  // contactIds like everyone else's. Finding someone new happens through
+  // lookup by @ID, which requires the target's discoverable flag.
   const contactIds = (
     await db
       .select({ contactId: contacts.contactId })
       .from(contacts)
       .where(eq(contacts.ownerId, u.id))
   ).map((r) => r.contactId);
-  const channelOwnerIds = new Set(
-    mine
-      .filter(({ chat }) => chat.kind === "channel")
-      .map(({ chat }) => chat.owner),
+  const contactSet = new Set(contactIds);
+  const missingDirectPeers = [...directPeerIds].filter(
+    (id) => !contactSet.has(id),
   );
+  if (missingDirectPeers.length) {
+    await db
+      .insert(contacts)
+      .values(
+        missingDirectPeers.map((contactId) => ({
+          ownerId: u.id,
+          contactId,
+        })),
+      )
+      .onConflictDoNothing();
+    for (const id of missingDirectPeers) contactSet.add(id);
+    contactIds.push(...missingDirectPeers);
+  }
   const people = (
     u.role === "admin"
       ? await db
@@ -400,22 +417,10 @@ export async function snapshot(u: DbUser): Promise<Snapshot> {
       : await db
           .select()
           .from(users)
-          .where(
-            inArray(users.id, [
-              u.id,
-              ...directPeerIds,
-              ...contactIds,
-              ...channelOwnerIds,
-            ]),
-          )
+          .where(inArray(users.id, [u.id, ...contactSet]))
   )
     .filter(
-      (p) =>
-        p.id === u.id ||
-        u.role === "admin" ||
-        p.role !== "admin" ||
-        directPeerIds.has(p.id) ||
-        channelOwnerIds.has(p.id),
+      (p) => p.id === u.id || u.role === "admin" || contactSet.has(p.id),
     )
     .map((p) => ({
       ...publicUser(

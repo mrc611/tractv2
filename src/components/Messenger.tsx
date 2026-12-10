@@ -480,6 +480,14 @@ export default function Messenger({
       const people = new Map(
         dataRef.current.people.map((person) => [person.id, person]),
       );
+      const knownIds = new Set(people.keys());
+      // Sender profiles ride along because envelopes are one-shot: an
+      // unknown sender can only be materialised from this response.
+      for (const sender of (response as { senders?: Person[] }).senders ||
+        [])
+        if (!people.has(sender.id)) people.set(sender.id, sender);
+      const arrivedSenders: Person[] = [];
+      const autoContactIds = new Set<string>();
       const store = readSecretStore(me.id);
       const ack: string[] = [];
       for (const item of items) {
@@ -489,6 +497,15 @@ export default function Messenger({
         if (!person) {
           ack.push(item.id);
           continue;
+        }
+        // Accepting a secret invite is the one path that establishes a new
+        // secret contact implicitly: the inviter becomes a contact so the
+        // chat's peer stays visible (name, avatar, public key). Any other
+        // kind from an unknown sender is used only transiently above.
+        if (!knownIds.has(item.from) && item.kind === "invite") {
+          arrivedSenders.push(person);
+          autoContactIds.add(item.from);
+          void api("add-contact", { userId: item.from }).catch(() => {});
         }
         const known = store.chats.find((entry) => entry.id === item.chatId);
         if (item.kind === "chat-delete") {
@@ -597,7 +614,22 @@ export default function Messenger({
       }
       writeSecretStore(me.id, store);
       if (ack.length) await api("secret-ack", { ids: ack }).catch(() => {});
-      setData((current) => mergeSecretStore(current, me.id));
+      setData((current) => {
+        const merged = mergeSecretStore(current, me.id);
+        if (!arrivedSenders.length) return merged;
+        return {
+          ...merged,
+          people: [
+            ...merged.people,
+            ...arrivedSenders.filter(
+              (s) => !merged.people.some((p) => p.id === s.id),
+            ),
+          ],
+          contactIds: [
+            ...new Set([...merged.contactIds, ...autoContactIds]),
+          ],
+        };
+      });
     } catch {
       /* The next poll retries. */
     }
@@ -1799,7 +1831,8 @@ export default function Messenger({
                   <small>
                     {chat.typingIds?.length ? (
                       <span className="typing-label">
-                        {persons.get(chat.typingIds[0])?.name.split(" ")[0]}{" "}
+                        {persons.get(chat.typingIds[0])?.name.split(" ")[0] ||
+                          "Участник чата"}{" "}
                         печатает…
                       </span>
                     ) : (
@@ -2106,7 +2139,22 @@ export default function Messenger({
                               visible[i + 1].senderId !== m.senderId ||
                               new Date(visible[i + 1].createdAt).toDateString() !== new Date(m.createdAt).toDateString()
                             }
-                            person={persons.get(m.senderId)}
+                            person={
+                              persons.get(m.senderId) ??
+                              // Channel posts are attributed to the channel
+                              // itself when the owner is not a contact.
+                              (chat.kind === "channel"
+                                ? {
+                                    id: m.senderId,
+                                    name: chat.name,
+                                    avatar: chat.avatar,
+                                    bio: "",
+                                    online: false,
+                                    publicKey: null,
+                                    role: "user",
+                                  }
+                                : undefined)
+                            }
                             meId={data.me.id}
                             group={chat.kind === "group" || chat.kind === "channel"}
                             peerKey={peer?.publicKey || null}
