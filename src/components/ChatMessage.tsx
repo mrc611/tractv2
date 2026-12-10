@@ -205,6 +205,12 @@ export default function ChatMessage({
   onSelect?: () => void;
 }) {
   const own = m.senderId === meId,
+    // Natural photo size, measured on load: channel media frames follow
+    // Telegram's rule — fit the aspect ratio into a bounded box, never
+    // crop or stretch, and never upscale past the intrinsic size.
+    [photoSize, setPhotoSize] = useState<{ w: number; h: number } | null>(
+      null,
+    ),
     [menu, setMenu] = useState<"pointer" | "keyboard" | null>(null),
     [more, setMore] = useState(false),
     [playingReaction, setPlayingReaction] = useState<string | null>(null),
@@ -464,6 +470,14 @@ export default function ChatMessage({
         {m.type === "photo" && (
           <button
             className="photo-content"
+            style={
+              channelPost && photoSize
+                ? {
+                    aspectRatio: `${photoSize.w} / ${photoSize.h}`,
+                    width: `min(${photoSize.w}px, calc(min(480px, 60vh) * ${photoSize.w / photoSize.h}))`,
+                  }
+                : undefined
+            }
             onClick={() => actions.photo(m)}
             aria-label="Открыть фотографию"
           >
@@ -471,6 +485,11 @@ export default function ChatMessage({
               src={m.media || ""}
               alt={m.fileName || "Фотография в чате"}
               loading="eager"
+              onLoad={(event) => {
+                const t = event.currentTarget;
+                if (channelPost && t.naturalWidth > 0 && t.naturalHeight > 0)
+                  setPhotoSize({ w: t.naturalWidth, h: t.naturalHeight });
+              }}
               onError={(event) => {
                 // The server copy may already be gone; show a calm placeholder
                 // instead of the browser's broken-image glyph.

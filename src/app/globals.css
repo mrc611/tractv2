@@ -8064,8 +8064,8 @@ html[data-tract-call="1"] .id-login-promo {
 /* Telegram-style channel posts: the channel name is always the heading;
    the optional signature at the bottom names the individual author. */
 .bubble.channel-post {
-  width: min(680px, calc(100% - 10px));
-  max-width: min(92%, 680px);
+  width: fit-content;
+  max-width: min(680px, calc(100% - 10px));
   padding: 12px 14px 10px;
   border-radius: 18px 18px 18px 8px;
 }
@@ -8223,7 +8223,6 @@ html[data-tract-call="1"] .id-login-promo {
   min-height: 52px;
 }
 .post-editor-close,
-.post-editor-preview-toggle,
 .post-editor-attach,
 .post-editor-send {
   display: grid;
@@ -8242,18 +8241,9 @@ html[data-tract-call="1"] .id-login-promo {
     opacity 0.15s ease;
 }
 .post-editor-close:active,
-.post-editor-preview-toggle:active,
 .post-editor-attach:active,
 .post-editor-send:active {
   transform: scale(0.96);
-}
-.post-editor-preview-toggle {
-  justify-self: end;
-  color: var(--muted);
-}
-.post-editor-preview-toggle[aria-pressed="true"] {
-  background: var(--accent-wash);
-  color: var(--accent);
 }
 .post-editor-title {
   text-align: center;
@@ -8313,11 +8303,21 @@ html[data-tract-call="1"] .id-login-promo {
   color: var(--muted);
   cursor: pointer;
 }
+/* Editing area on top, live post preview below it: the preview is the
+   very ChatMessage component the feed renders, so what is seen while
+   typing is exactly what subscribers will see. */
+.post-editor-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  width: min(820px, 100%);
+  margin: 0 auto;
+}
 .post-editor-text {
   flex: 1;
-  width: min(820px, 100%);
-  min-height: 0;
-  margin: 0 auto;
+  width: 100%;
+  min-height: 118px;
   padding: 22px 4px 16px;
   border: 0;
   background: transparent;
@@ -8330,17 +8330,50 @@ html[data-tract-call="1"] .id-login-promo {
 .post-editor-text::placeholder {
   color: var(--muted);
 }
-.post-editor-preview-pane {
-  display: flex;
-  flex: 1;
-  align-items: flex-start;
-  justify-content: center;
-  min-height: 0;
+.post-editor-preview {
+  flex: none;
+  max-height: 44%;
   overflow-y: auto;
-  padding: 22px 0;
+  overscroll-behavior: contain;
+  padding: 10px 2px 14px;
+  border-top: 1px solid var(--border);
 }
-.post-editor-preview-bubble {
+.post-editor-preview-label {
+  margin: 0 4px 8px;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.post-editor-preview .message-row {
   margin: 0;
+}
+.post-editor-preview-empty {
+  padding: 18px 14px;
+  border: 1px dashed var(--border);
+  border-radius: 16px;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.5;
+  text-align: center;
+}
+@media (min-width: 900px) {
+  .post-editor-body {
+    flex-direction: row;
+    gap: 22px;
+    width: min(1120px, 100%);
+  }
+  .post-editor-body .post-editor-text {
+    flex: 1.15;
+  }
+  .post-editor-preview {
+    flex: 1;
+    max-height: none;
+    padding: 22px 2px 14px 22px;
+    border-top: 0;
+    border-left: 1px solid var(--border);
+  }
 }
 .post-editor-signature {
   display: flex;
@@ -8417,7 +8450,6 @@ html[data-keyboard="open"] .post-editor {
     animation: none;
   }
   .post-editor-close,
-  .post-editor-preview-toggle,
   .post-editor-attach,
   .post-editor-send {
     transition: none;

@@ -65,7 +65,6 @@ import {
   Underline,
   Strikethrough,
   EyeOff,
-  Eye,
   Code,
   SquareCode,
   Link,
@@ -258,7 +257,6 @@ export default function Messenger({
     [chatSearch, setChatSearch] = useState<string | null>(null),
     [menu, setMenu] = useState(false),
     [emojiOpen, setEmojiOpen] = useState(false),
-    [richPreview, setRichPreview] = useState(false),
     [toast, setToast] = useState(""),
     [draft, setDraft] = useState(""),
     [authorSignatureMode, setAuthorSignatureMode] =
@@ -1027,7 +1025,6 @@ export default function Messenger({
       setPostEditorOpen(false);
       setMenu(false);
       setEmojiOpen(false);
-      setRichPreview(false);
       richSelection.current = null;
       setShowEarlier(false);
       setChatSearch(null);
@@ -1722,7 +1719,6 @@ export default function Messenger({
       original = draft.trim();
     if (!original && !a) return false;
     setEmojiOpen(false);
-    setRichPreview(false);
     setSending(true);
     let id = "",
       optimistic = false,
@@ -2273,6 +2269,52 @@ export default function Messenger({
       : authorSignatureMode === "name"
         ? data.me.name
         : null;
+  // Live preview: a synthetic post rendered by the same ChatMessage the
+  // feed uses, so text, media framing, signature and footer in the
+  // editor are pixel-identical to the published post.
+  const previewActions: MessageActions = {
+    forward: () => {},
+    reply: () => {},
+    edit: () => {},
+    remove: () => {},
+    save: () => {},
+    pin: () => {},
+    react: () => {},
+    photo: () => {},
+    notice: () => {},
+  };
+  const editBase = link?.kind === "edit" ? link.m : null;
+  const previewMessage: Message | null =
+    chat?.kind === "channel"
+      ? {
+          id: "post-preview",
+          chatId: chat.id,
+          senderId: data.me.id,
+          text: draft,
+          type:
+            attachment?.type === "photo" || attachment?.type === "file"
+              ? attachment.type
+              : editBase?.type === "photo" || editBase?.type === "file"
+                ? editBase.type
+                : "text",
+          media:
+            attachment && attachment.type !== "voice"
+              ? attachment.media
+              : (editBase?.media ?? null),
+          fileName:
+            attachment && attachment.type !== "voice"
+              ? attachment.fileName
+              : (editBase?.fileName ?? null),
+          duration: attachment?.duration ?? editBase?.duration ?? 0,
+          replyTo: link?.kind === "reply" ? link.m.id : null,
+          encrypted: false,
+          edited: link?.kind === "edit",
+          views: 1,
+          authorSignature: editorSignatureLabel,
+          reactions: {},
+          createdAt: new Date().toISOString(),
+        }
+      : null;
   if (passcodeLocked) {
     // Приложение заблокировано кодом: ничего кроме экрана ввода кода не показываем.
     return (
@@ -3193,7 +3235,6 @@ export default function Messenger({
                 aria-label="Закрыть редактор"
                 onClick={() => {
                   setPostEditorOpen(false);
-                  setRichPreview(false);
                 }}
               >
                 <X size={20} />
@@ -3202,16 +3243,7 @@ export default function Messenger({
                 <h2>Текст</h2>
                 <small>{chat.name}</small>
               </div>
-              <button
-                type="button"
-                className="post-editor-preview-toggle"
-                aria-label="Показать предпросмотр публикации"
-                aria-pressed={richPreview}
-                title="Предпросмотр"
-                onClick={() => setRichPreview((value) => !value)}
-              >
-                {richPreview ? <EyeOff size={19} /> : <Eye size={19} />}
-              </button>
+              <span aria-hidden="true" />
             </header>
             {(link || attachment) && (
               <div className="post-editor-context">
@@ -3263,36 +3295,7 @@ export default function Messenger({
                 )}
               </div>
             )}
-            {richPreview ? (
-              <div className="post-editor-preview-pane">
-                <div className="bubble rich channel-post post-editor-preview-bubble">
-                  <div className="message-author channel-author">
-                    {chat.name}
-                  </div>
-                  <div className="message-text">
-                    <RichText
-                      text={draft.trim() ? draft : "Предпросмотр публикации"}
-                    />
-                  </div>
-                  <div className="message-meta channel-meta">
-                    <span className="message-time">
-                      {editorSignatureLabel && (
-                        <span className="post-signature">
-                          {editorSignatureLabel}
-                        </span>
-                      )}
-                      {link?.kind === "edit" && (
-                        <span className="post-edited">изменено</span>
-                      )}
-                      <span className="post-views">
-                        <Eye size={13} aria-hidden="true" />1
-                      </span>
-                      {time(new Date().toISOString())}
-                    </span>
-                  </div>
-                </div>
-              </div>
-            ) : (
+            <div className="post-editor-body">
               <textarea
                 ref={postEditorRef}
                 className="post-editor-text"
@@ -3337,7 +3340,44 @@ export default function Messenger({
                   }
                 }}
               />
-            )}
+              <div className="post-editor-preview">
+                <div className="post-editor-preview-label">Предпросмотр</div>
+                {previewMessage &&
+                (draft.trim() || previewMessage.media) ? (
+                  <ChatMessage
+                    message={previewMessage}
+                    person={{
+                      id: data.me.id,
+                      name: chat.name,
+                      avatar: chat.avatar,
+                      bio: "",
+                      online: false,
+                      publicKey: null,
+                      role: "user",
+                    }}
+                    meId={data.me.id}
+                    group={false}
+                    channelPost
+                    channelName={chat.name}
+                    peerKey={null}
+                    actions={previewActions}
+                    richText
+                    callActive
+                    reply={link?.kind === "reply" ? link.m : undefined}
+                    replyAuthor={
+                      link?.kind === "reply"
+                        ? persons.get(link.m.senderId)?.name
+                        : undefined
+                    }
+                  />
+                ) : (
+                  <div className="post-editor-preview-empty">
+                    Начните писать — публикация появится здесь так, как её
+                    увидят подписчики.
+                  </div>
+                )}
+              </div>
+            </div>
             <div className="post-editor-signature">
               <div className="post-editor-signature-copy">
                 <span>Подпись автора</span>

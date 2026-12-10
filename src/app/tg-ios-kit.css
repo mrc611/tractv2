@@ -2068,21 +2068,41 @@ html[data-tract-theme="light"] .tg-edit-toggle.active { background: #e5e5ea; }
 }
 
 /* Channel posts — final word (this sheet is imported last).
-   A channel post is a wide left-aligned card for every viewer, author
-   included: the heading is always the channel name, and the optional
-   author signature lives in the footer next to views and time. */
+   Telegram iOS sizing: channels may use the full available width, and
+   the bubble hugs the widest piece of content — a media frame fitted
+   into a bounded box at its natural aspect ratio, the longest text
+   line, or the footer status row. Short posts stay narrow, long text
+   posts go full width. The heading is always the channel name; the
+   optional author signature lives in the footer next to views/time. */
 .message-row.channel-post-row {
   justify-content: flex-start;
 }
 .message-row.channel-post-row .bubble.channel-post,
 .message-row.channel-post-row.outgoing .bubble.channel-post {
-  width: min(680px, 100%);
-  max-width: calc(100% - 6px);
+  width: fit-content;
+  max-width: min(680px, calc(100% - 6px));
   padding: 13px 15px 11px;
   border: 0;
   border-radius: 18px 18px 18px 8px;
   background: #182533;
   box-shadow: 0 1px 2px #00000038;
+}
+/* Media frame: inline style carries the measured natural width and
+   aspect ratio (capped by height); the frame height follows the ratio
+   instead of the fixed crop used in ordinary chats. */
+.message-row.channel-post-row .bubble.channel-post .photo-content {
+  height: auto;
+  max-width: 100%;
+  margin-inline: auto;
+  border-radius: 12px;
+}
+.message-row.channel-post-row .bubble.channel-post.photo > .message-text {
+  padding: 10px 2px 0;
+}
+.message-row.channel-post-row
+  .bubble.channel-post
+  .message-meta.channel-meta {
+  padding-inline: 0;
 }
 html[data-tract-theme="light"] .message-row.channel-post-row .bubble.channel-post,
 html[data-tract-theme="light"]
@@ -2108,6 +2128,7 @@ html[data-tract-theme="light"]
 .message-row.channel-post-row .bubble.channel-post .message-text {
   font-size: 16px;
   line-height: 1.52;
+  overflow-wrap: break-word;
 }
 .message-row.channel-post-row .bubble.channel-post.text > .message-meta.channel-meta,
 .message-row.channel-post-row
