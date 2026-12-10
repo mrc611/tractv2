@@ -76,6 +76,9 @@ import { publishKey, encrypt, decrypt, localPublicKey } from "@/lib/secret";
 import {
   addLocalChat,
   addLocalMessage,
+  addLocalPerson,
+  draftChatId,
+  isDraftChatId,
   mergeSecretStore,
   readSecretStore,
   removeLocalChat,
@@ -384,7 +387,15 @@ export default function Messenger({
     setActiveId((id) =>
       s.chats.some((c) => c.id === id)
         ? id
-        : s.chats.find((c) => c.kind !== "saved")?.id || s.chats[0]?.id || "",
+        : (s.chats.find(
+            (c) =>
+              c.kind !== "saved" &&
+              !isDraftChatId(c.id) &&
+              c.hasMessages !== false,
+          ) ||
+            s.chats.find((c) => c.kind !== "saved"))?.id ||
+          s.chats[0]?.id ||
+          "",
     );
     safeStore("tract-offline", JSON.stringify(next));
     setConnected(true);
@@ -1065,23 +1076,93 @@ export default function Messenger({
       window.clearInterval(timer);
     };
   }, [data.me.id, callTarget]);
+  // Telegram-style drafts: a direct chat opened with a new person exists
+  // only on this device until an explicit action materialises it on the
+  // server (first message, call, pin/mute). Creating the room alone still
+  // creates no contact — that happens with the first sent message.
+  const materializeDraft = useCallback(async (draftId: string) => {
+    const me = dataRef.current.me;
+    const draft =
+      dataRef.current.chats.find((c) => c.id === draftId) ||
+      readSecretStore(me.id).chats.find((c) => c.id === draftId);
+    if (!draft) throw new Error("Чат недоступен");
+    const peerId = draft.memberIds.find((id) => id !== me.id);
+    if (!peerId) throw new Error("Чат недоступен");
+    const r = await api("create-chat", {
+      kind: "direct",
+      people: [peerId],
+    });
+    const realId = String(r.id);
+    removeLocalChat(me.id, draftId);
+    try {
+      localStorage.removeItem("tract-draft:" + draftId);
+    } catch {
+      /* saved text cleanup is best-effort */
+    }
+    setData((d) => ({
+      ...d,
+      chats: d.chats.map((c) => (c.id === draftId ? { ...c, id: realId } : c)),
+    }));
+    setActiveId((id) => (id === draftId ? realId : id));
+    return realId;
+  }, []);
   const act = useCallback(
     async (action: string, payload: Record<string, unknown> = {}) => {
       if (!ready)
         throw new Error("Подключение к пространству ещё не завершено");
       if (!navigator.onLine)
         throw new Error("Для этого действия нужно подключение к сети");
+      let effective = payload;
+      const cid =
+        typeof payload.chatId === "string" ? payload.chatId : "";
+      if (cid && isDraftChatId(cid)) {
+        if (action === "chat-delete") {
+          removeLocalChat(dataRef.current.me.id, cid);
+          try {
+            localStorage.removeItem("tract-draft:" + cid);
+          } catch {
+            /* best-effort cleanup */
+          }
+          setData((d) => ({
+            ...d,
+            chats: d.chats.filter((c) => c.id !== cid),
+          }));
+          setActiveId((id) =>
+            id === cid
+              ? dataRef.current.chats.find(
+                  (c) =>
+                    c.id !== cid &&
+                    c.kind !== "saved" &&
+                    !isDraftChatId(c.id),
+                )?.id ||
+                dataRef.current.chats.find(
+                  (c) => c.id !== cid && c.kind !== "saved",
+                )?.id ||
+                ""
+              : id,
+          );
+          return { ok: true };
+        }
+        if (action === "read" || action === "chat-unread")
+          return { ok: true };
+        if (
+          ["chat-pin", "chat-mute", "chat-timer"].includes(action)
+        ) {
+          const realId = await materializeDraft(cid);
+          effective = { ...payload, chatId: realId };
+        }
+      }
       pending.current++;
       let r;
       try {
-        r = await api(action, payload);
+        r = await api(action, effective);
       } finally {
         pending.current--;
       }
       await sync();
       return r;
     },
-    [ready, sync],
+    [ready, sync, materializeDraft],
   );
   const doAct = (
     action: string,
@@ -1138,6 +1219,9 @@ export default function Messenger({
       if (existing) return existing.id;
       const chatId = crypto.randomUUID(),
         createdAt = new Date().toISOString();
+      // Local-only until the first message: no contact row and no invite
+      // envelope yet, so backing out leaves nothing on either device.
+      addLocalPerson(data.me.id, p);
       addLocalChat(data.me.id, {
         id: chatId,
         name: p.name,
@@ -1156,23 +1240,36 @@ export default function Messenger({
         readAt: createdAt,
       });
       setData((current) => mergeSecretStore(current, data.me.id));
-      void api("add-contact", { userId: p.id }).catch(() => {});
-      await api("secret-send", {
-        toUser: p.id,
-        kind: "invite",
-        chatId,
-      }).catch(() =>
-        notify("Не удалось отправить приглашение в секретный чат"),
-      );
       return chatId;
     }
     const existing = data.chats.find(
       (c) => c.kind === "direct" && c.memberIds.includes(p.id),
     );
-    return (
-      existing?.id ||
-      String((await act("create-chat", { kind: "direct", people: [p.id] })).id)
-    );
+    if (existing) return existing.id;
+    // Telegram-style draft: opening the conversation creates nothing on the
+    // server and no contact. The room materialises on the first message
+    // (and the peer becomes a contact only then, server-side).
+    const createdAt = new Date().toISOString();
+    addLocalPerson(data.me.id, p);
+    addLocalChat(data.me.id, {
+      id: draftChatId(p.id),
+      name: p.name,
+      kind: "direct",
+      avatar: p.avatar,
+      description: "",
+      owner: data.me.id,
+      timerSeconds: 0,
+      pinText: "",
+      pinId: null,
+      pinned: false,
+      muted: false,
+      unread: 0,
+      memberIds: [data.me.id, p.id],
+      createdAt,
+      readAt: createdAt,
+    });
+    setData((current) => mergeSecretStore(current, data.me.id));
+    return draftChatId(p.id);
   };
   const direct = (p: Person, secret = false) => {
     void openDirect(p, secret)
@@ -1184,7 +1281,13 @@ export default function Messenger({
   };
   const callPerson = async (p: Person, video: boolean) => {
     try {
-      const id = chat?.memberIds.includes(p.id) ? chat.id : await openDirect(p);
+      const opened = chat?.memberIds.includes(p.id)
+        ? chat.id
+        : await openDirect(p);
+      // A call is an explicit action: materialise a draft room first.
+      const id = isDraftChatId(opened)
+        ? await materializeDraft(opened)
+        : opened;
       setModal(null);
       setPerson(null);
       setCallTarget({ person: p, video, chatId: id });
@@ -1281,6 +1384,26 @@ export default function Messenger({
         await publishKey(data.me.id, data.me.publicKey);
         const plain = voice ? "" : original;
         if (!plain) throw new Error("Введите сообщение");
+        // Lazy secret invite: the peer's device learns about the chat (and
+        // both sides gain the contact) only with the first message, exactly
+        // like a regular draft. Backing out earlier leaves nothing behind.
+        const firstSecretMessage = !readSecretStore(data.me.id).messages.some(
+          (m) => m.chatId === chat.id,
+        );
+        if (firstSecretMessage) {
+          void api("add-contact", { userId: peer.id }).catch(() => {});
+          const invited = await api("secret-send", {
+            toUser: peer.id,
+            kind: "invite",
+            chatId: chat.id,
+          })
+            .then(() => true)
+            .catch(() => false);
+          if (!invited)
+            throw new Error(
+              "Не удалось отправить приглашение в секретный чат",
+            );
+        }
         if (oldLink?.kind === "edit") {
           const cipher = await encrypt(
             data.me.id,
@@ -1345,6 +1468,17 @@ export default function Messenger({
         }).catch(() => notify("Сообщение не доставлено — попробуйте ещё раз"));
         return;
       }
+      let effectiveChatId = chat.id;
+      if (isDraftChatId(chat.id)) {
+        // First message materialises the room on the server (and, in the
+        // same server transaction, makes the peer a contact). Offline we
+        // cannot create the room yet, so keep the typed text for retry.
+        if (!navigator.onLine || !connected)
+          throw new Error(
+            "Для отправки первого сообщения нужно подключение к сети",
+          );
+        effectiveChatId = await materializeDraft(chat.id);
+      }
       let text = voice ? "" : original;
       if (oldLink?.kind === "edit") {
         await act("edit-message", { id: oldLink.m.id, text });
@@ -1357,7 +1491,7 @@ export default function Messenger({
       const createdAt = new Date().toISOString();
       payload = {
         id,
-        chatId: chat.id,
+        chatId: effectiveChatId,
         text,
         type: a?.type || "text",
         media: a?.media || null,
@@ -1368,7 +1502,7 @@ export default function Messenger({
       };
       const m: Message = {
         id,
-        chatId: chat.id,
+        chatId: effectiveChatId,
         senderId: data.me.id,
         text,
         type: a?.type || "text",
@@ -2550,6 +2684,7 @@ export default function Messenger({
           onClose={() => setModal(null)}
           action={act}
           onDone={(id) => {
+            setData((current) => mergeSecretStore(current, current.me.id));
             setSection("chats");
             selectChat(id);
           }}

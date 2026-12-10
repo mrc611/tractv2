@@ -947,13 +947,11 @@ async function handlePost(
           ),
         );
       if (participants.length !== ids.length) fail("Участник не найден");
-      // Starting a direct chat makes the peer an explicit contact: it stays in
-      // the directory even if this chat is deleted later.
-      if (kind === "direct")
-        await db
-          .insert(contacts)
-          .values({ ownerId: uid, contactId: ids[0] })
-          .onConflictDoNothing();
+      // Telegram-style: creating/opening the room alone makes nobody a
+      // contact. The peer becomes the sender's contact only with the first
+      // message in the direct chat (see "send" below). Clients open new
+      // direct chats as device-local drafts and create the room lazily;
+      // this endpoint also materialises such a draft on first send/call.
       if (kind !== "group") {
         const rooms = await db
           .select({ id: chats.id })
@@ -1290,6 +1288,26 @@ async function handlePost(
             .update(members)
             .set({ unread: sql`${members.unread}+1` })
             .where(and(eq(members.chatId, chat.id), ne(members.userId, uid)));
+          // First message in a direct chat makes the peer the sender's
+          // contact (idempotent thereafter). Opening the chat, a call, or
+          // receiving a message never creates a contact by itself.
+          if (chat.kind === "direct") {
+            const [other] = await t
+              .select({ userId: members.userId })
+              .from(members)
+              .where(
+                and(
+                  eq(members.chatId, chat.id),
+                  ne(members.userId, uid),
+                ),
+              )
+              .limit(1);
+            if (other)
+              await t
+                .insert(contacts)
+                .values({ ownerId: uid, contactId: other.userId })
+                .onConflictDoNothing();
+          }
         }
         await t
           .update(members)

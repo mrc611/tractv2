@@ -1,9 +1,18 @@
-import type { Chat, Message, Snapshot } from "./types";
+import type { Chat, Message, Person, Snapshot } from "./types";
 
 // Secret chats and messages are device-only. Nothing here is ever written to
 // the server: the relay only carries encrypted envelopes between the two
-// participating devices and deletes them after acknowledgement.
-export type SecretStore = { chats: Chat[]; messages: Message[] };
+// participating devices and deletes them after acknowledgement. The same
+// device-local store also holds unsent direct-chat drafts (Telegram-style:
+// opening a chat with a new person creates nothing on the server until the
+// first message is sent) and the last known public profile of such a peer,
+// so the draft/secret header keeps its name, avatar and public key across
+// snapshot syncs before the peer becomes a server-side contact.
+export type SecretStore = {
+  chats: Chat[];
+  messages: Message[];
+  people: Person[];
+};
 
 const key = (userId: string) => "tract-secret-store:" + userId;
 // A long secret chat easily exhausts the localStorage quota, after which every
@@ -11,17 +20,19 @@ const key = (userId: string) => "tract-secret-store:" + userId;
 const MAX_MESSAGES = 2000;
 
 export function readSecretStore(userId: string): SecretStore {
-  if (typeof window === "undefined") return { chats: [], messages: [] };
+  if (typeof window === "undefined")
+    return { chats: [], messages: [], people: [] };
   try {
     const raw = localStorage.getItem(key(userId));
-    if (!raw) return { chats: [], messages: [] };
+    if (!raw) return { chats: [], messages: [], people: [] };
     const parsed = JSON.parse(raw) as Partial<SecretStore>;
     return {
       chats: Array.isArray(parsed.chats) ? parsed.chats : [],
       messages: Array.isArray(parsed.messages) ? parsed.messages : [],
+      people: Array.isArray(parsed.people) ? parsed.people : [],
     };
   } catch {
-    return { chats: [], messages: [] };
+    return { chats: [], messages: [], people: [] };
   }
 }
 
@@ -36,7 +47,11 @@ export function writeSecretStore(userId: string, store: SecretStore) {
     try {
       localStorage.setItem(
         key(userId),
-        JSON.stringify({ chats: store.chats, messages }),
+        JSON.stringify({
+          chats: store.chats,
+          messages,
+          people: store.people,
+        }),
       );
       if (messages !== store.messages) store.messages = messages;
       return;
@@ -63,13 +78,36 @@ export function mergeSecretStore(snapshot: Snapshot, userId: string): Snapshot {
     (a, b) =>
       new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime(),
   );
-  return { ...snapshot, chats, messages };
+  // Device-known peers of drafts/secret chats survive server syncs even
+  // before they are contacts. Directory surfaces filter by contactIds, so
+  // this never turns them into contacts by itself.
+  const knownIds = new Set(snapshot.people.map((p) => p.id));
+  const people = [
+    ...snapshot.people,
+    ...store.people.filter((p) => !knownIds.has(p.id)),
+  ];
+  return { ...snapshot, chats, messages, people };
 }
 
 export function addLocalChat(userId: string, chat: Chat) {
   const store = readSecretStore(userId);
   if (!store.chats.some((item) => item.id === chat.id))
     store.chats.push(chat);
+  writeSecretStore(userId, store);
+  return store;
+}
+
+// Unsent direct chats live only on the device until the first message
+// materialises them on the server. The id is stable per peer, so reopening
+// the same draft returns to the same local conversation (and saved text).
+export const draftChatId = (peerId: string) => "draft:" + peerId;
+export const isDraftChatId = (id: string) => id.startsWith("draft:");
+
+export function addLocalPerson(userId: string, person: Person) {
+  const store = readSecretStore(userId);
+  const index = store.people.findIndex((item) => item.id === person.id);
+  if (index >= 0) store.people[index] = person;
+  else store.people.push(person);
   writeSecretStore(userId, store);
   return store;
 }

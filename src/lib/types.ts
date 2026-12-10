@@ -34,6 +34,7 @@ export type Chat = {
   muted: boolean;
   unread: number;
   memberIds: string[];
+  hasMessages?: boolean;
   createdAt: string;
 };
 export type Message = {

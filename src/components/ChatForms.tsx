@@ -27,6 +27,11 @@ import type { Snapshot, Chat, Person, Action, Message } from "@/lib/types";
 import { api } from "@/lib/types";
 import { Avatar, Dialog, SearchBox, FormError, Empty, IconButton } from "./ui";
 import { fingerprint } from "@/lib/secret";
+import {
+  addLocalChat,
+  addLocalPerson,
+  draftChatId,
+} from "@/lib/secret-store";
 
 export function ChatForm({
   data,
@@ -122,26 +127,32 @@ export function ChatForm({
       setBusy(false);
     }
   };
-  // Telegram opens a one-to-one chat on the first tap; there is no radio
-  // button or confirmation footer for the personal tab.
-  const openDirect = async (personId: string) => {
+  // Telegram-style: tapping a person in the personal tab only opens a
+  // device-local draft conversation. No server chat and no contact exist
+  // until the first message is sent from that screen.
+  const openDirect = (person: Person) => {
     if (busy) return;
     setError("");
-    setBusy(true);
-    try {
-      const r = await action("create-chat", {
-        kind: "direct",
-        name: "",
-        description: "",
-        people: [personId],
-        style,
-      });
-      onDone(String(r.id));
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
+    const createdAt = new Date().toISOString();
+    addLocalPerson(data.me.id, person);
+    addLocalChat(data.me.id, {
+      id: draftChatId(person.id),
+      name: person.name,
+      kind: "direct",
+      avatar: person.avatar,
+      description: "",
+      owner: data.me.id,
+      timerSeconds: 0,
+      pinText: "",
+      pinId: null,
+      pinned: false,
+      muted: false,
+      unread: 0,
+      memberIds: [data.me.id, person.id],
+      createdAt,
+      readAt: createdAt,
+    });
+    onDone(draftChatId(person.id));
   };
   return (
     <Dialog
@@ -256,7 +267,7 @@ export function ChatForm({
               }
               onClick={() => {
                 if (kind === "direct") {
-                  void openDirect(p.id);
+                  openDirect(p);
                   return;
                 }
                 setChosen((x) =>

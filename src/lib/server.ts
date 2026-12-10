@@ -362,12 +362,27 @@ export async function snapshot(u: DbUser): Promise<Snapshot> {
       .orderBy(desc(calls.createdAt))
       .limit(70),
   ]);
-  // Direct/secret peers are needed once below to backfill legacy direct
-  // chats into the contacts table; they no longer grant directory
-  // visibility by themselves.
+  // Which of my chats actually contain messages. Telegram-style: an opened
+  // but never-written direct chat must not appear in the chat list, so the
+  // client hides direct chats with hasMessages=false. (A single distinct
+  // scan, independent of the 600-message window below.)
+  const messageChatRows = ids.length
+    ? await db
+        .selectDistinct({ chatId: messages.chatId })
+        .from(messages)
+        .where(inArray(messages.chatId, ids))
+    : [];
+  const hasMessagesSet = new Set(messageChatRows.map((r) => r.chatId));
+  // Direct/secret peers of chats that already have history are needed once
+  // below to backfill legacy direct chats into the contacts table; peers of
+  // merely-opened empty chats grant nothing (no contact, no visibility).
   const directPeerIds = new Set(
     mine
-      .filter(({ chat }) => chat.kind === "direct" || chat.kind === "secret")
+      .filter(
+        ({ chat }) =>
+          (chat.kind === "direct" || chat.kind === "secret") &&
+          hasMessagesSet.has(chat.id),
+      )
       .flatMap(({ chat }) =>
         allMembers
           .filter((m) => m.chatId === chat.id && m.userId !== u.id)
@@ -382,8 +397,8 @@ export async function snapshot(u: DbUser): Promise<Snapshot> {
   // while channel co-subscribers and call-history counterparts do not gain
   // any visibility. Channel posts are attributed to the channel itself.
   // The deliberate ways to become a contact are unchanged:
-  //  - starting a direct chat makes the peer a contact of the initiator
-  //    (below, including a one-time backfill for legacy direct chats), and
+  //  - the first message in a direct chat makes the peer a contact of the
+  //    sender (opening the chat alone creates neither), and
   //  - accepting a secret-chat invite adds the inviter as a contact.
   // Administrators still receive the whole workspace because the admin
   // panel needs it; their contacts tab and pickers are filtered
@@ -484,6 +499,7 @@ export async function snapshot(u: DbUser): Promise<Snapshot> {
           .filter((m) => m.typingAt && m.typingAt.getTime() > Date.now() - 5900)
           .map((m) => m.userId),
         kind: c.kind as Snapshot["chats"][0]["kind"],
+        hasMessages: hasMessagesSet.has(c.id),
         name: peer?.name ?? c.name,
         avatar: peer?.avatar ?? c.avatar,
         memberIds,

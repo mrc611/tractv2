@@ -43,6 +43,7 @@ import {
   formatDuration,
 } from "./ui";
 import type { Snapshot, Chat, Person, Call } from "@/lib/types";
+import { isDraftChatId } from "@/lib/secret-store";
 import { preview, time } from "@/lib/types";
 import { TGHeader, TGPillTabs, TGSwipeableRow } from "./tg-ios-kit";
 import { tapHaptic } from "@/lib/haptics";
@@ -246,6 +247,16 @@ export function Sidebar({
       .filter(
         (c) =>
           c.kind !== "saved" &&
+          // Telegram-style invisibility for never-written conversations:
+          // device-local drafts, empty direct rooms (opened and left
+          // without sending, incl. legacy ones) and untouched local secret
+          // chats do not clutter the chat list.
+          !isDraftChatId(c.id) &&
+          !(c.kind === "direct" &&
+            c.hasMessages === false &&
+            !data.messages.some((m) => m.chatId === c.id)) &&
+          !(c.kind === "secret" &&
+            !data.messages.some((m) => m.chatId === c.id)) &&
           (!q ||
             c.name.toLowerCase().includes(q) ||
             data.messages.some(
