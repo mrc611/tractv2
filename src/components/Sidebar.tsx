@@ -133,6 +133,7 @@ export function Sidebar({
   onCall,
   onPinChat,
   onDeleteChat,
+  onDeleteCalls,
   onMuteChat,
   onMarkUnread,
   onReadAll,
@@ -154,6 +155,7 @@ export function Sidebar({
   onCall: (c: Call) => void;
   onPinChat: (id: string) => void;
   onDeleteChat: (id: string) => void;
+  onDeleteCalls?: (ids: string[]) => void;
   onMuteChat: (id: string) => void;
   onMarkUnread: (id: string) => void;
   onReadAll: () => void;
@@ -170,6 +172,7 @@ export function Sidebar({
     [pinnedOpen, setPinnedOpen] = useState(true),
     [editing, setEditing] = useState(false),
     [confirmDelete, setConfirmDelete] = useState<{
+      kind: "chat" | "call";
       title: string;
       text: string;
       ids: string[];
@@ -201,6 +204,15 @@ export function Sidebar({
       return next;
     });
   const mode = section === "saved" ? "chats" : section;
+  // Selection belongs to one panel: switching tabs starts clean, so a
+  // bulk delete can never mix chats with calls. Render-phase adjustment
+  // (React's recommended pattern) instead of an effect.
+  const [prevMode, setPrevMode] = useState(mode);
+  if (mode !== prevMode) {
+    setPrevMode(mode);
+    setEditing(false);
+    setSelected(new Set());
+  }
   const last = useMemo(() => {
     const map = new Map<string, Snapshot["messages"][0]>();
     if (mode === "chats") {
@@ -439,6 +451,7 @@ export function Sidebar({
           icon: <Trash2 size={18} />,
           onAction: () =>
             setConfirmDelete({
+              kind: "chat",
               title: "Удалить чат",
               text: `Удалить чат с ${c.name} без возможности восстановления?`,
               ids: [c.id],
@@ -461,9 +474,9 @@ export function Sidebar({
         className="sidebar-top"
         title={mode === "chats" ? "Чаты" : mode === "contacts" ? "Контакты" : "Звонки"}
         scrollRef={listRef}
-        largeTitle={mode !== "chats"}
+        largeTitle={false}
         leading={
-          mode === "chats" ? (
+          mode === "contacts" ? undefined : (
             <button
               type="button"
               className="tg-edit-toggle"
@@ -474,12 +487,16 @@ export function Sidebar({
             >
               {editing ? "Готово" : "Изм."}
             </button>
-          ) : undefined
+          )
         }
         compactTitle={
-          mode === "chats" ? (
-            <span className="tg-chats-title">Чаты</span>
-          ) : undefined
+          <span className="tg-chats-title">
+            {mode === "chats"
+              ? "Чаты"
+              : mode === "contacts"
+                ? "Контакты"
+                : "Звонки"}
+          </span>
         }
         rightAction={
           mode === "chats" ? (
@@ -730,15 +747,20 @@ export function Sidebar({
                 const p = persons.get(
                   c.caller === data.me.id ? c.callee : c.caller,
                 );
-                return swipeRow(c.id, "Перезвонить", () => onCall(c), (
-                  <button
-                    className="person-row call-row"
-                    onClick={() => onCall(c)}
-                  >
+                const rowBody = (
+                  <>
+                    {editing && (
+                      <span
+                        className={`tg-check ${selected.has(c.id) ? "on" : ""}`}
+                        aria-hidden="true"
+                      >
+                        {selected.has(c.id) && <Check size={14} />}
+                      </span>
+                    )}
                     <Avatar
                       name={p?.name || "Пользователь"}
                       src={p?.avatar}
-                      size={43}
+                      size={50}
                     />
                     <span className="row-copy">
                       <strong className={c.status === "missed" ? "missed" : ""}>
@@ -775,8 +797,38 @@ export function Sidebar({
                       </span>
                     </span>
                     {c.video && <Video size={14} className="call-video" />}
-                  </button>
-                ));
+                  </>
+                );
+                if (editing) {
+                  return (
+                    <div
+                      key={c.id}
+                      className="person-row call-row editing"
+                      role="button"
+                      tabIndex={0}
+                      onClick={() => toggleSelected(c.id)}
+                      onKeyDown={(event) => {
+                        if (event.key === "Enter" || event.key === " ") {
+                          event.preventDefault();
+                          toggleSelected(c.id);
+                        }
+                      }}
+                    >
+                      {rowBody}
+                    </div>
+                  );
+                }
+                return swipeRow(
+                  c.id,
+                  "Перезвонить",
+                  () => onCall(c),
+                  <button
+                    className="person-row call-row"
+                    onClick={() => onCall(c)}
+                  >
+                    {rowBody}
+                  </button>,
+                );
               })}
             {!data.calls.length && (
               <Empty
@@ -829,30 +881,46 @@ export function Sidebar({
       </div>
       {editing && (
         <div className="tg-edit-bar">
-          <button
-            type="button"
-            className="tg-edit-bar-btn"
-            onClick={() => {
-              onReadAll();
-              setEditing(false);
-              setSelected(new Set());
-            }}
-          >
-            Прочитать все
-          </button>
+          {mode === "chats" && (
+            <button
+              type="button"
+              className="tg-edit-bar-btn"
+              onClick={() => {
+                onReadAll();
+                setEditing(false);
+                setSelected(new Set());
+              }}
+            >
+              Прочитать все
+            </button>
+          )}
           <button
             type="button"
             className="tg-edit-bar-btn danger"
             disabled={!selected.size}
             onClick={() =>
-              setConfirmDelete({
-                title: selected.size > 1 ? "Удалить чаты" : "Удалить чат",
-                text:
-                  selected.size > 1
-                    ? `Удалить ${selected.size} чатов без возможности восстановления?`
-                    : "Удалить чат без возможности восстановления?",
-                ids: [...selected],
-              })
+              setConfirmDelete(
+                mode === "calls"
+                  ? {
+                      kind: "call",
+                      title:
+                        selected.size > 1 ? "Удалить звонки" : "Удалить звонок",
+                      text:
+                        selected.size > 1
+                          ? `Удалить ${selected.size} звонков из истории без возможности восстановления?`
+                          : "Удалить звонок из истории без возможности восстановления?",
+                      ids: [...selected],
+                    }
+                  : {
+                      kind: "chat",
+                      title: selected.size > 1 ? "Удалить чаты" : "Удалить чат",
+                      text:
+                        selected.size > 1
+                          ? `Удалить ${selected.size} чатов без возможности восстановления?`
+                          : "Удалить чат без возможности восстановления?",
+                      ids: [...selected],
+                    },
+              )
             }
           >
             Удалить
@@ -925,6 +993,7 @@ export function Sidebar({
               className="danger"
               onClick={() => {
                 setConfirmDelete({
+                  kind: "chat",
                   title: "Удалить чат",
                   text: `Удалить чат с ${peek.name} без возможности восстановления?`,
                   ids: [peek.id],
@@ -965,11 +1034,12 @@ export function Sidebar({
               type="button"
               className="tg-confirm-danger"
               onClick={() => {
-                const ids = confirmDelete.ids;
+                const { ids, kind } = confirmDelete;
                 setConfirmDelete(null);
                 setEditing(false);
                 setSelected(new Set());
-                ids.forEach((id) => onDeleteChat(id));
+                if (kind === "call") onDeleteCalls?.(ids);
+                else ids.forEach((id) => onDeleteChat(id));
               }}
             >
               Удалить

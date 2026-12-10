@@ -1216,15 +1216,16 @@ html[data-tract-theme="light"] .tg-new-chat-dialog { background: #f2f2f7; color:
 
 /* ---------- Mobile: Telegram iOS 26 floating sheets ---------- */
 
-/* Chat list: compact centered title + glass compose button, no large title. */
+/* Every list panel (chats, contacts, calls): compact centered title +
+   glass compose button, no large title. */
 @media (max-width: 760px) {
-  .sidebar[data-tab-panel="chats"] .tg-header-heading {
+  .sidebar .tg-header-heading {
     margin-bottom: 6px;
   }
-  .sidebar[data-tab-panel="chats"] .tg-header-heading h1 {
+  .sidebar .tg-header-heading h1 {
     display: none;
   }
-  .sidebar[data-tab-panel="chats"] .tg-header-heading.compact-only .tg-header-compact {
+  .sidebar .tg-header-heading.compact-only .tg-header-compact {
     inset-inline: 0;
     opacity: 1;
     font-size: 17px;
@@ -1566,7 +1567,7 @@ html[data-tract-theme="light"] .tg-header.conversation-header > .header-avatar {
     color: var(--text);
     padding: 4px 0;
   }
-  .sidebar[data-tab-panel="chats"] .tg-header-compact { inset-inline: 58px; }
+  .sidebar .tg-header-compact { inset-inline: 58px; }
   .tg-chats-title {
     display: inline-flex;
     align-items: center;
@@ -1579,6 +1580,7 @@ html[data-tract-theme="light"] .tg-header.conversation-header > .header-avatar {
   }
   .tg-chats-title .avatar { flex: 0 0 auto; }
   .chat-row.editing { cursor: default; }
+  .person-row.editing { cursor: default; }
   .row-delete {
     flex: 0 0 auto;
     width: 34px;
@@ -1736,7 +1738,7 @@ html[data-tract-theme="light"] .tg-tab-indicator {
 /* 1:1 with the reference recording: header buttons, search, chips, pinned card,
    read marks, tab bar and the delete confirmation. */
 @media (max-width: 760px) {
-  .sidebar[data-tab-panel="chats"] .heading-actions { gap: 8px; }
+  .sidebar .heading-actions { gap: 8px; }
   .tg-circle-btn {
     width: 36px;
     height: 36px;
@@ -1753,12 +1755,12 @@ html[data-tract-theme="light"] .tg-tab-indicator {
     background: color-mix(in srgb, var(--accent) 24%, transparent);
     color: var(--accent);
   }
-  .sidebar[data-tab-panel="chats"] .search-box {
+  .sidebar .search-box {
     min-height: 36px;
     height: 36px;
     border-radius: 12px;
   }
-  .sidebar[data-tab-panel="chats"] .search-box input::placeholder {
+  .sidebar .search-box input::placeholder {
     text-align: center;
   }
   .sidebar[data-tab-panel="chats"] .filter-row.tg-pill-tabs { border-radius: 12px; }
@@ -2095,6 +2097,9 @@ html[data-tract-theme="light"] .tg-edit-toggle.active { background: #e5e5ea; }
   max-width: 100%;
   margin-inline: auto;
   border-radius: 12px;
+}
+.message-row.channel-post-row .bubble.channel-post .photo-content > img {
+  max-height: min(480px, 60vh);
 }
 .message-row.channel-post-row .bubble.channel-post.photo > .message-text {
   padding: 10px 2px 0;

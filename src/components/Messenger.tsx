@@ -259,6 +259,10 @@ export default function Messenger({
     [emojiOpen, setEmojiOpen] = useState(false),
     [toast, setToast] = useState(""),
     [draft, setDraft] = useState(""),
+    // Which chat the current draft text belongs to. The save effect only
+    // writes while this matches the active chat, so a chat switch can
+    // never persist the previous chat's text under the new chat's key.
+    [draftOwnerId, setDraftOwnerId] = useState<string | null>(null),
     [authorSignatureMode, setAuthorSignatureMode] =
       useState<AuthorSignatureMode>("none"),
     [postEditorOpen, setPostEditorOpen] = useState(false),
@@ -966,8 +970,12 @@ export default function Messenger({
         ).filter((el) => el.dataset.messageId && el.offsetParent !== null);
     if (!nodes.length) return;
     const mark = (ids: string[]) => {
+      // Only real messages count: the editor's live preview renders a
+      // synthetic post outside the thread and must never be tallied.
+      const known = new Set(dataRef.current.messages.map((m) => m.id));
       const fresh = ids.filter(
-        (id) => id && !viewedChannelPosts.current.has(id),
+        (id) =>
+          id && known.has(id) && !viewedChannelPosts.current.has(id),
       );
       if (!fresh.length) return;
       fresh.forEach((id) => viewedChannelPosts.current.add(id));
@@ -1011,36 +1019,64 @@ export default function Messenger({
     if (!element || !nearBottom.current) return;
     element.scrollTop = element.scrollHeight;
   }, [activeChatId, allMessages.length, mobileChat]);
+  // Per-chat composer reset as a render-phase adjustment (React's
+  // documented pattern): when the active chat changes, the draft and
+  // composer state are swapped before anything commits. Doing this in a
+  // deferred effect let the draft-save effect below persist the previous
+  // chat's text under the new chat's key, so text typed in one chat
+  // reappeared in every chat opened afterwards.
+  if (ready && activeChatId && draftOwnerId !== activeChatId) {
+    // One-time cleanup: the cross-chat draft leak above already wrote
+    // poisoned copies under other chats' keys on installed clients.
+    // Drop every saved draft once so phantom text cannot resurface;
+    // drafts typed after the fix persist as usual.
+    try {
+      if (!localStorage.getItem("tract-draft-purged-v1")) {
+        Object.keys(localStorage)
+          .filter((key) => key.startsWith("tract-draft:"))
+          .forEach((key) => localStorage.removeItem(key));
+        localStorage.setItem("tract-draft-purged-v1", "1");
+      }
+    } catch {
+      /* storage disabled — nothing to purge */
+    }
+    setDraftOwnerId(activeChatId);
+    setDraft(
+      activeChatKind === "secret" || typeof window === "undefined"
+        ? ""
+        : localStorage.getItem("tract-draft:" + activeChatId) || "",
+    );
+    setAttachment(null);
+    setLink(null);
+    setAuthorSignatureMode("none");
+    setPostEditorOpen(false);
+    setMenu(false);
+    setEmojiOpen(false);
+    setShowEarlier(false);
+    setChatSearch(null);
+    setShowDown(false);
+    setSelecting(false);
+    setSelected(new Set());
+  }
   useEffect(() => {
     if (!activeChatId || !ready) return;
+    richSelection.current = null;
+    nearBottom.current = true;
     const timer = window.setTimeout(() => {
-      setDraft(
-        activeChatKind === "secret"
-          ? ""
-          : localStorage.getItem("tract-draft:" + activeChatId) || "",
-      );
-      setAttachment(null);
-      setLink(null);
-      setAuthorSignatureMode("none");
-      setPostEditorOpen(false);
-      setMenu(false);
-      setEmojiOpen(false);
-      richSelection.current = null;
-      setShowEarlier(false);
-      setChatSearch(null);
-      setShowDown(false);
-      setSelecting(false);
-      setSelected(new Set());
-      nearBottom.current = true;
       if (threadRef.current)
         threadRef.current.scrollTop = threadRef.current.scrollHeight;
     }, 0);
     return () => window.clearTimeout(timer);
   }, [activeChatId, activeChatKind, ready]);
   useEffect(() => {
-    if (ready && activeChatId && activeChatKind !== "secret")
+    if (
+      ready &&
+      activeChatId &&
+      activeChatKind !== "secret" &&
+      draftOwnerId === activeChatId
+    )
       safeStore("tract-draft:" + activeChatId, draft);
-  }, [draft, activeChatId, activeChatKind, ready]);
+  }, [draft, activeChatId, activeChatKind, ready, draftOwnerId]);
   useEffect(() => {
     if (ready && connected && activeChatId && unreadCount) {
       void api("read", { chatId: activeChatId })
@@ -1845,12 +1881,23 @@ export default function Messenger({
         await act("edit-message", {
           id: oldLink.m.id,
           text,
+          // A freshly attached file replaces the post media, exactly as
+          // the editor preview showed it; without one it is kept.
+          ...(a && a.type !== "voice"
+            ? {
+                type: a.type,
+                media: a.media,
+                fileName: a.fileName || null,
+                duration: a.duration || 0,
+              }
+            : {}),
           ...(chat.kind === "channel"
             ? { authorSignatureMode }
             : {}),
         });
         setLink(null);
         setDraft("");
+        setAttachment(null);
         notify("Сообщение изменено");
         return true;
       }
@@ -2363,6 +2410,7 @@ export default function Messenger({
             onCall={callFromLog}
             onPinChat={(chatId) => void doAct("chat-pin", { chatId })}
             onDeleteChat={(chatId) => void doAct("chat-delete", { chatId })}
+            onDeleteCalls={(ids) => void doAct("call-delete", { ids })}
             onMuteChat={(chatId) => void doAct("chat-mute", { chatId })}
             onMarkUnread={(chatId) => void doAct("chat-unread", { chatId })}
             onRemoveContact={(p) => void toggleContact(p)}

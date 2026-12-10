@@ -32,6 +32,7 @@ import {
   and,
   ne,
   inArray,
+  notInArray,
   or,
   sql,
   lte,
@@ -197,6 +198,7 @@ const MUTATING = new Set([
   "call-start",
   "call-answer",
   "call-end",
+  "call-delete",
   "push-subscribe",
   "push-unsubscribe",
   "admin-create",
@@ -1420,9 +1422,21 @@ async function handlePost(
           chat.kind === "channel" && signatureMode(b) !== undefined
             ? { authorSignature: channelSignature(signatureMode(b), me) }
             : {};
+        // Attaching a new file while editing replaces the media, which
+        // is what the editor preview showed; omitting it keeps the old.
+        const mediaUpdate: Record<string, unknown> = {};
+        if (typeof b.media === "string" && b.media) {
+          const nextType = value(b.type, 20);
+          if (nextType !== "photo" && nextType !== "file")
+            fail("Недопустимый тип вложения");
+          mediaUpdate.media = mediaData(b.media);
+          mediaUpdate.type = nextType;
+          mediaUpdate.fileName = b.fileName ? value(b.fileName, 300) : null;
+          mediaUpdate.duration = 0;
+        }
         await db
           .update(messages)
-          .set({ text, edited: true, ...signatureUpdate })
+          .set({ text, edited: true, ...signatureUpdate, ...mediaUpdate })
           .where(eq(messages.id, m.id));
       }
       return json({ ok: true });
@@ -1600,6 +1614,31 @@ async function handlePost(
         replyTo: null,
         expiresAt: null,
       });
+      return json({ ok: true });
+    }
+    if (action === "call-delete") {
+      // Bulk-remove finished calls from my history (the «Изм.» mode on the
+      // calls screen). Live signaling rows are never deletable.
+      const ids = Array.isArray(b.ids)
+        ? [
+            ...new Set(
+              b.ids.filter(
+                (id): id is string =>
+                  typeof id === "string" && id.length > 0 && id.length <= 160,
+              ),
+            ),
+          ].slice(0, 200)
+        : [];
+      if (!ids.length) fail("Нечего удалять");
+      await db
+        .delete(calls)
+        .where(
+          and(
+            inArray(calls.id, ids),
+            or(eq(calls.caller, uid), eq(calls.callee, uid)),
+            notInArray(calls.status, ["ringing", "connected"]),
+          ),
+        );
       return json({ ok: true });
     }
     if (action === "call-start") {

@@ -208,9 +208,11 @@ export default function ChatMessage({
     // Natural photo size, measured on load: channel media frames follow
     // Telegram's rule — fit the aspect ratio into a bounded box, never
     // crop or stretch, and never upscale past the intrinsic size.
-    [photoSize, setPhotoSize] = useState<{ w: number; h: number } | null>(
-      null,
-    ),
+    [photoSize, setPhotoSize] = useState<{
+      w: number;
+      h: number;
+      src: string;
+    } | null>(null),
     [menu, setMenu] = useState<"pointer" | "keyboard" | null>(null),
     [more, setMore] = useState(false),
     [playingReaction, setPlayingReaction] = useState<string | null>(null),
@@ -471,7 +473,7 @@ export default function ChatMessage({
           <button
             className="photo-content"
             style={
-              channelPost && photoSize
+              channelPost && photoSize && photoSize.src === (m.media || "")
                 ? {
                     aspectRatio: `${photoSize.w} / ${photoSize.h}`,
                     width: `min(${photoSize.w}px, calc(min(480px, 60vh) * ${photoSize.w / photoSize.h}))`,
@@ -488,7 +490,11 @@ export default function ChatMessage({
               onLoad={(event) => {
                 const t = event.currentTarget;
                 if (channelPost && t.naturalWidth > 0 && t.naturalHeight > 0)
-                  setPhotoSize({ w: t.naturalWidth, h: t.naturalHeight });
+                  setPhotoSize({
+                    w: t.naturalWidth,
+                    h: t.naturalHeight,
+                    src: m.media || "",
+                  });
               }}
               onError={(event) => {
                 // The server copy may already be gone; show a calm placeholder
