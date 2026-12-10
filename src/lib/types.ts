@@ -1,4 +1,5 @@
 import { withBase } from "@/lib/base";
+import { stripRichText } from "@/lib/rich-text";
 export type Person = {
   id: string;
   name: string;
@@ -89,7 +90,7 @@ export function dayLabel(value: string) {
     ? "Сегодня"
     : date.toLocaleDateString("ru-RU", { day: "numeric", month: "long" });
 }
-export function preview(m?: Message) {
+export function preview(m?: Message, rich = false) {
   return !m
     ? "Пока нет сообщений"
     : m.encrypted
@@ -98,7 +99,7 @@ export function preview(m?: Message) {
         ? "Голосовое сообщение"
         : m.type === "file"
           ? m.fileName || "Документ"
-          : m.text || "Фотография";
+          : (rich ? stripRichText(m.text) : m.text) || "Фотография";
 }
 export async function api<T = Record<string, any>>(
   action: string,

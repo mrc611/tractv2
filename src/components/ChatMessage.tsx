@@ -29,6 +29,8 @@ import { getReaction, MORE_REACTIONS, QUICK_REACTIONS, type Reaction } from "@/l
 import { ReactionEmoji } from "./ReactionEmoji";
 import { Avatar, formatDuration } from "./ui";
 import { decrypt } from "@/lib/secret";
+import { stripRichText } from "@/lib/rich-text";
+import { RichText } from "./RichText";
 import { haptic } from "@/lib/haptics";
 import { trackTouchHold } from "@/lib/hold";
 import { TG_SPRING, useTGActionSwipe } from "./tg-ios-kit";
@@ -44,9 +46,11 @@ const heights = Array.from({ length: 54 }, (_, i) =>
 function Voice({
   message: m,
   onError,
+  richText = false,
 }: {
   message: Message;
   onError: (s: string) => void;
+  richText?: boolean;
 }) {
   const audio = useRef<HTMLAudioElement>(null),
     [playing, setPlaying] = useState(false),
@@ -136,7 +140,14 @@ function Voice({
           setProgress(0);
         }}
       />
-      {transcript && <p className="transcript">{m.text}</p>}
+      {transcript &&
+        (richText ? (
+          <div className="transcript">
+            <RichText text={m.text} />
+          </div>
+        ) : (
+          <p className="transcript">{m.text}</p>
+        ))}
     </div>
   );
 }
@@ -167,6 +178,7 @@ export default function ChatMessage({
   callActive = false,
   selecting = false,
   selected = false,
+  richText = false,
   onSelect,
 }: {
   message: Message;
@@ -184,6 +196,7 @@ export default function ChatMessage({
   callActive?: boolean;
   selecting?: boolean;
   selected?: boolean;
+  richText?: boolean;
   onSelect?: () => void;
 }) {
   const own = m.senderId === meId,
@@ -249,6 +262,10 @@ export default function ChatMessage({
     : decoded?.id === m.id
       ? decoded.text
       : "Расшифровка…";
+  // Rich channel posts keep their markup for editing, but replies, copies
+  // and the menu preview show the plain-text form.
+  const plainText =
+    richText && !m.encrypted ? stripRichText(text) : text;
   const canSwipeReply = canOpenMenu && !menu && !m.pending;
   const swipe = useTGActionSwipe({
     enabled: canSwipeReply,
@@ -256,7 +273,7 @@ export default function ChatMessage({
     onRelease: (offset) => {
       if (offset <= -48) {
         haptic();
-        actions.reply(m, text);
+        actions.reply(m, plainText);
       }
       return 0;
     },
@@ -352,7 +369,7 @@ export default function ChatMessage({
         <Reply size={18} />
       </motion.span>
       <motion.div
-        className={`bubble ${m.type}${m.pending ? " pending" : ""}${showTail ? " has-tail" : ""}`}
+        className={`bubble ${m.type}${richText ? " rich" : ""}${m.pending ? " pending" : ""}${showTail ? " has-tail" : ""}`}
         style={{ x: swipe.x }}
         data-tg-swipe={canSwipeReply ? "message" : undefined}
         {...swipe.handlers}
@@ -425,7 +442,9 @@ export default function ChatMessage({
                   ? "Секретное сообщение"
                   : reply.type === "photo"
                     ? "Фотография"
-                    : reply.text || reply.fileName || "Вложение"}
+                    : (richText ? stripRichText(reply.text) : reply.text) ||
+                      reply.fileName ||
+                      "Вложение"}
               </span>
             </div>
           </div>
@@ -450,7 +469,7 @@ export default function ChatMessage({
           </button>
         )}
         {m.type === "voice" ? (
-          <Voice message={m} onError={actions.notice} />
+          <Voice message={m} onError={actions.notice} richText={richText} />
         ) : m.type === "file" ? (
           <a
             className="file-message"
@@ -468,7 +487,9 @@ export default function ChatMessage({
           </a>
         ) : null}
         {m.type !== "voice" && text && (
-          <div className="message-text">{text}</div>
+          <div className="message-text">
+            {richText && !m.encrypted ? <RichText text={text} /> : text}
+          </div>
         )}
         <div className={`message-meta ${rx.length ? "has-reactions" : ""}`}>
           {rx.length > 0 && (
@@ -571,11 +592,15 @@ export default function ChatMessage({
                   ) : m.type === "file" ? (
                     <p>{m.fileName || "Файл"}</p>
                   ) : (
-                    <p>{text.length > 280 ? text.slice(0, 280) + "…" : text}</p>
+                    <p>
+                      {plainText.length > 280
+                        ? plainText.slice(0, 280) + "…"
+                        : plainText}
+                    </p>
                   )}
                 </div>
                 <div className="message-actions" role="group" aria-label="Действия">
-                  <button onClick={() => select(() => actions.reply(m, text))}>
+                  <button onClick={() => select(() => actions.reply(m, plainText))}>
                     <Reply />
                     Ответить
                   </button>
@@ -583,7 +608,7 @@ export default function ChatMessage({
                     <button
                       onClick={() => select(() => {
                         navigator.clipboard
-                          .writeText(text)
+                          .writeText(plainText)
                           .then(() => actions.notice("Текст скопирован"))
                           .catch(() => actions.notice("Копирование недоступно в этом браузере"));
                       })}

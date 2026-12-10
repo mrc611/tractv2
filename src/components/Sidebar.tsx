@@ -44,6 +44,7 @@ import {
 } from "./ui";
 import type { Snapshot, Chat, Person, Call } from "@/lib/types";
 import { isDraftChatId } from "@/lib/secret-store";
+import { stripRichText } from "@/lib/rich-text";
 import { preview, time } from "@/lib/types";
 import { TGHeader, TGPillTabs, TGSwipeableRow } from "./tg-ios-kit";
 import { tapHaptic } from "@/lib/haptics";
@@ -263,7 +264,12 @@ export function Sidebar({
               (m) =>
                 m.chatId === c.id &&
                 !m.encrypted &&
-                m.text.toLowerCase().includes(q),
+                (c.kind === "channel" || c.kind === "saved"
+                  ? stripRichText(m.text)
+                  : m.text
+                )
+                  .toLowerCase()
+                  .includes(q),
             )) &&
           (filter === "all" ||
             (filter === "direct" && (c.kind === "direct" || c.kind === "secret")) ||
@@ -361,7 +367,7 @@ export function Sidebar({
                   <span className={outgoing ? "you-prefix" : "sender-prefix"}>
                     {pre}
                   </span>
-                  {preview(m)}
+                  {preview(m, c.kind === "channel" || c.kind === "saved")}
                 </>
               )}
             </span>

@@ -9,6 +9,23 @@ export type ChangelogEntry = {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-id-login-rich-posts",
+    title: "Вход по @ID и богатые посты",
+    date: "Декабрь 2026",
+    items: [
+      {
+        icon: "bell",
+        title: "Авторизация по ID и паролю",
+        text: "При входе Tract покажет ваш @ID. Номер телефона больше не нужен, а пароль остался прежним.",
+      },
+      {
+        icon: "sparkles",
+        title: "Rich text в каналах",
+        text: "Создатель канала может оформлять публикации: заголовки, жирный и курсив, списки, цитаты, код, скрытый текст и ссылки.",
+      },
+    ],
+  },
+  {
     id: "2026-12-signal-reactions",
     title: "Новый облик Tract",
     date: "Декабрь 2026",

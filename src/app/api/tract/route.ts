@@ -3,6 +3,7 @@ import { vapid, subscribe, notifyChat, notifyCall } from "@/lib/push";
 import { publish } from "@/lib/events";
 import { putSecret, takeSecrets } from "@/lib/secret-relay";
 import { ENVELOPE_RE } from "@/lib/protocol";
+import { stripRichText } from "@/lib/rich-text";
 import { getReaction } from "@/lib/reactions";
 import { createHash, createHmac, randomUUID, randomBytes } from "node:crypto";
 import { db } from "@/db";
@@ -1229,7 +1230,11 @@ async function handlePost(
         fail("Только создатель канала может публиковать сообщения", 403);
       const text = value(
           b.text ?? "",
-          chat.kind === "secret" ? 20000 : 6000,
+          chat.kind === "secret"
+            ? 20000
+            : chat.kind === "channel"
+              ? 10000
+              : 6000,
           0,
         ),
         type = value(b.type ?? "text", 20);
@@ -1333,7 +1338,14 @@ async function handlePost(
       } else {
         if (m.senderId !== uid)
           fail("Можно изменять только свои сообщения", 403);
-        const text = value(b.text, chat.kind === "secret" ? 20000 : 6000);
+        const text = value(
+          b.text,
+          chat.kind === "secret"
+            ? 20000
+            : chat.kind === "channel"
+              ? 10000
+              : 6000,
+        );
         if (
           chat.kind === "secret" &&
           !ENVELOPE_RE.test(text)
@@ -1432,14 +1444,20 @@ async function handlePost(
           pinId: m.id,
           pinText: m.encrypted
             ? "Секретное сообщение"
-            : (m.text || m.fileName || "Вложение").slice(0, 180),
+            : (
+                (chat.kind === "channel" || chat.kind === "saved"
+                  ? stripRichText(m.text)
+                  : m.text) ||
+                m.fileName ||
+                "Вложение"
+              ).slice(0, 180),
         })
         .where(eq(chats.id, chat.id));
       return json({ ok: true });
     }
     if (action === "forward-message") {
       await limit("forward:" + uid, 300);
-      const { message: m } = await getMessage();
+      const { message: m, chat: source } = await getMessage();
       const { chat: dest } = await getChat();
       if (m.encrypted || dest.kind === "secret")
         fail("Секретные сообщения нельзя пересылать");
@@ -1455,6 +1473,14 @@ async function handlePost(
           id,
           chatId: dest.id,
           senderId: uid,
+          // Rich channel markup is flattened when the post leaves rich
+          // contexts; forwards to channels/saved keep the formatting.
+          text:
+            source.kind === "channel" &&
+            dest.kind !== "channel" &&
+            dest.kind !== "saved"
+              ? stripRichText(m.text)
+              : m.text,
           media,
           createdAt: new Date(),
           forwardedFrom: m.forwardedFrom || sender?.name || "Пользователь",

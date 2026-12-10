@@ -60,6 +60,20 @@ import {
   UserPlus,
   UserX,
   Megaphone,
+  Bold,
+  Italic,
+  Underline,
+  Strikethrough,
+  EyeOff,
+  Eye,
+  Code,
+  SquareCode,
+  Link,
+  Heading1,
+  Heading2,
+  Quote,
+  List,
+  ListOrdered,
 } from "lucide-react";
 import {
   api,
@@ -113,6 +127,9 @@ import { isImage, preparePhoto } from "@/lib/image";
 import { markAppReady } from "./Splash";
 import { useKeyboard } from "@/lib/keyboard";
 import { PasscodeLock } from "./PasscodeLock";
+import { IdLoginPromo } from "./IdLoginPromo";
+import { RichText } from "./RichText";
+import { stripRichText } from "@/lib/rich-text";
 import {
   hasPasscode,
   removePasscode,
@@ -125,6 +142,20 @@ type Attachment = {
   fileName: string;
   duration?: number;
 };
+type RichFormat =
+  | "bold"
+  | "italic"
+  | "underline"
+  | "strike"
+  | "spoiler"
+  | "code"
+  | "codeBlock"
+  | "link"
+  | "heading1"
+  | "heading2"
+  | "quote"
+  | "bullet"
+  | "ordered";
 type InstallPrompt = Event & {
   prompt: () => Promise<void>;
   userChoice: Promise<{ outcome: string }>;
@@ -225,6 +256,7 @@ export default function Messenger({
     [chatSearch, setChatSearch] = useState<string | null>(null),
     [menu, setMenu] = useState(false),
     [emojiOpen, setEmojiOpen] = useState(false),
+    [richPreview, setRichPreview] = useState(false),
     [toast, setToast] = useState(""),
     [draft, setDraft] = useState(""),
     [sending, setSending] = useState(false),
@@ -277,6 +309,7 @@ export default function Messenger({
     avatarLong = useRef(false),
     avatarPress = useRef(0),
     avatarPressTimer = useRef<number | null>(null),
+    richSelection = useRef<{ start: number; end: number } | null>(null),
     nearBottom = useRef(true),
     dataRef = useRef(data),
     flushing = useRef(false),
@@ -426,14 +459,18 @@ export default function Messenger({
         "Notification" in window &&
         Notification.permission === "granted"
       ) {
-        const title =
-          s.chats.find((c) => c.id === last.chatId)?.name || "Tract";
+        const changedChat = s.chats.find((c) => c.id === last.chatId);
+        const title = changedChat?.name || "Tract";
         navigator.serviceWorker?.ready
           .then((reg) =>
             reg.showNotification(title, {
               body: last.encrypted
                 ? "Новое секретное сообщение"
-                : preview(last).slice(0, 100),
+                : preview(
+                    last,
+                    changedChat?.kind === "channel" ||
+                      changedChat?.kind === "saved",
+                  ).slice(0, 100),
               icon: withBase("/icon-192-v3.png"),
               tag: last.chatId,
               data: { chatId: last.chatId },
@@ -879,6 +916,8 @@ export default function Messenger({
       setLink(null);
       setMenu(false);
       setEmojiOpen(false);
+      setRichPreview(false);
+      richSelection.current = null;
       setShowEarlier(false);
       setChatSearch(null);
       setShowDown(false);
@@ -1356,20 +1395,211 @@ export default function Messenger({
         behavior: "smooth",
       });
     });
+  // Channel-post formatting (Telegram-style rich text). The composer stays a
+  // plain textarea; toolbar buttons wrap/unwrap the current selection (or
+  // prefix the touched lines) using the safe markup dialect from
+  // src/lib/rich-text.ts, then restore a useful selection.
+  const applyRichFormat = (format: RichFormat) => {
+    const ta = inputRef.current;
+    if (!ta) return;
+    const value = draft;
+    const liveStart = ta.selectionStart ?? value.length,
+      liveEnd = ta.selectionEnd ?? liveStart;
+    // Mobile browsers may collapse the textarea selection when a toolbar
+    // button is tapped; fall back to the last selection reported by the
+    // textarea itself. A deliberate caret collapse updates that record too.
+    const stored = richSelection.current;
+    const useStored =
+      stored !== null &&
+      liveStart === liveEnd &&
+      stored.end > stored.start &&
+      stored.end <= value.length;
+    const start = useStored ? stored.start : liveStart,
+      end = useStored ? stored.end : liveEnd,
+      selected = value.slice(start, end);
+    let next = value,
+      selStart = start,
+      selEnd = end;
+    const finish = () => {
+      setDraft(next);
+      requestAnimationFrame(() => {
+        ta.focus();
+        ta.setSelectionRange(selStart, selEnd);
+      });
+    };
+    const wrap = (before: string, after: string, fallback: string) => {
+      const inner = selected || fallback;
+      if (
+        selected &&
+        selected.length >= before.length + after.length &&
+        selected.startsWith(before) &&
+        selected.endsWith(after)
+      ) {
+        const unwrapped = selected.slice(
+          before.length,
+          selected.length - after.length,
+        );
+        next =
+          value.slice(0, start) + unwrapped + value.slice(end);
+        selStart = start;
+        selEnd = start + unwrapped.length;
+        return;
+      }
+      next =
+        value.slice(0, start) + before + inner + after + value.slice(end);
+      selStart = start + before.length;
+      selEnd = selStart + inner.length;
+    };
+    const applyLines = (transform: (lines: string[]) => string[]) => {
+      const lineStart = value.lastIndexOf("\n", start - 1) + 1;
+      let lineEnd = value.indexOf("\n", end);
+      if (lineEnd < 0) lineEnd = value.length;
+      const changed = transform(value.slice(lineStart, lineEnd).split("\n")).join(
+        "\n",
+      );
+      next = value.slice(0, lineStart) + changed + value.slice(lineEnd);
+      selStart = lineStart;
+      selEnd = lineStart + changed.length;
+    };
+    switch (format) {
+      case "bold":
+        wrap("**", "**", "текст");
+        break;
+      case "italic":
+        wrap("*", "*", "текст");
+        break;
+      case "underline":
+        wrap("<u>", "</u>", "текст");
+        break;
+      case "strike":
+        wrap("~~", "~~", "текст");
+        break;
+      case "spoiler":
+        wrap("||", "||", "текст");
+        break;
+      case "code":
+        if (selected.includes("\n")) {
+          const inner = selected;
+          next =
+            value.slice(0, start) + "```\n" + inner + "\n```" + value.slice(end);
+          selStart = start + 4;
+          selEnd = selStart + inner.length;
+        } else wrap("`", "`", "код");
+        break;
+      case "codeBlock": {
+        const inner = selected || "код";
+        const fenced = "```\n" + inner + "\n```";
+        if (selected === fenced) {
+          next = value.slice(0, start) + inner + value.slice(end);
+          selStart = start;
+          selEnd = start + inner.length;
+        } else {
+          const beforePad =
+            start > 0 && value[start - 1] !== "\n" ? "\n" : "";
+          const afterPad =
+            end < value.length && value[end] !== "\n" ? "\n" : "";
+          next =
+            value.slice(0, start) +
+            beforePad +
+            fenced +
+            afterPad +
+            value.slice(end);
+          selStart = start + beforePad.length + 4;
+          selEnd = selStart + inner.length;
+        }
+        break;
+      }
+      case "link": {
+        const label = selected || "текст ссылки";
+        next =
+          value.slice(0, start) + `[${label}](https://)` + value.slice(end);
+        selStart = start + label.length + 3;
+        selEnd = selStart + 8;
+        break;
+      }
+      case "heading1":
+      case "heading2": {
+        const prefix = format === "heading1" ? "# " : "## ";
+        applyLines((lines) => {
+          const body = lines.filter((line) => line.trim());
+          const all =
+            body.length > 0 && body.every((line) => line.startsWith(prefix));
+          return lines.map((line) =>
+            !line.trim()
+              ? line
+              : all
+                ? line.slice(prefix.length)
+                : prefix + line.replace(/^\s{0,3}#{1,3}\s+/, ""),
+          );
+        });
+        break;
+      }
+      case "quote":
+        applyLines((lines) => {
+          const body = lines.filter((line) => line.trim());
+          const all =
+            body.length > 0 &&
+            body.every((line) => /^\s{0,3}>\s?/.test(line));
+          return lines.map((line) =>
+            !line.trim()
+              ? line
+              : all
+                ? line.replace(/^\s{0,3}>\s?/, "")
+                : "> " + line.replace(/^\s{0,3}>\s?/, ""),
+          );
+        });
+        break;
+      case "bullet":
+        applyLines((lines) => {
+          const body = lines.filter((line) => line.trim());
+          const all =
+            body.length > 0 &&
+            body.every((line) => /^\s*(?:[-•]|\*)\s+/.test(line));
+          return lines.map((line) =>
+            !line.trim()
+              ? line
+              : all
+                ? line.replace(/^\s*(?:[-•]|\*)\s+/, "")
+                : "- " + line.replace(/^\s*(?:[-•]|\*)\s+/, ""),
+          );
+        });
+        break;
+      case "ordered":
+        applyLines((lines) => {
+          const body = lines.filter((line) => line.trim());
+          const all =
+            body.length > 0 &&
+            body.every((line) => /^\s*\d+[.)]\s+/.test(line));
+          let index = 0;
+          return lines.map((line) => {
+            if (!line.trim()) return line;
+            if (all) return line.replace(/^\s*\d+[.)]\s+/, "");
+            index++;
+            return `${index}. ` + line.replace(/^\s*\d+[.)]\s+/, "");
+          });
+        });
+        break;
+    }
+    finish();
+  };
   async function send(voice?: Attachment) {
     if (!chat || sending || !ready) return;
     const a = voice || attachment,
       original = draft.trim();
     if (!original && !a) return;
     setEmojiOpen(false);
+    setRichPreview(false);
     setSending(true);
     let id = "",
       optimistic = false;
     const oldLink = link;
     let payload: Record<string, unknown> = {};
     try {
-      if (original.length > 6000)
-        throw new Error("Сообщение не должно быть длиннее 6000 символов");
+      const maxLength = chat.kind === "channel" ? 10000 : 6000;
+      if (original.length > maxLength)
+        throw new Error(
+          `Сообщение не должно быть длиннее ${maxLength} символов`,
+        );
       if (chat.kind === "secret" && a)
         throw new Error(
           "В секретном чате доступны зашифрованные текстовые сообщения",
@@ -1686,6 +1916,7 @@ export default function Messenger({
       inputRef.current?.focus();
     },
     edit: (m, text) => {
+      richSelection.current = null;
       setLink({ kind: "edit", m, text });
       setDraft(text);
       inputRef.current?.focus();
@@ -1886,6 +2117,7 @@ export default function Messenger({
         onSettings={openSettings}
         onAdmin={() => setModal("admin")}
       />
+      <IdLoginPromo userId={data.me.id} handle={data.me.handle} />
       {(mobileViewport ? LIST_TABS : [section]).map((tab) => {
         const inactive = mobileViewport && tab !== activeTab;
         return (
@@ -2311,6 +2543,9 @@ export default function Messenger({
                                 new Date(chat.readAt).getTime()
                             }
                             actions={actions}
+                            richText={
+                              chat.kind === "channel" || chat.kind === "saved"
+                            }
                             callActive={Boolean(callTarget)}
                             selecting={selecting}
                             selected={selected.has(m.id)}
@@ -2424,7 +2659,12 @@ export default function Messenger({
                                 "Пользователь")}
                       </strong>
                       <small>
-                        {attachment?.fileName || link?.text || "Сообщение"}
+                        {attachment?.fileName ||
+                          (chat.kind === "channel" ||
+                          chat.kind === "saved"
+                            ? stripRichText(link?.text || "")
+                            : link?.text) ||
+                          "Сообщение"}
                       </small>
                     </span>
                     <IconButton
@@ -2455,6 +2695,77 @@ export default function Messenger({
                   </div>
                 ) : (
                   <>
+                {chat.kind === "channel" &&
+                  chat.owner === data.me.id &&
+                  !recording && (
+                    <>
+                      {richPreview && (
+                        <div
+                          className="rich-preview"
+                          aria-label="Предпросмотр публикации"
+                        >
+                          <RichText
+                            text={
+                              draft.trim() ? draft : "Предпросмотр публикации"
+                            }
+                          />
+                        </div>
+                      )}
+                      <div
+                        className="rich-toolbar"
+                        role="toolbar"
+                        aria-label="Форматирование публикации"
+                      >
+                        {(
+                          [
+                            ["bold", Bold, "Жирный"],
+                            ["italic", Italic, "Курсив"],
+                            ["underline", Underline, "Подчёркнутый"],
+                            ["strike", Strikethrough, "Зачёркнутый"],
+                            ["spoiler", EyeOff, "Скрытый текст"],
+                            ["code", Code, "Код"],
+                            ["codeBlock", SquareCode, "Блок кода"],
+                            ["link", Link, "Ссылка"],
+                            ["heading1", Heading1, "Крупный заголовок"],
+                            ["heading2", Heading2, "Заголовок"],
+                            ["quote", Quote, "Цитата"],
+                            ["bullet", List, "Маркированный список"],
+                            ["ordered", ListOrdered, "Нумерованный список"],
+                          ] as const
+                        ).map(([format, Icon, label]) => (
+                          <button
+                            key={format}
+                            type="button"
+                            title={label}
+                            aria-label={label}
+                            onMouseDown={(event) =>
+                              event.preventDefault()
+                            }
+                            onClick={() => applyRichFormat(format)}
+                          >
+                            <Icon size={17} />
+                          </button>
+                        ))}
+                        <span
+                          className="rich-toolbar-separator"
+                          aria-hidden="true"
+                        />
+                        <button
+                          type="button"
+                          title="Предпросмотр"
+                          aria-label="Показать предпросмотр публикации"
+                          aria-pressed={richPreview}
+                          onMouseDown={(event) => event.preventDefault()}
+                          onClick={() => {
+                            setRichPreview((value) => !value);
+                            inputRef.current?.focus();
+                          }}
+                        >
+                          {richPreview ? <EyeOff size={17} /> : <Eye size={17} />}
+                        </button>
+                      </div>
+                    </>
+                  )}
                 <form
                   className={"composer " + (recording ? "is-recording" : "")}
                   onSubmit={(e) => {
@@ -2510,10 +2821,12 @@ export default function Messenger({
                         placeholder={
                           chat.kind === "secret"
                             ? "Секретное сообщение…"
-                            : "Сообщение"
+                            : chat.kind === "channel"
+                              ? "Публикация в канале…"
+                              : "Сообщение"
                         }
                         value={draft}
-                        maxLength={6000}
+                        maxLength={chat.kind === "channel" ? 10000 : 6000}
                         aria-label="Написать сообщение"
                         onChange={(e) => {
                           setDraft(e.target.value);
@@ -2529,6 +2842,12 @@ export default function Messenger({
                             );
                           }
                         }}
+                        onSelect={(e) => {
+                          richSelection.current = {
+                            start: e.currentTarget.selectionStart ?? 0,
+                            end: e.currentTarget.selectionEnd ?? 0,
+                          };
+                        }}
                         onPaste={(e) => {
                           const file = e.clipboardData.files[0];
                           if (file) {
@@ -2537,6 +2856,24 @@ export default function Messenger({
                           }
                         }}
                         onKeyDown={(e) => {
+                          if (
+                            chat.kind === "channel" &&
+                            chat.owner === data.me.id &&
+                            (e.metaKey || e.ctrlKey)
+                          ) {
+                            const shortcuts: Record<string, RichFormat> = {
+                              b: "bold",
+                              i: "italic",
+                              u: "underline",
+                              k: "link",
+                            };
+                            const format = shortcuts[e.key.toLowerCase()];
+                            if (format) {
+                              e.preventDefault();
+                              applyRichFormat(format);
+                              return;
+                            }
+                          }
                           if (
                             e.key === "Enter" &&
                             !e.shiftKey &&
@@ -2782,12 +3119,23 @@ export default function Messenger({
           <div className="dialog-body">
             <div className="pinned-detail">
               <Pin size={21} />
-              <p>
-                {data.messages.find((m) => m.id === chat.pinId)?.encrypted
-                  ? "Секретное сообщение. Откройте его в переписке."
-                  : data.messages.find((m) => m.id === chat.pinId)?.text ||
-                    chat.pinText}
-              </p>
+              {chat.kind === "channel" || chat.kind === "saved" ? (
+                <div className="pinned-rich">
+                  <RichText
+                    text={
+                      data.messages.find((m) => m.id === chat.pinId)?.text ||
+                      chat.pinText
+                    }
+                  />
+                </div>
+              ) : (
+                <p>
+                  {data.messages.find((m) => m.id === chat.pinId)?.encrypted
+                    ? "Секретное сообщение. Откройте его в переписке."
+                    : data.messages.find((m) => m.id === chat.pinId)?.text ||
+                      chat.pinText}
+                </p>
+              )}
             </div>
             <button
               className="secondary-btn full"
