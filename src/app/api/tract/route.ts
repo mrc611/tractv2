@@ -20,6 +20,7 @@ import {
   sessions,
   mediaDeliveries,
   messageHidden,
+  messageViews,
   invites,
   loginHandoffs,
   recoveryCodes,
@@ -77,6 +78,25 @@ function mediaData(input: unknown) {
   const media = value(input, 6000000);
   if (!MEDIA_DATA.test(media)) fail("Формат файла не поддерживается");
   return media;
+}
+// The channel-post footer signature is a label chosen by the owner at
+// publish time. The server derives it from the owner's profile instead of
+// trusting free-form client text, so a profile cannot be impersonated.
+function channelSignature(
+  mode: unknown,
+  author: { name: string; handle?: string | null },
+) {
+  if (mode === undefined || mode === null || mode === "" || mode === "none")
+    return "";
+  if (mode === "name") return author.name.trim().slice(0, 80);
+  if (mode === "handle")
+    return author.handle
+      ? "@" + author.handle
+      : author.name.trim().slice(0, 80);
+  fail("Неверная подпись автора");
+}
+function signatureMode(body: Record<string, unknown>) {
+  return body.authorSignatureMode ?? body.signatureMode;
 }
 // Attachments live on the server for an hour only; a device that still has the
 // file must upload it again when it forwards or saves the message.
@@ -171,6 +191,7 @@ const MUTATING = new Set([
   "pin-message",
   "forward-message",
   "save-message",
+  "mark-views",
   "read",
   "typing",
   "call-start",
@@ -1134,6 +1155,38 @@ async function handlePost(
         .where(and(eq(members.chatId, chat.id), eq(members.userId, uid)));
       return json({ ok: true });
     }
+    if (action === "mark-views") {
+      await limit("views:" + uid, 3000);
+      const requested = [
+        ...(Array.isArray(b.ids) ? b.ids : []),
+        ...(typeof b.id === "string" ? [b.id] : []),
+      ].filter(
+        (id): id is string => typeof id === "string" && id.length <= 160,
+      );
+      const ids = [...new Set(requested)].slice(0, 100);
+      if (!ids.length) return json({ ok: true, ids: [] });
+      // Only posts in channels the viewer actually belongs to can be marked;
+      // viewer identities stay server-side and only counts are exposed.
+      const rows = await db
+        .select({ id: messages.id })
+        .from(messages)
+        .innerJoin(chats, eq(messages.chatId, chats.id))
+        .innerJoin(members, eq(chats.id, members.chatId))
+        .where(
+          and(
+            inArray(messages.id, ids),
+            eq(chats.kind, "channel"),
+            eq(members.userId, uid),
+          ),
+        );
+      const validIds = [...new Set(rows.map((r) => r.id))];
+      if (validIds.length)
+        await db
+          .insert(messageViews)
+          .values(validIds.map((messageId) => ({ messageId, userId: uid })))
+          .onConflictDoNothing();
+      return json({ ok: true, ids: validIds });
+    }
     if (action === "chat-edit") {
       await limit("chat-edit:" + uid, 120);
       const { chat } = await getChat();
@@ -1262,6 +1315,10 @@ async function handlePost(
         const r = await messageAccess(uid, replyTo);
         if (r.chat.id !== chat.id) fail("Сообщение из другого чата");
       }
+      const authorSignature =
+        chat.kind === "channel"
+          ? channelSignature(signatureMode(b), me)
+          : "";
       await db.transaction(async (t) => {
         const created = await t
           .insert(messages)
@@ -1279,6 +1336,7 @@ async function handlePost(
               chat.kind === "secret" && chat.timerSeconds
                 ? new Date(Date.now() + chat.timerSeconds * 1000)
                 : null,
+            authorSignature,
             encrypted: chat.kind === "secret",
           })
           .onConflictDoNothing()
@@ -1287,6 +1345,13 @@ async function handlePost(
           if (media && type === "file")
             await t
               .insert(mediaDeliveries)
+              .values({ messageId: id, userId: uid })
+              .onConflictDoNothing();
+          // The author has seen their own post; subscribers are added only
+          // when the post actually becomes visible on their device.
+          if (chat.kind === "channel")
+            await t
+              .insert(messageViews)
               .values({ messageId: id, userId: uid })
               .onConflictDoNothing();
           await t
@@ -1351,9 +1416,13 @@ async function handlePost(
           !ENVELOPE_RE.test(text)
         )
           fail("Требуется шифрование");
+        const signatureUpdate =
+          chat.kind === "channel" && signatureMode(b) !== undefined
+            ? { authorSignature: channelSignature(signatureMode(b), me) }
+            : {};
         await db
           .update(messages)
-          .set({ text, edited: true })
+          .set({ text, edited: true, ...signatureUpdate })
           .where(eq(messages.id, m.id));
       }
       return json({ ok: true });
@@ -1484,6 +1553,8 @@ async function handlePost(
           media,
           createdAt: new Date(),
           forwardedFrom: m.forwardedFrom || sender?.name || "Пользователь",
+          authorSignature:
+            dest.kind === "channel" ? channelSignature(signatureMode(b), me) : "",
           reactions: {},
           edited: false,
           replyTo: null,
@@ -1492,6 +1563,11 @@ async function handlePost(
         if (media)
           await t
             .insert(mediaDeliveries)
+            .values({ messageId: id, userId: uid })
+            .onConflictDoNothing();
+        if (dest.kind === "channel")
+          await t
+            .insert(messageViews)
             .values({ messageId: id, userId: uid })
             .onConflictDoNothing();
         await t
@@ -1519,6 +1595,7 @@ async function handlePost(
         senderId: uid,
         media: copiedMedia(m.media, b.media),
         createdAt: new Date(),
+        authorSignature: "",
         reactions: {},
         replyTo: null,
         expiresAt: null,

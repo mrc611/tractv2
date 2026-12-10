@@ -202,6 +202,10 @@ export const messages = pgTable(
     replyTo: text("reply_to"),
     expiresAt: timestamp("expires_at", { withTimezone: true }),
     forwardedFrom: text("forwarded_from"),
+    // Optional channel-post signature shown in the footer ("Имя" or "@id").
+    // Stored as the label chosen at publish time so later profile edits do
+    // not rewrite already-published posts.
+    authorSignature: text("author_signature").notNull().default(""),
     encrypted: boolean("encrypted").notNull().default(false),
     edited: boolean("edited").notNull().default(false),
     reactions: jsonb("reactions")
@@ -229,6 +233,26 @@ export const messageHidden = pgTable(
       .defaultNow(),
   },
   (t) => [primaryKey({ columns: [t.messageId, t.userId] })],
+);
+// One row per user per channel post they have actually seen. The snapshot
+// exposes only the count; viewer identities never leave the server.
+export const messageViews = pgTable(
+  "tract_message_views",
+  {
+    messageId: text("message_id")
+      .notNull()
+      .references(() => messages.id, { onDelete: "cascade" }),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.messageId, t.userId] }),
+    index("tract_message_views_user").on(t.userId),
+  ],
 );
 export const mediaDeliveries = pgTable(
   "tract_media_deliveries",

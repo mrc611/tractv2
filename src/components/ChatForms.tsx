@@ -24,7 +24,7 @@ import {
   Mountain,
 } from "lucide-react";
 import type { Snapshot, Chat, Person, Action, Message } from "@/lib/types";
-import { api } from "@/lib/types";
+import { api, subscriberLabel } from "@/lib/types";
 import { Avatar, Dialog, SearchBox, FormError, Empty, IconButton } from "./ui";
 import { fingerprint } from "@/lib/secret";
 import {
@@ -377,6 +377,18 @@ export function ChatInfo({
     photos = data.messages.filter(
       (m) => m.chatId === chat.id && m.type === "photo",
     );
+  const isChannel = chat.kind === "channel",
+    ownsChannel = isChannel && chat.owner === data.me.id,
+    subscriberCount =
+      chat.subscriberCount ??
+      (isChannel ? chat.memberIds.length : members.length),
+    channelSubscribers = ownsChannel
+      ? [...members].sort((a, b) => {
+          const rank = (p: Person) =>
+            p.id === chat.owner ? 0 : p.online ? 1 : 2;
+          return rank(a) - rank(b) || a.name.localeCompare(b.name, "ru");
+        })
+      : [];
   const peer = members.find((p) => p.id !== data.me.id);
   return (
     <Dialog
@@ -391,12 +403,12 @@ export function ChatInfo({
       onClose={onClose}
     >
       <div className="dialog-body">
-        <div className="info-profile">
-          <Avatar src={chat.avatar} name={chat.name} size={80} />
+        <div className={"info-profile" + (isChannel ? " channel-profile" : "")}>
+          <Avatar src={chat.avatar} name={chat.name} size={isChannel ? 92 : 80} />
           <h3>{chat.name}</h3>
           <span>
-            {chat.kind === "channel"
-              ? `${chat.memberIds.length} подписчиков`
+            {isChannel
+              ? subscriberLabel(subscriberCount)
               : chat.kind === "group"
                 ? `${members.length} участников`
                 : chat.kind === "secret"
@@ -432,7 +444,7 @@ export function ChatInfo({
             className={tab === "about" ? "active" : ""}
             onClick={() => setTab("about")}
           >
-            О чате
+            {isChannel ? "О канале" : "О чате"}
           </button>
           <button
             className={tab === "media" ? "active" : ""}
@@ -440,16 +452,36 @@ export function ChatInfo({
           >
             Медиа <small>{photos.length}</small>
           </button>
+          {ownsChannel && (
+            <button
+              className={tab === "subscribers" ? "active" : ""}
+              onClick={() => setTab("subscribers")}
+            >
+              Подписчики <small>{subscriberCount}</small>
+            </button>
+          )}
         </div>
         {tab === "about" ? (
           <>
-            <p className="about-description">
-              {chat.description ||
-                peer?.bio ||
-                (chat.kind === "saved"
-                  ? "Личное пространство для заметок и сохранённых сообщений."
-                  : "Начните разговор с первого сообщения.")}
-            </p>
+            {isChannel ? (
+              <div className="channel-about-card">
+                <Megaphone size={18} aria-hidden="true" />
+                <p>
+                  {chat.description ||
+                    (ownsChannel
+                      ? "Добавьте описание при редактировании канала — оно появится у подписчиков здесь."
+                      : "Описание пока не указано. Здесь публикуются сообщения канала.")}
+                </p>
+              </div>
+            ) : (
+              <p className="about-description">
+                {chat.description ||
+                  peer?.bio ||
+                  (chat.kind === "saved"
+                    ? "Личное пространство для заметок и сохранённых сообщений."
+                    : "Начните разговор с первого сообщения.")}
+              </p>
+            )}
             {chat.kind === "secret" && (
               <div className="field secret-timer">
                 Автоудаление после отправки
@@ -497,6 +529,31 @@ export function ChatInfo({
                 </div>
               </div>
             )}
+            {isChannel && !ownsChannel && (
+              <div className="channel-privacy-note">
+                <UsersRound size={18} aria-hidden="true" />
+                <p>
+                  Подписчики не видят друг друга. Список подписчиков доступен
+                  только владельцу канала.
+                </p>
+              </div>
+            )}
+            {ownsChannel && (
+              <button
+                type="button"
+                className="channel-subscribers-open"
+                onClick={() => setTab("subscribers")}
+              >
+                <UsersRound size={18} aria-hidden="true" />
+                <span>
+                  <strong>Подписчики</strong>
+                  <small>Видны только вам как владельцу канала</small>
+                </span>
+                <ChevronRight size={16} aria-hidden="true" />
+              </button>
+            )}
+            {!isChannel && (
+              <>
             <div className="form-section-heading">
               Участники <span>{members.length}</span>
             </div>
@@ -532,7 +589,47 @@ export function ChatInfo({
                 </button>
               ))}
             </div>
+              </>
+            )}
           </>
+        ) : tab === "subscribers" && ownsChannel ? (
+          <div className="channel-subscribers">
+            <div className="form-section-heading">
+              Подписчики <span>{channelSubscribers.length}</span>
+            </div>
+            <div className="people-list">
+              {channelSubscribers.map((p) => (
+                <button
+                  key={p.id}
+                  className="person-row"
+                  disabled={p.id === data.me.id}
+                  onClick={() => onPerson(p)}
+                >
+                  <Avatar
+                    name={p.name}
+                    src={p.avatar}
+                    online={p.online}
+                    size={38}
+                  />
+                  <span className="row-copy">
+                    <strong>
+                      {p.name}
+                      {p.id === data.me.id ? " (вы)" : ""}
+                    </strong>
+                    <small>
+                      {p.handle ? "@" + p.handle + " · " : ""}
+                      {p.online ? "в сети" : "был(а) недавно"}
+                    </small>
+                  </span>
+                  {p.id === chat.owner ? (
+                    <span className="role-badge">создатель</span>
+                  ) : (
+                    <ChevronRight size={14} />
+                  )}
+                </button>
+              ))}
+            </div>
+          </div>
         ) : (
           <div className="media-grid">
             {photos.length ? (

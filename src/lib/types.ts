@@ -34,7 +34,10 @@ export type Chat = {
   pinned: boolean;
   muted: boolean;
   unread: number;
+  // For channels the snapshot redacts memberIds for non-owners (subscribers
+  // never see each other); subscriberCount stays available to everyone.
   memberIds: string[];
+  subscriberCount?: number;
   hasMessages?: boolean;
   createdAt: string;
 };
@@ -51,6 +54,10 @@ export type Message = {
   replyTo: string | null;
   encrypted: boolean;
   edited: boolean;
+  // Channel posts only: unique viewers, and the optional footer signature.
+  views?: number;
+  viewed?: boolean;
+  authorSignature?: string | null;
   reactions: Record<string, string[]>;
   createdAt: string;
   pending?: boolean;
@@ -89,6 +96,34 @@ export function dayLabel(value: string) {
   return date.toDateString() === new Date().toDateString()
     ? "Сегодня"
     : date.toLocaleDateString("ru-RU", { day: "numeric", month: "long" });
+}
+export function formatCount(value: number) {
+  return Math.max(0, Math.round(value || 0)).toLocaleString("ru-RU");
+}
+// Telegram-style compact counter for post views: 1 240 -> "1,2K", 1.9M -> "1,9M".
+export function formatViews(value: number) {
+  const n = Math.max(0, Math.round(value || 0));
+  if (n < 1000) return String(n);
+  const compact = (v: number, suffix: string) =>
+    (Math.round(v * 10) / 10)
+      .toFixed(1)
+      .replace(/\.0$/, "")
+      .replace(".", ",") + suffix;
+  return n < 1_000_000 ? compact(n / 1000, "K") : compact(n / 1_000_000, "M");
+}
+export function subscriberLabel(count: number) {
+  const n = Math.max(0, Math.round(count || 0));
+  const mod100 = n % 100,
+    mod10 = n % 10;
+  const word =
+    mod100 >= 11 && mod100 <= 14
+      ? "подписчиков"
+      : mod10 === 1
+        ? "подписчик"
+        : mod10 >= 2 && mod10 <= 4
+          ? "подписчика"
+          : "подписчиков";
+  return `${formatCount(n)} ${word}`;
 }
 export function preview(m?: Message, rich = false) {
   return !m

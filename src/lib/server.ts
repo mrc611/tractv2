@@ -11,6 +11,7 @@ import {
   rateLimits,
   securityEvents,
   messageHidden,
+  messageViews,
 } from "@/db/schema";
 import {
   and,
@@ -318,6 +319,7 @@ export async function snapshot(u: DbUser): Promise<Snapshot> {
             duration: messages.duration,
             replyTo: messages.replyTo,
             forwardedFrom: messages.forwardedFrom,
+            authorSignature: messages.authorSignature,
             encrypted: messages.encrypted,
             edited: messages.edited,
             reactions: messages.reactions,
@@ -362,6 +364,32 @@ export async function snapshot(u: DbUser): Promise<Snapshot> {
       .orderBy(desc(calls.createdAt))
       .limit(70),
   ]);
+  // Channel-post view counts. Only the aggregate leaves the server; the
+  // per-viewer rows stay private. Posts published before view tracking
+  // existed have no rows yet, so channel posts floor at the author's view.
+  const chatById = new Map(mine.map((r) => [r.chat.id, r.chat]));
+  const viewCounts = new Map<string, number>();
+  const viewedByMe = new Set<string>();
+  if (allMessages.length) {
+    const rows = await db
+      .select({
+        messageId: messageViews.messageId,
+        views: sql<number>`count(*)::int`,
+        viewed: sql<boolean>`bool_or(${messageViews.userId} = ${u.id})`,
+      })
+      .from(messageViews)
+      .where(
+        inArray(
+          messageViews.messageId,
+          allMessages.map((m) => m.id),
+        ),
+      )
+      .groupBy(messageViews.messageId);
+    for (const row of rows) {
+      viewCounts.set(row.messageId, row.views);
+      if (row.viewed) viewedByMe.add(row.messageId);
+    }
+  }
   // Which of my chats actually contain messages. Telegram-style: an opened
   // but never-written direct chat must not appear in the chat list, so the
   // client hides direct chats with hasMessages=false. (A single distinct
@@ -414,6 +442,17 @@ export async function snapshot(u: DbUser): Promise<Snapshot> {
           .map((m) => m.userId),
       ),
   );
+  // Channel subscribers are visible only to the channel owner (for the
+  // owner-only subscriber list); a subscriber receives just the count.
+  const ownedChannelPeerIds = new Set(
+    mine
+      .filter(({ chat }) => chat.kind === "channel" && chat.owner === u.id)
+      .flatMap(({ chat }) =>
+        allMembers
+          .filter((m) => m.chatId === chat.id && m.userId !== u.id)
+          .map((m) => m.userId),
+      ),
+  );
   const contactIds = (
     await db
       .select({ contactId: contacts.contactId })
@@ -447,7 +486,12 @@ export async function snapshot(u: DbUser): Promise<Snapshot> {
           .select()
           .from(users)
           .where(
-            inArray(users.id, [u.id, ...contactSet, ...groupPeerIds]),
+            inArray(users.id, [
+              u.id,
+              ...contactSet,
+              ...groupPeerIds,
+              ...ownedChannelPeerIds,
+            ]),
           )
   )
     .filter(
@@ -455,7 +499,8 @@ export async function snapshot(u: DbUser): Promise<Snapshot> {
         p.id === u.id ||
         u.role === "admin" ||
         contactSet.has(p.id) ||
-        groupPeerIds.has(p.id),
+        groupPeerIds.has(p.id) ||
+        ownedChannelPeerIds.has(p.id),
     )
     .map((p) => ({
       ...publicUser(
@@ -480,40 +525,85 @@ export async function snapshot(u: DbUser): Promise<Snapshot> {
     people,
     contactIds,
     chats: mine.map(({ chat: c, member: m }) => {
-      const memberIds = allMembers
+      const fullMemberIds = allMembers
         .filter((x) => x.chatId === c.id)
         .map((x) => x.userId);
       const peer =
         c.kind === "direct" || c.kind === "secret"
-          ? people.find((p) => p.id !== u.id && memberIds.includes(p.id))
+          ? people.find((p) => p.id !== u.id && fullMemberIds.includes(p.id))
           : null;
       const others = allMembers.filter(
         (m) => m.chatId === c.id && m.userId !== u.id,
       );
+      const isChannel = c.kind === "channel";
+      const ownsChannel = isChannel && c.owner === u.id;
+      // Subscribers receive only their own presence in a channel, never the
+      // identities of other subscribers. The owner keeps the full roster
+      // for the owner-only subscriber list.
+      const memberIds =
+        isChannel && !ownsChannel ? [u.id] : fullMemberIds;
       return {
         ...c,
-        readAt: new Date(
-          Math.max(0, ...others.map((m) => m.readAt.getTime())),
-        ).toISOString(),
-        typingIds: others
-          .filter((m) => m.typingAt && m.typingAt.getTime() > Date.now() - 5900)
-          .map((m) => m.userId),
+        readAt:
+          isChannel && !ownsChannel
+            ? new Date(0).toISOString()
+            : new Date(
+                Math.max(0, ...others.map((m) => m.readAt.getTime())),
+              ).toISOString(),
+        typingIds: isChannel
+          ? []
+          : others
+              .filter(
+                (m) => m.typingAt && m.typingAt.getTime() > Date.now() - 5900,
+              )
+              .map((m) => m.userId),
         kind: c.kind as Snapshot["chats"][0]["kind"],
         hasMessages: hasMessagesSet.has(c.id),
         name: peer?.name ?? c.name,
         avatar: peer?.avatar ?? c.avatar,
         memberIds,
+        subscriberCount: isChannel ? fullMemberIds.length : undefined,
         pinned: m.pinned,
         muted: m.muted,
         unread: m.unread,
         createdAt: c.createdAt.toISOString(),
       };
     }),
-    messages: allMessages.reverse().map((m) => ({
-      ...m,
-      type: m.type as Snapshot["messages"][0]["type"],
-      createdAt: m.createdAt.toISOString(),
-    })),
+    messages: allMessages.reverse().map((m) => {
+      const sourceChat = chatById.get(m.chatId);
+      const isChannel = sourceChat?.kind === "channel";
+      const ownsChannel = isChannel && sourceChat.owner === u.id;
+      // In a channel a subscriber sees the channel as the author, not the
+      // owner's account id or other subscribers who reacted. Reaction
+      // counters stay exact; only the viewer's own reaction keeps its id.
+      const reactions = isChannel
+        ? Object.fromEntries(
+            Object.entries(m.reactions).map(([emoji, ids]) => [
+              emoji,
+              ids.map((id) =>
+                id === u.id || ownsChannel
+                  ? id
+                  : "hidden:" + digest(m.id + ":" + id).slice(0, 16),
+              ),
+            ]),
+          )
+        : m.reactions;
+      return {
+        ...m,
+        senderId:
+          isChannel && !ownsChannel && m.senderId !== u.id
+            ? m.chatId
+            : m.senderId,
+        reactions,
+        views: isChannel
+          ? Math.max(1, viewCounts.get(m.id) || 0)
+          : undefined,
+        viewed: isChannel ? viewedByMe.has(m.id) : undefined,
+        authorSignature: isChannel ? m.authorSignature || null : null,
+        type: m.type as Snapshot["messages"][0]["type"],
+        createdAt: m.createdAt.toISOString(),
+      };
+    }),
     calls: log.map((c) => ({
       ...c,
       status:

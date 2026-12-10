@@ -22,9 +22,10 @@ import {
   ChevronDown,
   SmilePlus,
   X,
+  Eye,
 } from "lucide-react";
 import type { Message, Person } from "@/lib/types";
-import { time } from "@/lib/types";
+import { formatViews, time } from "@/lib/types";
 import { getReaction, MORE_REACTIONS, QUICK_REACTIONS, type Reaction } from "@/lib/reactions";
 import { ReactionEmoji } from "./ReactionEmoji";
 import { Avatar, formatDuration } from "./ui";
@@ -179,6 +180,8 @@ export default function ChatMessage({
   selecting = false,
   selected = false,
   richText = false,
+  channelPost = false,
+  channelName,
   onSelect,
 }: {
   message: Message;
@@ -197,6 +200,8 @@ export default function ChatMessage({
   selecting?: boolean;
   selected?: boolean;
   richText?: boolean;
+  channelPost?: boolean;
+  channelName?: string;
   onSelect?: () => void;
 }) {
   const own = m.senderId === meId,
@@ -335,10 +340,12 @@ export default function ChatMessage({
   return (
     <motion.div
       id={"msg-" + m.id}
+      data-message-id={m.id}
+      data-channel-post={channelPost ? "1" : undefined}
       initial={arrive ? { opacity: 0, y: 16, scale: 0.97 } : false}
       animate={{ opacity: 1, y: 0, scale: 1 }}
       transition={TG_SPRING}
-      className={`message-row ${own ? "outgoing" : "incoming"} ${m.type === "photo" ? "with-photo" : ""} ${m.type === "voice" ? "with-voice" : ""} ${selecting ? "selecting" : ""} ${selected ? "selected" : ""}`}
+      className={`message-row ${own ? "outgoing" : "incoming"} ${channelPost ? "channel-post-row" : ""} ${m.type === "photo" ? "with-photo" : ""} ${m.type === "voice" ? "with-voice" : ""} ${selecting ? "selecting" : ""} ${selected ? "selected" : ""}`}
     >
       {selecting && (
         <>
@@ -354,7 +361,7 @@ export default function ChatMessage({
           </span>
         </>
       )}
-      {!own && group && (
+      {!own && group && !channelPost && (
         <div className="message-avatar">
           {showAvatar && (
             <Avatar name={author} src={person?.avatar} size={31} />
@@ -369,7 +376,7 @@ export default function ChatMessage({
         <Reply size={18} />
       </motion.span>
       <motion.div
-        className={`bubble ${m.type}${richText ? " rich" : ""}${m.pending ? " pending" : ""}${showTail ? " has-tail" : ""}`}
+        className={`bubble ${m.type}${richText ? " rich" : ""}${channelPost ? " channel-post" : ""}${m.pending ? " pending" : ""}${showTail ? " has-tail" : ""}`}
         style={{ x: swipe.x }}
         data-tg-swipe={canSwipeReply ? "message" : undefined}
         {...swipe.handlers}
@@ -405,7 +412,12 @@ export default function ChatMessage({
             <SmilePlus size={17} strokeWidth={1.8} />
           </button>
         )}
-        {!own && group && (
+        {channelPost && (
+          <div className="message-author channel-author">
+            {channelName || author}
+          </div>
+        )}
+        {!own && group && !channelPost && (
           <div
             className={
               "message-author " +
@@ -491,7 +503,9 @@ export default function ChatMessage({
             {richText && !m.encrypted ? <RichText text={text} /> : text}
           </div>
         )}
-        <div className={`message-meta ${rx.length ? "has-reactions" : ""}`}>
+        <div
+          className={`message-meta ${rx.length ? "has-reactions" : ""} ${channelPost ? "channel-meta" : ""}`}
+        >
           {rx.length > 0 && (
             <div className="reactions" data-tg-swipe-ignore="">
               {rx.map(([emoji, ids]) => {
@@ -516,12 +530,30 @@ export default function ChatMessage({
           )}
           <span className="message-time">
             {m.encrypted && <LockKeyhole size={10} />}{" "}
-            {m.edited && "изменено · "}
+            {channelPost && m.authorSignature && (
+              <span className="post-signature">{m.authorSignature}</span>
+            )}
+            {m.edited &&
+              (channelPost ? (
+                <span className="post-edited">изменено</span>
+              ) : (
+                "изменено · "
+              ))}
+            {channelPost && (
+              <span
+                className="post-views"
+                aria-label={`Просмотры: ${m.views || 0}`}
+                title="Просмотры"
+              >
+                <Eye size={13} aria-hidden="true" />
+                {formatViews(m.views || 0)}
+              </span>
+            )}
             {time(m.createdAt)}
             {own &&
               (m.pending ? (
                 <Clock3 size={13} />
-              ) : read ? (
+              ) : channelPost ? null : read ? (
                 <CheckCheck size={16} />
               ) : (
                 <Check size={15} />

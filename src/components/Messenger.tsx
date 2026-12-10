@@ -80,6 +80,7 @@ import {
   preview,
   time,
   dayLabel,
+  subscriberLabel,
   type Snapshot,
   type Person,
   type Chat,
@@ -156,6 +157,7 @@ type RichFormat =
   | "quote"
   | "bullet"
   | "ordered";
+type AuthorSignatureMode = "none" | "name" | "handle";
 type InstallPrompt = Event & {
   prompt: () => Promise<void>;
   userChoice: Promise<{ outcome: string }>;
@@ -259,6 +261,9 @@ export default function Messenger({
     [richPreview, setRichPreview] = useState(false),
     [toast, setToast] = useState(""),
     [draft, setDraft] = useState(""),
+    [authorSignatureMode, setAuthorSignatureMode] =
+      useState<AuthorSignatureMode>("none"),
+    [postEditorOpen, setPostEditorOpen] = useState(false),
     [sending, setSending] = useState(false),
     [attachment, setAttachment] = useState<Attachment | null>(null),
     [link, setLink] = useState<{
@@ -310,6 +315,9 @@ export default function Messenger({
     avatarPress = useRef(0),
     avatarPressTimer = useRef<number | null>(null),
     richSelection = useRef<{ start: number; end: number } | null>(null),
+    postRichSelection = useRef<{ start: number; end: number } | null>(null),
+    postEditorRef = useRef<HTMLTextAreaElement>(null),
+    viewedChannelPosts = useRef(new Set<string>()),
     nearBottom = useRef(true),
     dataRef = useRef(data),
     flushing = useRef(false),
@@ -322,7 +330,7 @@ export default function Messenger({
   const mobileViewport = useTGMobileViewport();
   const mobileSettings = settings.open;
   const activeTab = mobileSettings ? "settings" : section === "saved" ? "chats" : section;
-  const overlayOpen = Boolean(modal || person || callTarget || forward || photo || confirm || deleteTarget);
+  const overlayOpen = Boolean(modal || person || callTarget || forward || photo || confirm || deleteTarget || postEditorOpen);
   const closeSettings = useCallback(() => {
     // Reset the settings subpage when leaving, while keeping its next visit ready.
     setSettings((current) => current.open ? { open: false, session: current.session + 1 } : current);
@@ -377,6 +385,41 @@ export default function Messenger({
   useEffect(() => {
     dataRef.current = data;
   }, [data]);
+  // The ordinary composer grows with its text in every chat kind (direct,
+  // group, secret and saved). Channel posts use the full-screen editor
+  // instead, but the inline field still honours saved drafts and edits.
+  function resizeComposer(element: HTMLTextAreaElement | null = inputRef.current) {
+    if (!element) return;
+    element.style.height = "auto";
+    const max = Math.max(
+      120,
+      Math.min(360, Math.floor(window.innerHeight * 0.42)),
+    );
+    element.style.height = Math.min(element.scrollHeight, max) + "px";
+  }
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => resizeComposer());
+    return () => cancelAnimationFrame(frame);
+  }, [draft, recording]);
+  useEffect(() => {
+    const onResize = () => resizeComposer();
+    window.addEventListener("resize", onResize);
+    window.addEventListener("orientationchange", onResize);
+    return () => {
+      window.removeEventListener("resize", onResize);
+      window.removeEventListener("orientationchange", onResize);
+    };
+  }, []);
+  useEffect(() => {
+    if (!postEditorOpen) return;
+    const frame = requestAnimationFrame(() => {
+      const el = postEditorRef.current;
+      if (!el) return;
+      el.focus();
+      el.setSelectionRange(el.value.length, el.value.length);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [postEditorOpen]);
   useEffect(() => {
     if (!callTarget) return;
     document.documentElement.dataset.tractCall = "1";
@@ -714,6 +757,7 @@ export default function Messenger({
         setMenu(false);
         setEmojiOpen(false);
         setChatSearch(null);
+        setPostEditorOpen(false);
       }
     };
     void sync().catch(() => setConnected(false));
@@ -899,6 +943,71 @@ export default function Messenger({
           .toLowerCase()
           .includes(chatSearch.toLowerCase())),
   );
+  // A channel view counts once, when the post itself becomes visible in
+  // the thread — not merely because the channel was opened. The server
+  // deduplicates by user, and the local set prevents repeat calls.
+  useEffect(() => {
+    if (!ready || activeChatKind !== "channel" || !activeChatId) return;
+    dataRef.current.messages
+      .filter((m) => m.chatId === activeChatId && m.viewed)
+      .forEach((m) => viewedChannelPosts.current.add(m.id));
+    const root = threadRef.current;
+    const inRoot = root
+      ? Array.from(
+          root.querySelectorAll<HTMLElement>(
+            '[data-channel-post="1"][data-message-id]',
+          ),
+        )
+      : [];
+    const nodes = inRoot.length
+      ? inRoot
+      : Array.from(
+          document.querySelectorAll<HTMLElement>(
+            '[data-channel-post="1"][data-message-id]',
+          ),
+        ).filter((el) => el.dataset.messageId && el.offsetParent !== null);
+    if (!nodes.length) return;
+    const mark = (ids: string[]) => {
+      const fresh = ids.filter(
+        (id) => id && !viewedChannelPosts.current.has(id),
+      );
+      if (!fresh.length) return;
+      fresh.forEach((id) => viewedChannelPosts.current.add(id));
+      void api("mark-views", { ids: fresh })
+        .then(() => {
+          setData((d) => ({
+            ...d,
+            messages: d.messages.map((m) => {
+              if (!fresh.includes(m.id)) return m;
+              if (m.viewed || m.senderId === d.me.id) return { ...m, viewed: true };
+              return {
+                ...m,
+                viewed: true,
+                views: Math.max(1, (m.views || 1) + 1),
+              };
+            }),
+          }));
+        })
+        .catch(() => {
+          fresh.forEach((id) => viewedChannelPosts.current.delete(id));
+        });
+    };
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const ids = entries
+          .filter((entry) => entry.isIntersecting)
+          .map(
+            (entry) =>
+              (entry.target as HTMLElement).dataset.messageId || "",
+          )
+          .filter(Boolean);
+        if (ids.length) mark(ids);
+      },
+      { root: inRoot.length ? root : null, threshold: [0, 0.25] },
+    );
+    nodes.forEach((node) => observer.observe(node));
+    return () => observer.disconnect();
+  }, [ready, activeChatId, activeChatKind, allMessages, chatSearch, mobileChat]);
   useEffect(() => {
     const element = threadRef.current;
     if (!element || !nearBottom.current) return;
@@ -914,6 +1023,8 @@ export default function Messenger({
       );
       setAttachment(null);
       setLink(null);
+      setAuthorSignatureMode("none");
+      setPostEditorOpen(false);
       setMenu(false);
       setEmojiOpen(false);
       setRichPreview(false);
@@ -1399,8 +1510,25 @@ export default function Messenger({
   // plain textarea; toolbar buttons wrap/unwrap the current selection (or
   // prefix the touched lines) using the safe markup dialect from
   // src/lib/rich-text.ts, then restore a useful selection.
+  const richFormats = [
+    ["bold", Bold, "Жирный"],
+    ["italic", Italic, "Курсив"],
+    ["underline", Underline, "Подчёркнутый"],
+    ["strike", Strikethrough, "Зачёркнутый"],
+    ["spoiler", EyeOff, "Скрытый текст"],
+    ["code", Code, "Код"],
+    ["codeBlock", SquareCode, "Блок кода"],
+    ["link", Link, "Ссылка"],
+    ["heading1", Heading1, "Крупный заголовок"],
+    ["heading2", Heading2, "Заголовок"],
+    ["quote", Quote, "Цитата"],
+    ["bullet", List, "Маркированный список"],
+    ["ordered", ListOrdered, "Нумерованный список"],
+  ] as const;
   const applyRichFormat = (format: RichFormat) => {
-    const ta = inputRef.current;
+    const usePostEditor =
+      postEditorOpen && Boolean(postEditorRef.current);
+    const ta = usePostEditor ? postEditorRef.current : inputRef.current;
     if (!ta) return;
     const value = draft;
     const liveStart = ta.selectionStart ?? value.length,
@@ -1408,7 +1536,9 @@ export default function Messenger({
     // Mobile browsers may collapse the textarea selection when a toolbar
     // button is tapped; fall back to the last selection reported by the
     // textarea itself. A deliberate caret collapse updates that record too.
-    const stored = richSelection.current;
+    const stored = usePostEditor
+      ? postRichSelection.current
+      : richSelection.current;
     const useStored =
       stored !== null &&
       liveStart === liveEnd &&
@@ -1422,6 +1552,10 @@ export default function Messenger({
       selEnd = end;
     const finish = () => {
       setDraft(next);
+      (usePostEditor ? postRichSelection : richSelection).current = {
+        start: selStart,
+        end: selEnd,
+      };
       requestAnimationFrame(() => {
         ta.focus();
         ta.setSelectionRange(selStart, selEnd);
@@ -1582,16 +1716,17 @@ export default function Messenger({
     }
     finish();
   };
-  async function send(voice?: Attachment) {
-    if (!chat || sending || !ready) return;
+  async function send(voice?: Attachment): Promise<boolean> {
+    if (!chat || sending || !ready) return false;
     const a = voice || attachment,
       original = draft.trim();
-    if (!original && !a) return;
+    if (!original && !a) return false;
     setEmojiOpen(false);
     setRichPreview(false);
     setSending(true);
     let id = "",
-      optimistic = false;
+      optimistic = false,
+      succeeded = false;
     const oldLink = link;
     let payload: Record<string, unknown> = {};
     try {
@@ -1657,7 +1792,7 @@ export default function Messenger({
             text: cipher,
           }).catch(() => notify("Изменение не доставлено"));
           notify("Сообщение изменено");
-          return;
+          return true;
         }
         const secretId = crypto.randomUUID(),
           secretAt = new Date().toISOString(),
@@ -1696,7 +1831,7 @@ export default function Messenger({
           messageId: secretId,
           text: cipher,
         }).catch(() => notify("Сообщение не доставлено — попробуйте ещё раз"));
-        return;
+        return true;
       }
       let effectiveChatId = chat.id;
       if (isDraftChatId(chat.id)) {
@@ -1711,14 +1846,30 @@ export default function Messenger({
       }
       let text = voice ? "" : original;
       if (oldLink?.kind === "edit") {
-        await act("edit-message", { id: oldLink.m.id, text });
+        await act("edit-message", {
+          id: oldLink.m.id,
+          text,
+          ...(chat.kind === "channel"
+            ? { authorSignatureMode }
+            : {}),
+        });
         setLink(null);
         setDraft("");
         notify("Сообщение изменено");
-        return;
+        return true;
       }
       id = crypto.randomUUID();
       const createdAt = new Date().toISOString();
+      const signatureLabel =
+        chat.kind === "channel"
+          ? authorSignatureMode === "handle"
+            ? data.me.handle
+              ? "@" + data.me.handle
+              : data.me.name
+            : authorSignatureMode === "name"
+              ? data.me.name
+              : null
+          : null;
       payload = {
         id,
         chatId: effectiveChatId,
@@ -1728,6 +1879,7 @@ export default function Messenger({
         fileName: a?.fileName || null,
         duration: a?.duration || 0,
         replyTo: oldLink?.m.id || null,
+        ...(chat.kind === "channel" ? { authorSignatureMode } : {}),
         createdAt,
       };
       const m: Message = {
@@ -1742,6 +1894,9 @@ export default function Messenger({
         replyTo: oldLink?.m.id || null,
         encrypted: false,
         edited: false,
+        views: chat.kind === "channel" ? 1 : undefined,
+        viewed: chat.kind === "channel" ? true : undefined,
+        authorSignature: signatureLabel,
         reactions: {},
         createdAt,
         pending: true,
@@ -1760,9 +1915,10 @@ export default function Messenger({
           JSON.stringify([...readQueue(data.me.id), payload]),
         );
         notify("Сообщение будет отправлено при подключении");
-        return;
+        return true;
       }
       await api("send", payload);
+      succeeded = true;
       setData((d) => ({
         ...d,
         messages: d.messages.map((m) =>
@@ -1785,8 +1941,9 @@ export default function Messenger({
       setSending(false);
       if (connected && !pending.current)
         void sync().catch(() => setConnected(false));
-      inputRef.current?.focus();
+      (postEditorOpen ? postEditorRef.current : inputRef.current)?.focus();
     }
+    return succeeded;
   }
   async function record() {
     if (!chat || !ready) return;
@@ -1898,7 +2055,7 @@ export default function Messenger({
         media: await toData(blob),
         fileName: isPhoto ? photo.name : file.name,
       });
-      inputRef.current?.focus();
+      (postEditorOpen ? postEditorRef.current : inputRef.current)?.focus();
     } catch (e) {
       notify((e as Error).message);
     }
@@ -1913,13 +2070,29 @@ export default function Messenger({
     notice: notify,
     reply: (m, text) => {
       setLink({ kind: "reply", m, text });
-      inputRef.current?.focus();
+      if (chat?.kind === "channel" && chat.owner === data.me.id) {
+        setPostEditorOpen(true);
+      } else {
+        inputRef.current?.focus();
+      }
     },
     edit: (m, text) => {
       richSelection.current = null;
+      postRichSelection.current = null;
       setLink({ kind: "edit", m, text });
       setDraft(text);
-      inputRef.current?.focus();
+      if (chat?.kind === "channel" && chat.owner === data.me.id) {
+        setAuthorSignatureMode(
+          !m.authorSignature
+            ? "none"
+            : data.me.handle && m.authorSignature === "@" + data.me.handle
+              ? "handle"
+              : "name",
+        );
+        setPostEditorOpen(true);
+      } else {
+        inputRef.current?.focus();
+      }
     },
     remove: (m) => {
       if (m.local) {
@@ -2084,7 +2257,7 @@ export default function Messenger({
     chat?.kind === "group"
       ? `${chat.memberIds.length} участников`
       : chat?.kind === "channel"
-        ? `${chat.memberIds.length} подписчиков`
+        ? subscriberLabel(chat.subscriberCount ?? chat.memberIds.length)
         : chat?.kind === "saved"
           ? "Личное облако"
           : chat?.kind === "secret"
@@ -2092,6 +2265,14 @@ export default function Messenger({
             : peer?.online
               ? "в сети"
               : "был(а) недавно";
+  const editorSignatureLabel =
+    authorSignatureMode === "handle"
+      ? data.me.handle
+        ? "@" + data.me.handle
+        : data.me.name
+      : authorSignatureMode === "name"
+        ? data.me.name
+        : null;
   if (passcodeLocked) {
     // Приложение заблокировано кодом: ничего кроме экрана ввода кода не показываем.
     return (
@@ -2522,7 +2703,9 @@ export default function Messenger({
                                 : undefined)
                             }
                             meId={data.me.id}
-                            group={chat.kind === "group" || chat.kind === "channel"}
+                            group={chat.kind === "group"}
+                            channelPost={chat.kind === "channel"}
+                            channelName={chat.name}
                             peerKey={peer?.publicKey || null}
                             reply={
                               m.replyTo
@@ -2695,77 +2878,6 @@ export default function Messenger({
                   </div>
                 ) : (
                   <>
-                {chat.kind === "channel" &&
-                  chat.owner === data.me.id &&
-                  !recording && (
-                    <>
-                      {richPreview && (
-                        <div
-                          className="rich-preview"
-                          aria-label="Предпросмотр публикации"
-                        >
-                          <RichText
-                            text={
-                              draft.trim() ? draft : "Предпросмотр публикации"
-                            }
-                          />
-                        </div>
-                      )}
-                      <div
-                        className="rich-toolbar"
-                        role="toolbar"
-                        aria-label="Форматирование публикации"
-                      >
-                        {(
-                          [
-                            ["bold", Bold, "Жирный"],
-                            ["italic", Italic, "Курсив"],
-                            ["underline", Underline, "Подчёркнутый"],
-                            ["strike", Strikethrough, "Зачёркнутый"],
-                            ["spoiler", EyeOff, "Скрытый текст"],
-                            ["code", Code, "Код"],
-                            ["codeBlock", SquareCode, "Блок кода"],
-                            ["link", Link, "Ссылка"],
-                            ["heading1", Heading1, "Крупный заголовок"],
-                            ["heading2", Heading2, "Заголовок"],
-                            ["quote", Quote, "Цитата"],
-                            ["bullet", List, "Маркированный список"],
-                            ["ordered", ListOrdered, "Нумерованный список"],
-                          ] as const
-                        ).map(([format, Icon, label]) => (
-                          <button
-                            key={format}
-                            type="button"
-                            title={label}
-                            aria-label={label}
-                            onMouseDown={(event) =>
-                              event.preventDefault()
-                            }
-                            onClick={() => applyRichFormat(format)}
-                          >
-                            <Icon size={17} />
-                          </button>
-                        ))}
-                        <span
-                          className="rich-toolbar-separator"
-                          aria-hidden="true"
-                        />
-                        <button
-                          type="button"
-                          title="Предпросмотр"
-                          aria-label="Показать предпросмотр публикации"
-                          aria-pressed={richPreview}
-                          onMouseDown={(event) => event.preventDefault()}
-                          onClick={() => {
-                            setRichPreview((value) => !value);
-                            inputRef.current?.focus();
-                          }}
-                        >
-                          {richPreview ? <EyeOff size={17} /> : <Eye size={17} />}
-                        </button>
-                      </div>
-                    </>
-                  )}
                 <form
                   className={"composer " + (recording ? "is-recording" : "")}
                   onSubmit={(e) => {
@@ -2814,7 +2926,24 @@ export default function Messenger({
                         className="attach-button"
                         size={21}
                       />
-                      <div className="composer-field">
+                      {chat.kind === "channel" &&
+                      chat.owner === data.me.id ? (
+                        <button
+                          type="button"
+                          className="composer-field channel-compose-field"
+                          aria-label="Открыть редактор публикации"
+                          onClick={() => setPostEditorOpen(true)}
+                        >
+                          <span className="channel-compose-text">
+                            {draft.trim()
+                              ? stripRichText(draft).split("\n")[0] ||
+                                "Редактирование публикации"
+                              : "Публикация в канале…"}
+                          </span>
+                          <Pencil size={17} aria-hidden="true" />
+                        </button>
+                      ) : (
+                        <div className="composer-field">
                       <textarea
                         rows={1}
                         ref={inputRef}
@@ -2830,6 +2959,7 @@ export default function Messenger({
                         aria-label="Написать сообщение"
                         onChange={(e) => {
                           setDraft(e.target.value);
+                          resizeComposer(e.currentTarget);
                           if (
                             ready &&
                             connected &&
@@ -2944,8 +3074,11 @@ export default function Messenger({
                           </>
                         )}
                       </div>
-                      </div>
-                      {draft.trim() || attachment ? (
+                        </div>
+                      )}
+                      {!(chat.kind === "channel" &&
+                        chat.owner === data.me.id) &&
+                        (draft.trim() || attachment ? (
                         <button
                           className="send-button"
                           type="submit"
@@ -2969,7 +3102,7 @@ export default function Messenger({
                         >
                           <Mic size={20} />
                         </button>
-                      )}
+                      ))}
                     </>
                   )}
                 </form>
@@ -3014,6 +3147,251 @@ export default function Messenger({
         )}
       </section>
       </TGNavigationStack>
+      {postEditorOpen &&
+        chat?.kind === "channel" &&
+        chat.owner === data.me.id && (
+          <div
+            className="post-editor"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Текст публикации"
+          >
+            <header className="post-editor-head">
+              <button
+                type="button"
+                className="post-editor-close"
+                aria-label="Закрыть редактор"
+                onClick={() => {
+                  setPostEditorOpen(false);
+                  setRichPreview(false);
+                }}
+              >
+                <X size={20} />
+              </button>
+              <div className="post-editor-title">
+                <h2>Текст</h2>
+                <small>{chat.name}</small>
+              </div>
+              <button
+                type="button"
+                className="post-editor-preview-toggle"
+                aria-label="Показать предпросмотр публикации"
+                aria-pressed={richPreview}
+                title="Предпросмотр"
+                onClick={() => setRichPreview((value) => !value)}
+              >
+                {richPreview ? <EyeOff size={19} /> : <Eye size={19} />}
+              </button>
+            </header>
+            {(link || attachment) && (
+              <div className="post-editor-context">
+                {attachment ? (
+                  <>
+                    {attachment.type === "photo" ? (
+                      <img src={attachment.media} alt="Вложение" />
+                    ) : (
+                      <FileText size={20} />
+                    )}
+                    <span>
+                      <strong>Вложение</strong>
+                      <small>{attachment.fileName || "Файл"}</small>
+                    </span>
+                    <button
+                      type="button"
+                      aria-label="Убрать вложение"
+                      onClick={() => setAttachment(null)}
+                    >
+                      <X size={16} />
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    {link?.kind === "edit" ? (
+                      <Pencil size={18} />
+                    ) : (
+                      <Reply size={18} />
+                    )}
+                    <span>
+                      <strong>
+                        {link?.kind === "edit" ? "Редактирование" : "Ответ"}
+                      </strong>
+                      <small>
+                        {stripRichText(link?.text || "") || "Сообщение"}
+                      </small>
+                    </span>
+                    <button
+                      type="button"
+                      aria-label="Отменить"
+                      onClick={() => {
+                        if (link?.kind === "edit") setDraft("");
+                        setLink(null);
+                      }}
+                    >
+                      <X size={16} />
+                    </button>
+                  </>
+                )}
+              </div>
+            )}
+            {richPreview ? (
+              <div className="post-editor-preview-pane">
+                <div className="bubble rich channel-post post-editor-preview-bubble">
+                  <div className="message-author channel-author">
+                    {chat.name}
+                  </div>
+                  <div className="message-text">
+                    <RichText
+                      text={draft.trim() ? draft : "Предпросмотр публикации"}
+                    />
+                  </div>
+                  <div className="message-meta channel-meta">
+                    <span className="message-time">
+                      {editorSignatureLabel && (
+                        <span className="post-signature">
+                          {editorSignatureLabel}
+                        </span>
+                      )}
+                      {link?.kind === "edit" && (
+                        <span className="post-edited">изменено</span>
+                      )}
+                      <span className="post-views">
+                        <Eye size={13} aria-hidden="true" />1
+                      </span>
+                      {time(new Date().toISOString())}
+                    </span>
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <textarea
+                ref={postEditorRef}
+                className="post-editor-text"
+                placeholder="Ваш текст…"
+                aria-label="Текст публикации"
+                value={draft}
+                maxLength={10000}
+                onChange={(e) => setDraft(e.target.value)}
+                onSelect={(e) => {
+                  postRichSelection.current = {
+                    start: e.currentTarget.selectionStart ?? 0,
+                    end: e.currentTarget.selectionEnd ?? 0,
+                  };
+                }}
+                onPaste={(e) => {
+                  const file = e.clipboardData.files[0];
+                  if (file) {
+                    e.preventDefault();
+                    void fileSelected(file);
+                  }
+                }}
+                onKeyDown={(e) => {
+                  if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+                    e.preventDefault();
+                    void (async () => {
+                      if (await send()) setPostEditorOpen(false);
+                    })();
+                    return;
+                  }
+                  if (e.metaKey || e.ctrlKey) {
+                    const shortcuts: Record<string, RichFormat> = {
+                      b: "bold",
+                      i: "italic",
+                      u: "underline",
+                      k: "link",
+                    };
+                    const format = shortcuts[e.key.toLowerCase()];
+                    if (format) {
+                      e.preventDefault();
+                      applyRichFormat(format);
+                    }
+                  }
+                }}
+              />
+            )}
+            <div className="post-editor-signature">
+              <div className="post-editor-signature-copy">
+                <span>Подпись автора</span>
+                <small>
+                  {editorSignatureLabel ||
+                    "Сверху всегда название канала"}
+                </small>
+              </div>
+              <div
+                className="segmented-tabs wrap"
+                role="group"
+                aria-label="Подпись автора"
+              >
+                {(
+                  [
+                    ["none", "Нет"],
+                    ["name", "Имя"],
+                    ["handle", "@ID"],
+                  ] as const
+                ).map(([mode, label]) => (
+                  <button
+                    type="button"
+                    key={mode}
+                    className={authorSignatureMode === mode ? "selected" : ""}
+                    aria-pressed={authorSignatureMode === mode}
+                    onClick={() => setAuthorSignatureMode(mode)}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              <small className="post-editor-count">
+                {draft.length}/10000
+              </small>
+            </div>
+            <footer className="post-editor-tools">
+              <button
+                type="button"
+                className="post-editor-attach"
+                aria-label="Прикрепить файл"
+                title="Прикрепить файл"
+                onClick={() => uploadRef.current?.click()}
+              >
+                <Paperclip size={20} />
+              </button>
+              <div
+                className="rich-toolbar post-editor-toolbar"
+                role="toolbar"
+                aria-label="Форматирование публикации"
+              >
+                {richFormats.map(([format, Icon, label]) => (
+                  <button
+                    type="button"
+                    key={format}
+                    title={label}
+                    aria-label={label}
+                    onMouseDown={(event) => event.preventDefault()}
+                    onClick={() => applyRichFormat(format)}
+                  >
+                    <Icon size={17} />
+                  </button>
+                ))}
+              </div>
+              <button
+                type="button"
+                className="post-editor-send"
+                aria-label="Опубликовать"
+                title="Опубликовать · Ctrl+Enter"
+                disabled={(!draft.trim() && !attachment) || sending || !ready}
+                onClick={() =>
+                  void (async () => {
+                    if (await send()) setPostEditorOpen(false);
+                  })()
+                }
+              >
+                {sending ? (
+                  <LoaderCircle size={19} className="spin" />
+                ) : (
+                  <Send size={19} />
+                )}
+              </button>
+            </footer>
+          </div>
+        )}
       {modal === "new" || (modal === "edit-chat" && chat) ? (
         <ChatForm
           data={data}

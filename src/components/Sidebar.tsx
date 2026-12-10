@@ -313,7 +313,7 @@ export function Sidebar({
         .find((x) => x?.id !== data.me.id),
       sender = m ? persons.get(m.senderId) : null;
     const outgoing = m?.senderId === data.me.id;
-    const pre = outgoing
+    const pre = outgoing && c.kind !== "channel"
       ? "Вы: "
       : c.kind === "group" && sender
         ? sender.name.split(" ")[0] + ": "
@@ -346,7 +346,7 @@ export function Sidebar({
               {c.kind === "secret" && <LockKeyhole size={12} />} {c.name}
             </strong>
             <span className="row-time">
-              {outgoing && c.kind !== "saved" && (
+              {outgoing && c.kind !== "saved" && c.kind !== "channel" && (
                 <CheckCheck size={14} className="row-checks" />
               )}
               {stamp}

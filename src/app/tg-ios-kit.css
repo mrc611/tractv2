@@ -1335,6 +1335,7 @@ html[data-tract-theme="light"] .tg-new-chat-dialog { background: #f2f2f7; color:
     max-width: none;
     margin: 0;
     min-height: 46px;
+    align-items: flex-end;
     gap: 7px;
     padding: 0;
     background: transparent;
@@ -1350,7 +1351,7 @@ html[data-tract-theme="light"] .tg-new-chat-dialog { background: #f2f2f7; color:
     flex: 1;
     min-width: 0;
     display: flex;
-    align-items: center;
+    align-items: flex-end;
     min-height: 46px;
     padding: 0 5px 0 12px;
     background: color-mix(in srgb, #ffffff 13%, transparent);
@@ -1368,7 +1369,8 @@ html[data-tract-theme="light"] .tg-new-chat-dialog { background: #f2f2f7; color:
     border: 0;
     padding: 11px 2px;
     height: 46px;
-    max-height: 110px;
+    max-height: min(360px, 42vh);
+    overflow-y: auto;
     font-size: 17px;
     line-height: 1.3;
   }
@@ -2063,4 +2065,104 @@ html[data-tract-theme="light"] .tg-edit-toggle.active { background: #e5e5ea; }
     width: 100% !important;
     min-width: 0;
   }
+}
+
+/* Channel posts — final word (this sheet is imported last).
+   A channel post is a wide left-aligned card for every viewer, author
+   included: the heading is always the channel name, and the optional
+   author signature lives in the footer next to views and time. */
+.message-row.channel-post-row {
+  justify-content: flex-start;
+}
+.message-row.channel-post-row .bubble.channel-post,
+.message-row.channel-post-row.outgoing .bubble.channel-post {
+  width: min(680px, 100%);
+  max-width: calc(100% - 6px);
+  padding: 13px 15px 11px;
+  border: 0;
+  border-radius: 18px 18px 18px 8px;
+  background: #182533;
+  box-shadow: 0 1px 2px #00000038;
+}
+html[data-tract-theme="light"] .message-row.channel-post-row .bubble.channel-post,
+html[data-tract-theme="light"]
+  .message-row.channel-post-row.outgoing
+  .bubble.channel-post {
+  background: #ffffff;
+  box-shadow: 0 1px 3px #1c27331f;
+}
+.message-row.channel-post-row .bubble.channel-post .channel-author,
+.message-row.channel-post-row.outgoing .bubble.channel-post .channel-author {
+  margin: 0 0 8px;
+  color: var(--accent);
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1.25;
+}
+html[data-tract-theme="light"]
+  .message-row.channel-post-row
+  .bubble.channel-post
+  .channel-author {
+  color: #0a6cff;
+}
+.message-row.channel-post-row .bubble.channel-post .message-text {
+  font-size: 16px;
+  line-height: 1.52;
+}
+.message-row.channel-post-row .bubble.channel-post.text > .message-meta.channel-meta,
+.message-row.channel-post-row
+  .bubble.channel-post.text
+  > .message-meta.channel-meta:not(.has-reactions) {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin: 10px 0 0;
+  transform: none;
+  vertical-align: baseline;
+}
+.message-row.channel-post-row
+  .bubble.channel-post
+  .message-meta.channel-meta.has-reactions {
+  justify-content: space-between;
+}
+.message-row.channel-post-row .bubble.channel-post .message-meta .message-time,
+.message-row.channel-post-row.outgoing
+  .bubble.channel-post
+  .message-meta
+  .message-time {
+  gap: 7px;
+  color: #8fa3b7;
+  font-size: 12.5px;
+  line-height: 1.2;
+}
+html[data-tract-theme="light"]
+  .message-row.channel-post-row
+  .bubble.channel-post
+  .message-meta
+  .message-time {
+  color: #73737a;
+}
+.message-row.channel-post-row .bubble.channel-post .post-signature {
+  color: #a9c2da;
+  font-weight: 650;
+}
+html[data-tract-theme="light"]
+  .message-row.channel-post-row
+  .bubble.channel-post
+  .post-signature {
+  color: #3d4c5c;
+}
+.message-row.channel-post-row .bubble.channel-post .post-views {
+  color: inherit;
+}
+.message-row.channel-post-row .bubble.channel-post .rich-text a {
+  color: #7db8ff;
+}
+html[data-tract-theme="light"]
+  .message-row.channel-post-row
+  .bubble.channel-post
+  .rich-text
+  a {
+  color: #0a6cff;
 }

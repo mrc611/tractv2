@@ -1372,7 +1372,8 @@ html[data-tract-theme="light"] .photo-content.photo-missing::after {
   line-height: 1.5;
   font-size: 13px;
   height: 35px;
-  max-height: 84px;
+  max-height: min(360px, 42vh);
+  overflow-y: auto;
   scrollbar-width: none;
 }
 .composer .attach-button {
@@ -8058,5 +8059,428 @@ html[data-tract-call="1"] .id-login-promo {
   color: var(--text);
   font-size: 15px;
   line-height: 1.48;
+}
+
+/* Telegram-style channel posts: the channel name is always the heading;
+   the optional signature at the bottom names the individual author. */
+.bubble.channel-post {
+  width: min(680px, calc(100% - 10px));
+  max-width: min(92%, 680px);
+  padding: 12px 14px 10px;
+  border-radius: 18px 18px 18px 8px;
+}
+.message-row.outgoing .bubble.channel-post {
+  border-radius: 18px 18px 8px 18px;
+}
+.bubble.channel-post .channel-author {
+  margin: 0 0 7px;
+  color: var(--accent);
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1.25;
+  letter-spacing: -0.01em;
+}
+.outgoing .bubble.channel-post .channel-author {
+  color: #bfe0ff;
+}
+.bubble.channel-post .message-text {
+  font-size: 16px;
+  line-height: 1.55;
+}
+.bubble.channel-post .message-meta.channel-meta,
+.tg-thread-content .bubble.channel-post.text > .message-meta.channel-meta {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin: 9px 0 0;
+  transform: none;
+  vertical-align: baseline;
+}
+.bubble.channel-post .message-meta.channel-meta.has-reactions {
+  justify-content: space-between;
+}
+.message-meta.channel-meta .message-time {
+  gap: 7px;
+  font-size: 12.5px;
+  line-height: 1.2;
+}
+.post-signature {
+  max-width: 220px;
+  overflow: hidden;
+  color: var(--muted);
+  font-weight: 650;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.post-edited {
+  color: var(--muted);
+  font-weight: 500;
+}
+.post-views {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+.outgoing .post-signature,
+.outgoing .post-edited,
+.outgoing .post-views {
+  color: #cfe4f8;
+}
+/* The composer field is a flex row on every viewport so the textarea
+   owns the available width and grows vertically with its content
+   (the inline height is driven from Messenger's resizeComposer). */
+.composer-field {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  align-items: flex-end;
+}
+.composer-field textarea {
+  flex: 1;
+  min-width: 0;
+}
+.composer {
+  align-items: flex-end;
+}
+.channel-compose-field {
+  width: 100%;
+  cursor: text;
+  text-align: left;
+}
+.channel-compose-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 15px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Full-screen channel post editor (Telegram's “Текст” sheet). */
+.post-editor {
+  position: fixed;
+  top: 0;
+  right: 0;
+  left: 0;
+  height: var(--app-height, 100dvh);
+  z-index: 120;
+  display: flex;
+  flex-direction: column;
+  padding: calc(var(--sat, 0px) + 10px) 14px
+    calc(env(safe-area-inset-bottom) + 12px);
+  background: var(--ink);
+  color: var(--text);
+  animation: post-editor-in 0.24s var(--ease-out, cubic-bezier(0.22, 1, 0.36, 1))
+    both;
+}
+@keyframes post-editor-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.995);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.post-editor-head {
+  display: grid;
+  grid-template-columns: 44px 1fr 44px;
+  align-items: center;
+  min-height: 52px;
+}
+.post-editor-close,
+.post-editor-preview-toggle,
+.post-editor-attach,
+.post-editor-send {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  background: var(--surface);
+  color: var(--text);
+  cursor: pointer;
+  transition:
+    transform 0.12s var(--ease-out, cubic-bezier(0.22, 1, 0.36, 1)),
+    background-color 0.15s var(--ease-out, cubic-bezier(0.22, 1, 0.36, 1)),
+    opacity 0.15s ease;
+}
+.post-editor-close:active,
+.post-editor-preview-toggle:active,
+.post-editor-attach:active,
+.post-editor-send:active {
+  transform: scale(0.96);
+}
+.post-editor-preview-toggle {
+  justify-self: end;
+  color: var(--muted);
+}
+.post-editor-preview-toggle[aria-pressed="true"] {
+  background: var(--accent-wash);
+  color: var(--accent);
+}
+.post-editor-title {
+  text-align: center;
+}
+.post-editor-title h2 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+.post-editor-title small {
+  color: var(--muted);
+  font-size: 12px;
+}
+.post-editor-context {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: min(820px, 100%);
+  margin: 8px auto 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface);
+}
+.post-editor-context > img {
+  width: 38px;
+  height: 38px;
+  border-radius: 9px;
+  object-fit: cover;
+}
+.post-editor-context > span {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  flex-direction: column;
+  gap: 2px;
+}
+.post-editor-context strong {
+  font-size: 13px;
+}
+.post-editor-context small {
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.post-editor-context > button {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  flex: none;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+.post-editor-text {
+  flex: 1;
+  width: min(820px, 100%);
+  min-height: 0;
+  margin: 0 auto;
+  padding: 22px 4px 16px;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font-size: 18px;
+  line-height: 1.55;
+  outline: none;
+  resize: none;
+}
+.post-editor-text::placeholder {
+  color: var(--muted);
+}
+.post-editor-preview-pane {
+  display: flex;
+  flex: 1;
+  align-items: flex-start;
+  justify-content: center;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 22px 0;
+}
+.post-editor-preview-bubble {
+  margin: 0;
+}
+.post-editor-signature {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: min(820px, 100%);
+  margin: 0 auto;
+  padding: 12px 0;
+  border-top: 1px solid var(--border);
+}
+.post-editor-signature-copy {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 2px;
+}
+.post-editor-signature-copy > span {
+  font-size: 13px;
+  font-weight: 650;
+}
+.post-editor-signature-copy > small {
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.post-editor-signature .segmented-tabs {
+  flex: none;
+  margin-left: auto;
+}
+.post-editor-count {
+  flex: none;
+  color: var(--muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.post-editor-tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: min(820px, 100%);
+  margin: 0 auto;
+}
+.post-editor-toolbar {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  padding: 2px 1px 4px;
+}
+.post-editor-toolbar button {
+  width: 40px;
+  height: 40px;
+}
+.post-editor-send {
+  border-color: transparent;
+  background: var(--accent);
+  color: #fff;
+}
+.post-editor-send:disabled {
+  cursor: default;
+  opacity: 0.45;
+}
+.post-editor-send:disabled:active {
+  transform: none;
+}
+html[data-keyboard="open"] .post-editor {
+  top: var(--app-top, 0px);
+  height: var(--app-height, 100dvh);
+  padding-bottom: 10px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .post-editor {
+    animation: none;
+  }
+  .post-editor-close,
+  .post-editor-preview-toggle,
+  .post-editor-attach,
+  .post-editor-send {
+    transition: none;
+  }
+}
+@media (max-width: 760px) {
+  .post-editor {
+    padding-inline: 12px;
+  }
+  .post-editor-signature {
+    flex-wrap: wrap;
+  }
+  .post-editor-signature .segmented-tabs {
+    margin-left: 0;
+  }
+  .post-editor-text {
+    font-size: 17px;
+  }
+}
+
+/* Channel profile: no cover — avatar, name, audience, description. */
+.channel-profile {
+  gap: 9px;
+  padding-top: 4px;
+}
+.channel-profile h3 {
+  font-size: 24px;
+}
+.channel-profile > span:last-child {
+  font-size: 13px;
+}
+.channel-about-card,
+.channel-privacy-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 11px;
+  margin: 2px 0 16px;
+  padding: 13px 14px;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--surface);
+}
+.channel-about-card > svg,
+.channel-privacy-note > svg {
+  flex: none;
+  margin-top: 1px;
+  color: var(--accent);
+}
+.channel-about-card p,
+.channel-privacy-note p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.5;
+}
+.channel-subscribers-open {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  width: 100%;
+  margin-bottom: 16px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--surface);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  transition:
+    transform 0.12s var(--ease-out, cubic-bezier(0.22, 1, 0.36, 1)),
+    background-color 0.15s var(--ease-out, cubic-bezier(0.22, 1, 0.36, 1));
+}
+.channel-subscribers-open:active {
+  transform: scale(0.985);
+}
+.channel-subscribers-open > svg:first-child {
+  flex: none;
+  color: var(--accent);
+}
+.channel-subscribers-open > span {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  flex-direction: column;
+  gap: 2px;
+}
+.channel-subscribers-open small {
+  color: var(--muted);
+  font-size: 11px;
+}
+.channel-subscribers .people-list {
+  margin-top: 4px;
 }
 
