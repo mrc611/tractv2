@@ -287,6 +287,29 @@ export const rateLimits = pgTable("tract_rate_limits", {
   count: integer("count").notNull().default(1),
   starts: timestamp("starts", { withTimezone: true }).notNull().defaultNow(),
 });
+// Audit trail for the superuser (@611) security overview: failed logins,
+// recovery attempts, invite abuse, rate-limit hits and forbidden admin
+// actions. IPs are stored only as a short hash (same posture as the digested
+// rate-limit keys) so repeat offenders can be correlated without keeping raw
+// addresses. user_id deliberately has no FK: the trail must survive account
+// deletion. Rows older than 30 days are pruned during snapshot sweeps.
+export const securityEvents = pgTable(
+  "tract_security_events",
+  {
+    id: text("id").primaryKey(),
+    kind: text("kind").notNull(),
+    userId: text("user_id"),
+    ipHash: text("ip_hash"),
+    detail: text("detail"),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [
+    index("tract_security_events_created").on(t.createdAt),
+    index("tract_security_events_kind").on(t.kind),
+  ],
+);
 
 export const pushSubscriptions = pgTable("tract_push_subscriptions", {
   endpoint: text("endpoint").primaryKey(),

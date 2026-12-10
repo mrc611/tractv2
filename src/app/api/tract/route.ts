@@ -22,6 +22,7 @@ import {
   invites,
   loginHandoffs,
   recoveryCodes,
+  securityEvents,
 } from "@/db/schema";
 import { TRACT_CHANNEL_ID } from "@/lib/channels";
 import {
@@ -33,6 +34,8 @@ import {
   sql,
   lte,
   isNull,
+  desc,
+  gte,
 } from "drizzle-orm";
 import {
   ApiError,
@@ -43,7 +46,9 @@ import {
   fail,
   hashPassword,
   hashPasscode,
+  isSuperuser,
   limit,
+  logSecurity,
   logout,
   messageAccess,
   phone,
@@ -273,8 +278,11 @@ async function handlePost(
             )
             .limit(1)
         : [];
-      if (!p || !checkPassword(b.password, p.password || DUMMY_PASSWORD_HASH))
+      if (!p || !checkPassword(b.password, p.password || DUMMY_PASSWORD_HASH)) {
+        void logSecurity("login_failed", p?.id ?? null, ip, login || null);
         throw new ApiError("Неверный логин или пароль", 401);
+      }
+      void logSecurity("login_ok", p.id, ip, login || null);
       await logout(cookiePolicy);
       await session(p.id, cookiePolicy);
       return json({ ok: true });
@@ -294,8 +302,10 @@ async function handlePost(
           !invite ||
           invite.usedAt ||
           invite.expiresAt.getTime() <= Date.now()
-        )
+        ) {
+          void logSecurity("invite_failed", null, ip, "bad-or-used-invite");
           fail("Приглашение недействительно или уже использовано", 403);
+        }
       }
       // Accounts are created by an administrator; a public sign-up form does
       // not exist. An invite link is the only self-service path.
@@ -385,6 +395,7 @@ async function handlePost(
       });
       await logout(cookiePolicy);
       await session(id, cookiePolicy);
+      void logSecurity("register_ok", id, ip, handle);
       return json({ ok: true });
     }
     if (action === "recovery-redeem") {
@@ -426,7 +437,10 @@ async function handlePost(
           ),
         )
         .limit(1);
-      if (!row) throw new ApiError("Код восстановления недействителен", 401);
+      if (!row) {
+        void logSecurity("recovery_failed", p.id, ip, login || null);
+        throw new ApiError("Код восстановления недействителен", 401);
+      }
       await db.transaction(async (tx) => {
         // Claim the code atomically so two concurrent redeems cannot both win.
         const [claimed] = await tx
@@ -443,6 +457,7 @@ async function handlePost(
           .where(eq(users.id, p.id));
         await tx.delete(sessions).where(eq(sessions.userId, p.id));
       });
+      void logSecurity("recovery_ok", p.id, ip, login || null);
       return json({ ok: true });
     }
     if (!u) throw new ApiError("Сессия завершена. Войдите ещё раз.", 401);
@@ -451,7 +466,18 @@ async function handlePost(
     info.workspace = me.workspace;
     info.action = action;
     const allowAdmin = () => {
-      if (me.role !== "admin") fail("Нужны права администратора", 403);
+      if (me.role !== "admin") {
+        void logSecurity("admin_forbidden", uid, ip, action);
+        fail("Нужны права администратора", 403);
+      }
+    };
+    // Only the reserved @611 superuser manages accounts. Delegated
+    // administrators may view the user list and mint invites, nothing else.
+    const allowSuperuser = () => {
+      if (!isSuperuser(me)) {
+        void logSecurity("admin_forbidden", uid, ip, action);
+        fail("Только суперюзер @611 может выполнять это действие", 403);
+      }
     };
     const getChat = () => access(uid, b.chatId);
     const originUrl =
@@ -655,6 +681,10 @@ async function handlePost(
           .trim()
           .replace(/^@+/, "")
           .toLowerCase();
+        // The reserved @611 superuser identity must never be renamed or
+        // cleared — it is the root of the workspace role model.
+        if (me.handle === "611" && handle !== "611")
+          fail("ID @611 нельзя изменить", 403);
         if (handle && !/^[a-z0-9_]{3,32}$/.test(handle))
           fail("ID: 3–32 символа, латиница, цифры и подчёркивание");
         if (handle) {
@@ -822,10 +852,14 @@ async function handlePost(
       )
         fail("Неверный тип секретного события");
       if (!/^[0-9a-f-]{36}$/.test(chatId)) fail("Неверный секретный чат");
-      if (kind === "message" && !ENVELOPE_RE.test(text))
+      if (kind === "message" && !ENVELOPE_RE.test(text)) {
+        void logSecurity("secret_bad_envelope", uid, ip, kind);
         fail("Секретное сообщение должно быть зашифровано");
-      if (kind === "edit" && !ENVELOPE_RE.test(text))
+      }
+      if (kind === "edit" && !ENVELOPE_RE.test(text)) {
+        void logSecurity("secret_bad_envelope", uid, ip, kind);
         fail("Секретное сообщение должно быть зашифровано");
+      }
       if ((kind === "edit" || kind === "delete") && !messageId)
         fail("Не указано сообщение");
       const [target] = await db
@@ -1548,7 +1582,7 @@ async function handlePost(
       return json({ ok: true });
     }
     if (action === "admin-create") {
-      allowAdmin();
+      allowSuperuser();
       const id = randomUUID(),
         name = value(b.name, 60, 2),
         handleRaw =
@@ -1608,7 +1642,7 @@ async function handlePost(
       return json({ id });
     }
     if (action === "admin-edit" || action === "admin-delete") {
-      allowAdmin();
+      allowSuperuser();
       const id = value(b.id, 160);
       const [p] = await db
         .select()
@@ -1647,6 +1681,207 @@ async function handlePost(
           .where(eq(users.id, id));
       }
       return json({ ok: true });
+    }
+    if (action === "security-overview") {
+      // Observer console for the @611 superuser only: live counts, active
+      // calls and the security audit trail. Delegated administrators and
+      // regular users never reach this data.
+      allowSuperuser();
+      const now = Date.now(),
+        since24 = new Date(now - 86400000),
+        since7 = new Date(now - 7 * 86400000);
+      const [wsUsers, activeCalls, calls24, recentEvents, events7, chatRows] =
+        await Promise.all([
+          db
+            .select({
+              id: users.id,
+              name: users.name,
+              handle: users.handle,
+              role: users.role,
+              lastSeen: users.lastSeen,
+            })
+            .from(users)
+            .where(eq(users.workspace, me.workspace)),
+          db
+            .select()
+            .from(calls)
+            .where(
+              or(eq(calls.status, "ringing"), eq(calls.status, "connected")),
+            )
+            .orderBy(desc(calls.createdAt))
+            .limit(50),
+          db.select().from(calls).where(gte(calls.createdAt, since24)),
+          db
+            .select()
+            .from(securityEvents)
+            .orderBy(desc(securityEvents.createdAt))
+            .limit(50),
+          db
+            .select()
+            .from(securityEvents)
+            .where(gte(securityEvents.createdAt, since7)),
+          db.select({ kind: chats.kind }).from(chats),
+        ]);
+      const byId = new Map(wsUsers.map((u) => [u.id, u]));
+      const personLabel = (id: string | null) => {
+        if (!id) return null;
+        const u = byId.get(id);
+        return u ? (u.handle ? "@" + u.handle : u.name) : null;
+      };
+      const countKind = (kind: string, rows = events7) =>
+        rows.filter((e) => e.kind === kind).length;
+      const countKind24 = (kind: string) =>
+        events7.filter(
+          (e) => e.kind === kind && e.createdAt.getTime() >= since24.getTime(),
+        ).length;
+      const distinctIps = (kind: string) =>
+        new Set(
+          events7
+            .filter(
+              (e) =>
+                e.kind === kind &&
+                e.createdAt.getTime() >= since24.getTime() &&
+                e.ipHash,
+            )
+            .map((e) => e.ipHash),
+        ).size;
+      // Envelope-format census over stored (non-secret) messages: 611.2 is
+      // the current forward-secret format, 611.1 only remains decryptable
+      // for legacy rows. Secret-chat bodies never reach this table.
+      const [[env2], [env1]] = await Promise.all([
+        db
+          .select({ n: sql<number>`count(*)::int` })
+          .from(messages)
+          .where(sql`${messages.text} like '611.2.%'`),
+        db
+          .select({ n: sql<number>`count(*)::int` })
+          .from(messages)
+          .where(sql`${messages.text} like '611.1.%'`),
+      ]);
+      const failedCalls24 = calls24.filter((c) =>
+        ["missed", "cancelled", "declined"].includes(c.status),
+      ).length;
+      const anomalies: { level: string; title: string; detail: string }[] =
+        [];
+      const pushAnomaly = (
+        level: "warn" | "alert",
+        title: string,
+        detail: string,
+      ) => anomalies.push({ level, title, detail });
+      const failedLogins = countKind24("login_failed");
+      if (failedLogins >= 20)
+        pushAnomaly(
+          "alert",
+          "Перебор паролей",
+          `${failedLogins} неудачных входов за 24 часа`,
+        );
+      else if (failedLogins >= 5)
+        pushAnomaly(
+          "warn",
+          "Много неудачных входов",
+          `${failedLogins} неудачных входов за 24 часа`,
+        );
+      const loginIps = distinctIps("login_failed");
+      if (loginIps >= 3)
+        pushAnomaly(
+          "warn",
+          "Входы с нескольких адресов",
+          `${loginIps} разных источника неудачных входов за 24 часа`,
+        );
+      const recoveryFailed = countKind24("recovery_failed");
+      if (recoveryFailed >= 3)
+        pushAnomaly(
+          "alert",
+          "Атака на восстановление доступа",
+          `${recoveryFailed} неудачных попыток по кодам восстановления за 24 часа`,
+        );
+      else if (recoveryFailed > 0)
+        pushAnomaly(
+          "warn",
+          "Неудачное восстановление доступа",
+          `${recoveryFailed} неудачных попыток по кодам восстановления за 24 часа`,
+        );
+      const rateLimited = countKind24("rate_limited");
+      if (rateLimited >= 5)
+        pushAnomaly(
+          "warn",
+          "Частые срабатывания лимитов",
+          `${rateLimited} блокировок по лимиту попыток за 24 часа`,
+        );
+      const forbidden = countKind24("admin_forbidden");
+      if (forbidden > 0)
+        pushAnomaly(
+          "warn",
+          "Запрещённые действия",
+          `${forbidden} попыток действий вне прав за 24 часа`,
+        );
+      const badInvites = countKind24("invite_failed");
+      if (badInvites >= 3)
+        pushAnomaly(
+          "warn",
+          "Перебор ссылок-приглашений",
+          `${badInvites} неудачных попыток регистрации по приглашению за 24 часа`,
+        );
+      const badEnvelopes = countKind24("secret_bad_envelope");
+      if (badEnvelopes > 0)
+        pushAnomaly(
+          "warn",
+          "Битые конверты секретных чатов",
+          `${badEnvelopes} пакетов с неверным форматом за 24 часа — возможна подмена на канале`,
+        );
+      if (
+        calls24.length >= 5 &&
+        failedCalls24 / Math.max(1, calls24.length) > 0.5
+      )
+        pushAnomaly(
+          "warn",
+          "Сбои соединений звонков",
+          `${failedCalls24} из ${calls24.length} звонков за 24 часа не дошли до разговора. Сервер видит только косвенный признак: провайдеру доступен лишь зашифрованный трафик, прямой «прослушки» он не даёт, а вмешательство ломает соединение`,
+        );
+      return json({
+        stats: {
+          totalUsers: wsUsers.length,
+          onlineNow: wsUsers.filter(
+            (u) => u.lastSeen.getTime() > now - 180000,
+          ).length,
+          admins: wsUsers.filter((u) => u.role === "admin").length,
+          activeCalls: activeCalls.length,
+          ringingCalls: activeCalls.filter((c) => c.status === "ringing")
+            .length,
+          connectedCalls: activeCalls.filter((c) => c.status === "connected")
+            .length,
+          calls24h: calls24.length,
+          failedCalls24h: failedCalls24,
+          secretChats: chatRows.filter((c) => c.kind === "secret").length,
+          channels: chatRows.filter((c) => c.kind === "channel").length,
+          groups: chatRows.filter((c) => c.kind === "group").length,
+          envelopes611_2: Number(env2?.n || 0),
+          envelopes611_1legacy: Number(env1?.n || 0),
+        },
+        activeCalls: activeCalls.map((c) => ({
+          id: c.id,
+          caller: personLabel(c.caller),
+          callee: personLabel(c.callee),
+          video: c.video,
+          status: c.status,
+          duration: c.duration,
+          createdAt: c.createdAt.toISOString(),
+        })),
+        eventsByKind24h: [...new Set(events7.map((e) => e.kind))]
+          .map((kind) => ({ kind, count: countKind24(kind) }))
+          .filter((x) => x.count > 0)
+          .sort((a, b) => b.count - a.count),
+        events7dTotal: events7.length,
+        recentEvents: recentEvents.map((e) => ({
+          kind: e.kind,
+          user: personLabel(e.userId),
+          ipHash: e.ipHash,
+          detail: e.detail,
+          createdAt: e.createdAt.toISOString(),
+        })),
+        anomalies,
+        generatedAt: new Date(now).toISOString(),
+      });
     }
     throw new ApiError("Действие не найдено", 404);
   } catch (e) {

@@ -1,5 +1,5 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   UserRoundPlus,
   Pencil,
@@ -11,10 +11,62 @@ import {
   LoaderCircle,
   Check,
   Search,
+  PhoneCall,
+  Link2,
+  RotateCw,
+  TriangleAlert,
 } from "lucide-react";
 import type { Snapshot, Person, Action } from "@/lib/types";
 import { Avatar, Dialog, SearchBox, IconButton, FormError, Empty } from "./ui";
-import { PhoneInput } from "./PhoneInput";
+import { withBase } from "@/lib/base";
+
+type SecurityOverview = {
+  stats: {
+    totalUsers: number;
+    onlineNow: number;
+    admins: number;
+    activeCalls: number;
+    ringingCalls: number;
+    connectedCalls: number;
+    calls24h: number;
+    failedCalls24h: number;
+    secretChats: number;
+    channels: number;
+    groups: number;
+    envelopes611_2: number;
+    envelopes611_1legacy: number;
+  };
+  activeCalls: {
+    id: string;
+    caller: string | null;
+    callee: string | null;
+    video: boolean;
+    status: string;
+    duration: number;
+    createdAt: string;
+  }[];
+  eventsByKind24h: { kind: string; count: number }[];
+  recentEvents: {
+    kind: string;
+    user: string | null;
+    ipHash: string | null;
+    detail: string | null;
+    createdAt: string;
+  }[];
+  anomalies: { level: string; title: string; detail: string }[];
+  generatedAt: string;
+};
+const EVENT_LABELS: Record<string, string> = {
+  login_failed: "Неудачный вход",
+  login_ok: "Вход",
+  register_ok: "Регистрация",
+  invite_failed: "Плохое приглашение",
+  recovery_failed: "Восстановление: отказ",
+  recovery_ok: "Восстановление пароля",
+  rate_limited: "Лимит попыток",
+  admin_forbidden: "Действие вне прав",
+  secret_bad_envelope: "Битый конверт секретного чата",
+};
 export function Admin({
   data,
   action,
@@ -30,22 +82,83 @@ export function Admin({
     [selected, setSelected] = useState<Person | null>(null),
     [search, setSearch] = useState(""),
     [name, setName] = useState(""),
-    [phone, setPhone] = useState(""),
+    [handle, setHandle] = useState(""),
     [password, setPassword] = useState(""),
     [role, setRole] = useState("user"),
     [error, setError] = useState(""),
-    [busy, setBusy] = useState(false);
-  const admin = data.me.role === "admin",
+    [busy, setBusy] = useState(false),
+    [inviteUrl, setInviteUrl] = useState(""),
+    [inviteBusy, setInviteBusy] = useState(false),
+    [overview, setOverview] = useState<SecurityOverview | null>(null),
+    [overviewBusy, setOverviewBusy] = useState(false);
+  // @611 is the workspace superuser: full account management plus the
+  // security observer console. Delegated administrators only see the user
+  // list (by ID) and may mint invite links — never edit profiles.
+  const superuser = data.me.handle === "611" && data.me.role === "admin",
+    admin = data.me.role === "admin",
     people = data.people.filter(
       (p) =>
         p.workspaceMember !== false &&
-        p.name.toLowerCase().includes(search.toLowerCase()),
+        (p.name +
+          " " +
+          (p.handle ? "@" + p.handle : "") +
+          " " +
+          p.id)
+          .toLowerCase()
+          .includes(search.toLowerCase()),
     );
+  async function fetchOverview() {
+    const result = await action("security-overview");
+    return result as unknown as SecurityOverview;
+  }
+  async function loadOverview() {
+    if (!superuser) return;
+    setOverviewBusy(true);
+    try {
+      setOverview(await fetchOverview());
+    } catch {
+      /* the list stays usable without the observer console */
+    } finally {
+      setOverviewBusy(false);
+    }
+  }
+  useEffect(() => {
+    if (!superuser || mode !== "list") return;
+    let live = true;
+    void fetchOverview()
+      .then((o) => {
+        if (live) setOverview(o);
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+    // Initial load only; manual refresh goes through loadOverview().
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [superuser, mode]);
+  async function createInvite() {
+    setInviteBusy(true);
+    setError("");
+    try {
+      const result = await action("invite-create");
+      const token = String(result.token || "");
+      if (token)
+        setInviteUrl(
+          window.location.origin +
+            withBase("/?invite=") +
+            encodeURIComponent(token),
+        );
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setInviteBusy(false);
+    }
+  }
   const open = (p: Person | null) => {
+    if (!superuser) return;
     setSelected(p);
     setName(p?.name || "");
-    setPhone(p?.phone || "");
-    setRole(p?.role || "user");
+    setHandle(!p || p.handle === "611" ? "" : p.handle || "");
     setPassword("");
     setError("");
     setMode(p ? "edit" : "add");
@@ -61,7 +174,7 @@ export function Admin({
           : mode === "edit"
             ? "admin-edit"
             : "admin-create",
-        { id: selected?.id, name, phone, password, role },
+        { id: selected?.id, name, handle, password, role },
       );
       notify(
         mode === "delete"
@@ -80,7 +193,7 @@ export function Admin({
   return (
     <Dialog
       title={
-        mode === "list"
+        mode === "list" || !superuser
           ? "Управление"
           : mode === "add"
             ? "Новый пользователь"
@@ -90,10 +203,10 @@ export function Admin({
       }
       kicker="КОНСОЛЬ ПРОСТРАНСТВА"
       onClose={onClose}
-      wide={mode === "list"}
+      wide={mode === "list" || !superuser}
     >
       <div className="dialog-body">
-        {mode === "list" ? (
+        {mode === "list" || !superuser ? (
           <>
             <div className="stat-grid">
               <div>
@@ -112,13 +225,186 @@ export function Admin({
                 <span>Сейчас в сети</span>
               </div>
             </div>
+            {superuser && overview && (
+              <section className="sec-overview">
+                <div className="sec-head">
+                  <strong>
+                    <ShieldCheck size={16} /> Безопасность и наблюдение
+                  </strong>
+                  <button
+                    type="button"
+                    className="secondary-btn"
+                    disabled={overviewBusy}
+                    onClick={() => void loadOverview()}
+                  >
+                    {overviewBusy ? (
+                      <LoaderCircle size={14} className="spin" />
+                    ) : (
+                      <RotateCw size={14} />
+                    )}{" "}
+                    Обновить
+                  </button>
+                </div>
+                <div className="stat-grid">
+                  <div>
+                    <PhoneCall />
+                    <strong>{overview.stats.activeCalls}</strong>
+                    <span>Звонков сейчас</span>
+                  </div>
+                  <div>
+                    <MessagesSquare />
+                    <strong>{overview.stats.calls24h}</strong>
+                    <span>Звонков за 24 часа</span>
+                  </div>
+                  <div>
+                    <ShieldCheck />
+                    <strong>{overview.stats.secretChats}</strong>
+                    <span>Секретных чатов</span>
+                  </div>
+                </div>
+                {overview.activeCalls.length > 0 && (
+                  <div className="sec-list">
+                    {overview.activeCalls.map((c) => (
+                      <div className="sec-row" key={c.id}>
+                        <PhoneCall size={14} />
+                        <span>
+                          {c.caller || "?"} → {c.callee || "?"}
+                        </span>
+                        <small>
+                          {c.video ? "видео" : "аудио"} ·{" "}
+                          {c.status === "ringing" ? "звонит" : "разговор"} · с{" "}
+                          {new Date(c.createdAt).toLocaleTimeString("ru-RU", {
+                            hour: "2-digit",
+                            minute: "2-digit",
+                          })}
+                        </small>
+                      </div>
+                    ))}
+                  </div>
+                )}
+                <strong className="sec-sub">Аномалии за 24 часа</strong>
+                {overview.anomalies.length ? (
+                  overview.anomalies.map((a) => (
+                    <div
+                      className={
+                        "info-note" + (a.level === "alert" ? " warning" : "")
+                      }
+                      key={a.title}
+                    >
+                      <TriangleAlert />
+                      <p>
+                        <strong>{a.title}.</strong> {a.detail}
+                      </p>
+                    </div>
+                  ))
+                ) : (
+                  <p className="privacy-caption">
+                    <ShieldCheck size={14} /> Аномалий не выявлено: входы,
+                    восстановления и лимиты в обычном фоне.
+                  </p>
+                )}
+                <strong className="sec-sub">События безопасности (24 часа)</strong>
+                <div className="sec-chips">
+                  {overview.eventsByKind24h.length ? (
+                    overview.eventsByKind24h.map((e) => (
+                      <span className="sec-chip" key={e.kind}>
+                        {EVENT_LABELS[e.kind] || e.kind}: {e.count}
+                      </span>
+                    ))
+                  ) : (
+                    <span className="sec-chip">Событий пока нет</span>
+                  )}
+                </div>
+                {overview.recentEvents.length > 0 && (
+                  <div className="sec-list">
+                    {overview.recentEvents.slice(0, 15).map((e, i) => (
+                      <div className="sec-row" key={i}>
+                        <span>
+                          {EVENT_LABELS[e.kind] || e.kind}
+                          {e.user ? " · " + e.user : ""}
+                        </span>
+                        <small>
+                          {new Date(e.createdAt).toLocaleString("ru-RU", {
+                            day: "2-digit",
+                            month: "2-digit",
+                            hour: "2-digit",
+                            minute: "2-digit",
+                          })}
+                          {e.ipHash ? " · IP #" + e.ipHash : ""}
+                          {e.detail ? " · " + e.detail : ""}
+                        </small>
+                      </div>
+                    ))}
+                  </div>
+                )}
+                <p className="privacy-caption">
+                  <ShieldCheck size={14} /> Шифрование: секретные чаты — 611/2
+                  (эфемерный X25519 + AES-256-GCM, forward secrecy); конвертов
+                  611.2: {overview.stats.envelopes611_2}, легаси 611.1 (только
+                  расшифровка): {overview.stats.envelopes611_1legacy}. IP в
+                  журнале хранятся только коротким хешем. Провайдер видит
+                  метаданные соединения и зашифрованный трафик: прямой доступ
+                  к содержанию ему недоступен, а вмешательство ломает
+                  соединение и фиксируется выше как сбой.
+                </p>
+              </section>
+            )}
+            {admin && (
+              <>
+                <div className="admin-toolbar">
+                  <span className="sec-toolbar-label">
+                    <Link2 size={15} />
+                    <span>
+                      Ссылка-приглашение
+                      <small>Одноразовая, действует 7 дней</small>
+                    </span>
+                  </span>
+                  <button
+                    type="button"
+                    className="primary-btn"
+                    disabled={inviteBusy}
+                    onClick={() => void createInvite()}
+                  >
+                    {inviteBusy ? (
+                      <LoaderCircle size={15} className="spin" />
+                    ) : (
+                      "Создать"
+                    )}
+                  </button>
+                </div>
+                {inviteUrl && (
+                  <div className="tg-invite" style={{ padding: "0 0 12px" }}>
+                    <input
+                      readOnly
+                      value={inviteUrl}
+                      onFocus={(e) => e.currentTarget.select()}
+                    />
+                    <button
+                      type="button"
+                      className="secondary-btn"
+                      onClick={async () => {
+                        try {
+                          await navigator.clipboard.writeText(inviteUrl);
+                          notify("Ссылка скопирована");
+                        } catch {
+                          notify("Скопируйте ссылку вручную");
+                        }
+                      }}
+                    >
+                      Копировать
+                    </button>
+                  </div>
+                )}
+                <FormError error={error} />
+              </>
+            )}
             <div className="admin-toolbar">
               <SearchBox
                 value={search}
                 onChange={setSearch}
                 placeholder="Найти пользователя"
               />
-              {admin && (
+              {superuser && (
                 <button className="primary-btn" onClick={() => open(null)}>
                   <UserRoundPlus size={16} />
                   Добавить
@@ -142,7 +428,14 @@ export function Admin({
                     />
                     <div className="row-copy">
                       <strong>{p.name}</strong>
-                      <small>{p.phone || "Номер не указан"}</small>
+                      <small>
+                        {superuser
+                          ? p.phone ||
+                            (p.handle ? "@" + p.handle : "ID не указан")
+                          : p.handle
+                            ? "@" + p.handle
+                            : "ID " + p.id.slice(0, 8)}
+                      </small>
                     </div>
                   </div>
                   <span
@@ -150,10 +443,14 @@ export function Admin({
                       "role-badge " + (p.role === "admin" ? "blue" : "")
                     }
                   >
-                    {p.role === "admin" ? "Админ" : "Участник"}
+                    {p.handle === "611"
+                      ? "Суперюзер"
+                      : p.role === "admin"
+                        ? "Админ"
+                        : "Участник"}
                   </span>
                   <div className="row-actions">
-                    {admin && p.id !== data.me.id ? (
+                    {superuser && p.id !== data.me.id ? (
                       <>
                         <IconButton
                           icon={Pencil}
@@ -188,9 +485,11 @@ export function Admin({
             </div>
             <p className="privacy-caption">
               <ShieldCheck size={14} />{" "}
-              {admin
-                ? "Управление пользователями вашего пространства"
-                : "Режим просмотра. Изменения доступны администратору."}
+              {superuser
+                ? "Суперюзер @611: полный контроль пространства и обзор безопасности"
+                : admin
+                  ? "Администратор: список пользователей по ID и ссылки-приглашения. Профили меняет только суперюзер @611"
+                  : "Режим просмотра. Изменения доступны администратору."}
             </p>
           </>
         ) : (
@@ -224,11 +523,23 @@ export function Admin({
                   />
                 </label>
                 <label className="field">
-                  Номер телефона
-                  <PhoneInput
+                  {mode === "edit" ? "ID (логин)" : "ID (логин) нового пользователя"}
+                  <input
                     required={mode === "add"}
-                    value={phone}
-                    onChange={setPhone}
+                    minLength={mode === "add" ? 3 : undefined}
+                    maxLength={32}
+                    value={handle}
+                    onChange={(e) =>
+                      setHandle(
+                        e.target.value.replace(/^@+/, "").toLowerCase(),
+                      )
+                    }
+                    placeholder={
+                      selected?.handle === "611"
+                        ? "@611 не изменяется"
+                        : "например, alex_2"
+                    }
+                    disabled={selected?.handle === "611"}
                   />
                 </label>
                 <label className="field">

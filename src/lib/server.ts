@@ -9,6 +9,7 @@ import {
   calls,
   contacts,
   rateLimits,
+  securityEvents,
   messageHidden,
 } from "@/db/schema";
 import {
@@ -26,7 +27,7 @@ import {
   isNotNull,
   notExists,
 } from "drizzle-orm";
-import { randomBytes, createHash } from "node:crypto";
+import { randomBytes, randomUUID, createHash } from "node:crypto";
 import { cookies, headers } from "next/headers";
 import { ApiError } from "./server-errors";
 import { checkPassword, hashPassword, hashPasscode } from "./password";
@@ -54,6 +55,32 @@ export function phone(v: unknown) {
 }
 export const digest = (s: string) =>
   createHash("sha256").update(s).digest("hex");
+// The reserved @611 account is the workspace superuser: administrators
+// delegated by @611 may only view the user list and mint invites, while
+// profile edits, deletions and account creation belong to @611 alone.
+export function isSuperuser(u: { handle?: string | null; role: string }) {
+  return u.handle === "611" && u.role === "admin";
+}
+// Fire-and-forget security audit entry. Telemetry must never break the
+// request it describes, so failures are swallowed. IPs are hashed.
+export async function logSecurity(
+  kind: string,
+  userId: string | null,
+  ip: string | null,
+  detail?: string | null,
+) {
+  try {
+    await db.insert(securityEvents).values({
+      id: randomUUID(),
+      kind,
+      userId,
+      ipHash: ip ? digest("ip:" + ip).slice(0, 16) : null,
+      detail: detail ? detail.slice(0, 64) : null,
+    });
+  } catch {
+    /* audit logging is best-effort */
+  }
+}
 export async function currentUser() {
   const token = (await cookies()).get("tract_session")?.value;
   if (!token) return null;
@@ -161,8 +188,13 @@ export async function limit(key: string, max: number) {
       },
     })
     .returning();
-  if (row.count > max)
+  if (row.count > max) {
+    // Record only the first blocked attempt per window to keep the trail
+    // readable; the key prefix identifies the abused endpoint class.
+    if (row.count === max + 1)
+      void logSecurity("rate_limited", null, null, key.split(":")[0]);
     fail("Слишком много попыток. Повторите через 15 минут.", 429);
+  }
 }
 export function publicUser(u: DbUser, showPhone = false): Person {
   return {
@@ -226,6 +258,9 @@ export async function snapshot(u: DbUser): Promise<Snapshot> {
     await db
       .delete(rateLimits)
       .where(lt(rateLimits.starts, new Date(now - 24 * 3600000)));
+    await db
+      .delete(securityEvents)
+      .where(lt(securityEvents.createdAt, new Date(now - 30 * 86400000)));
   }
   // Call history keeps only the minimum: who called whom, when, status and
   // duration. SDP/ICE are cleared when the call ends, and old rows are pruned.
@@ -345,14 +380,12 @@ export async function snapshot(u: DbUser): Promise<Snapshot> {
   // see every user in it. Channel owners also stay visible so subscribers can
   // see who publishes in their channels, even for administrator-owned ones
   // like the official Tract channel.
-  const contactIds = u.role === "admin"
-    ? []
-    : (
-        await db
-          .select({ contactId: contacts.contactId })
-          .from(contacts)
-          .where(eq(contacts.ownerId, u.id))
-      ).map((r) => r.contactId);
+  const contactIds = (
+    await db
+      .select({ contactId: contacts.contactId })
+      .from(contacts)
+      .where(eq(contacts.ownerId, u.id))
+  ).map((r) => r.contactId);
   const channelOwnerIds = new Set(
     mine
       .filter(({ chat }) => chat.kind === "channel")
@@ -388,7 +421,7 @@ export async function snapshot(u: DbUser): Promise<Snapshot> {
       ...publicUser(
         p,
         p.id === u.id ||
-          (u.role === "admin" &&
+          (isSuperuser(u) &&
             p.workspace === u.workspace &&
             !p.preferences.hidePhone),
       ),

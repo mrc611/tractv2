@@ -163,6 +163,8 @@ export function MobileSettings({
     [adminRole, setAdminRole] = useState<"user" | "admin">("user"),
     [adminBusy, setAdminBusy] = useState(false),
     [adminError, setAdminError] = useState(""),
+    // @611 is the superuser: account creation/management belongs to it
+    // alone. Delegated administrators keep invites and the read-only list.
     [currentPassword, setCurrentPassword] = useState(""),
     [newPassword, setNewPassword] = useState(""),
     [repeatPassword, setRepeatPassword] = useState(""),
@@ -174,6 +176,7 @@ export function MobileSettings({
       "checking" | "on" | "off" | "blocked" | "unsupported"
     >("checking");
 
+  const superuser = data.me.handle === "611" && data.me.role === "admin";
   const closeSubpage = useCallback(() => setScreen(null), []);
   const expandProfile = useCallback(() => {
     if (expanded) setFull(true);
@@ -1357,6 +1360,7 @@ export function MobileSettings({
                     </div>
                   )}
                 </TGSectionGroup>
+                {superuser ? (
                 <form className="tg-card tg-form" onSubmit={createUser}>
                   <div className="form-section-heading">
                     Зарегистрировать пользователя
@@ -1425,6 +1429,17 @@ export function MobileSettings({
                   </button>
                   <FormError error={adminError} />
                 </form>
+                ) : (
+                  <div className="info-note">
+                    <ShieldCheck />
+                    <p>
+                      Администратор может создавать ссылки-приглашения и
+                      смотреть список пользователей по ID. Создание аккаунтов
+                      и редактирование профилей доступно только суперюзеру{" "}
+                      <strong>@611</strong>.
+                    </p>
+                  </div>
+                )}
                 <TGSectionGroup>
                   <button className="tg-row" onClick={onAdmin}>
                     <span className="tg-icon grey">
@@ -1432,7 +1447,11 @@ export function MobileSettings({
                     </span>
                     <span className="tg-row-copy">
                       Все пользователи
-                      <small>Редактирование и удаление</small>
+                      <small>
+                        {superuser
+                          ? "Редактирование и удаление"
+                          : "Список по ID"}
+                      </small>
                     </span>
                     <ChevronRight size={17} className="tg-chevron" />
                   </button>

@@ -214,8 +214,19 @@ export function Sidebar({
   const { contactGroups, contactLetters } = useMemo(() => {
     const contactGroups = new Map<string, Person[]>();
     if (mode === "contacts") {
+      // The contacts tab is the explicit contact list only — never the whole
+      // directory. Administrators receive every workspace user in
+      // data.people for the admin panel, but that must not turn every new
+      // registration into a "contact". A person becomes a contact only via
+      // «Добавить в контакты», a started direct chat, or a secret invite.
       const people = data.people
-        .filter((p) => p.id !== data.me.id && p.name.toLowerCase().includes(q))
+        .filter(
+          (p) =>
+            p.id !== data.me.id &&
+            data.contactIds.includes(p.id) &&
+            (p.name.toLowerCase().includes(q) ||
+              (p.handle || "").toLowerCase().includes(q.replace(/^@/, ""))),
+        )
         .sort((a, b) => a.name.localeCompare(b.name, "ru"));
       for (const person of people) {
         const first = person.name.trim().charAt(0).toUpperCase();
@@ -227,7 +238,7 @@ export function Sidebar({
     }
     const contactLetters = [...contactGroups.keys()].sort((a, b) => a.localeCompare(b, "ru"));
     return { contactGroups, contactLetters };
-  }, [data.people, data.me.id, mode, q]);
+  }, [data.people, data.me.id, data.contactIds, mode, q]);
   const listRef = useRef<HTMLDivElement>(null);
   const filtered = useMemo(() => {
     if (mode !== "chats") return [];
@@ -582,8 +593,12 @@ export function Sidebar({
           />
         ) : (
           <div className="contacts-total">
-            {data.people.filter((p) => p.id !== data.me.id).length} контактов в
-            Tract
+            {
+              data.people.filter(
+                (p) => p.id !== data.me.id && data.contactIds.includes(p.id),
+              ).length
+            }{" "}
+            контактов
           </div>
         )}
       </TGHeader>
@@ -669,7 +684,7 @@ export function Sidebar({
               <Empty
                 icon={UsersRound}
                 title="Нет контактов"
-                text="Найдите собеседника по @ID или номеру телефона."
+                text="Добавьте человека по его @ID в «Новом чате». Найти по ID можно только того, кто открыл свой ID для поиска в настройках."
               />
             )}
           </div>
