@@ -413,6 +413,7 @@ async function handlePost(
         )
         .limit(1);
       if (!p) throw new ApiError("Пользователь не найден", 404);
+      await limit("recovery-account:" + p.id, 10);
       const codeHash = digest("recovery:" + code);
       const [row] = await db
         .select()
@@ -427,10 +428,15 @@ async function handlePost(
         .limit(1);
       if (!row) throw new ApiError("Код восстановления недействителен", 401);
       await db.transaction(async (tx) => {
-        await tx
+        // Claim the code atomically so two concurrent redeems cannot both win.
+        const [claimed] = await tx
           .update(recoveryCodes)
           .set({ usedAt: new Date() })
-          .where(eq(recoveryCodes.id, row.id));
+          .where(
+            and(eq(recoveryCodes.id, row.id), isNull(recoveryCodes.usedAt)),
+          )
+          .returning({ id: recoveryCodes.id });
+        if (!claimed) fail("Код восстановления недействителен", 401);
         await tx
           .update(users)
           .set({ password: hashPassword(nextPassword) })
