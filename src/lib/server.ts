@@ -342,7 +342,9 @@ export async function snapshot(u: DbUser): Promise<Snapshot> {
   // The directory is the user's explicit contact list plus the people they
   // already share a direct/secret chat with, so deleting a chat no longer
   // drops a contact. Administrators manage the whole workspace and therefore
-  // see every user in it.
+  // see every user in it. Channel owners also stay visible so subscribers can
+  // see who publishes in their channels, even for administrator-owned ones
+  // like the official Tract channel.
   const contactIds = u.role === "admin"
     ? []
     : (
@@ -351,6 +353,11 @@ export async function snapshot(u: DbUser): Promise<Snapshot> {
           .from(contacts)
           .where(eq(contacts.ownerId, u.id))
       ).map((r) => r.contactId);
+  const channelOwnerIds = new Set(
+    mine
+      .filter(({ chat }) => chat.kind === "channel")
+      .map(({ chat }) => chat.owner),
+  );
   const people = (
     u.role === "admin"
       ? await db
@@ -365,6 +372,7 @@ export async function snapshot(u: DbUser): Promise<Snapshot> {
               u.id,
               ...directPeerIds,
               ...contactIds,
+              ...channelOwnerIds,
             ]),
           )
   )
@@ -373,7 +381,8 @@ export async function snapshot(u: DbUser): Promise<Snapshot> {
         p.id === u.id ||
         u.role === "admin" ||
         p.role !== "admin" ||
-        directPeerIds.has(p.id),
+        directPeerIds.has(p.id) ||
+        channelOwnerIds.has(p.id),
     )
     .map((p) => ({
       ...publicUser(

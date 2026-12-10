@@ -59,6 +59,7 @@ import {
   Headphones,
   UserPlus,
   UserX,
+  Megaphone,
 } from "lucide-react";
 import {
   api,
@@ -1188,6 +1189,19 @@ export default function Messenger({
       notify((e as Error).message);
     }
   };
+  const leaveChannel = async (chatId: string) => {
+    try {
+      await act("channel-leave", { chatId });
+      const next =
+        data.chats.find((c) => c.id !== chatId && c.kind !== "saved")?.id ||
+        data.chats.find((c) => c.id !== chatId)?.id;
+      if (next) selectChat(next);
+      else setMobileChat(false);
+      notify("Вы покинули канал");
+    } catch (e) {
+      notify((e as Error).message);
+    }
+  };
   const startCall = (video: boolean) => {
     if (!chat) return;
     if (chat.kind === "group") {
@@ -1672,13 +1686,15 @@ export default function Messenger({
   const status =
     chat?.kind === "group"
       ? `${chat.memberIds.length} участников`
-      : chat?.kind === "saved"
-        ? "Личное облако"
-        : chat?.kind === "secret"
-          ? "Секретный чат"
-          : peer?.online
-            ? "в сети"
-            : "был(а) недавно";
+      : chat?.kind === "channel"
+        ? `${chat.memberIds.length} подписчиков`
+        : chat?.kind === "saved"
+          ? "Личное облако"
+          : chat?.kind === "secret"
+            ? "Секретный чат"
+            : peer?.online
+              ? "в сети"
+              : "был(а) недавно";
   if (passcodeLocked) {
     // Приложение заблокировано кодом: ничего кроме экрана ввода кода не показываем.
     return (
@@ -1728,6 +1744,7 @@ export default function Messenger({
             onDeleteChat={(chatId) => void doAct("chat-delete", { chatId })}
             onMuteChat={(chatId) => void doAct("chat-mute", { chatId })}
             onMarkUnread={(chatId) => void doAct("chat-unread", { chatId })}
+            onRemoveContact={(p) => void toggleContact(p)}
             onReadAll={() => {
               data.chats
                 .filter((c) => c.unread > 0)
@@ -1800,7 +1817,7 @@ export default function Messenger({
                 </span>
               </button>
               <div className="conversation-tools">
-                {chat.kind !== "saved" && (
+                {chat.kind !== "saved" && chat.kind !== "channel" && (
                   <>
                     <IconButton
                       icon={Phone}
@@ -1903,23 +1920,30 @@ export default function Messenger({
                             Показать закреплённое
                           </button>
                         )}
-                        {chat.kind === "group" && chat.owner === data.me.id && (
-                          <button
-                            onClick={() => {
-                              setMenu(false);
-                              setModal("edit-chat");
-                            }}
-                          >
-                            <Pencil />
-                            Редактировать группу
-                          </button>
-                        )}
+                        {(chat.kind === "group" || chat.kind === "channel") &&
+                          chat.owner === data.me.id && (
+                            <button
+                              onClick={() => {
+                                setMenu(false);
+                                setModal("edit-chat");
+                              }}
+                            >
+                              <Pencil />
+                              {chat.kind === "channel"
+                                ? "Редактировать канал"
+                                : "Редактировать группу"}
+                            </button>
+                          )}
                         {chat.kind !== "saved" && (
                           <button className="danger" onClick={deleteChat}>
                             <Trash2 />
                             {chat.owner === data.me.id
-                              ? "Удалить чат"
-                              : "Покинуть чат"}
+                              ? chat.kind === "channel"
+                                ? "Удалить канал"
+                                : "Удалить чат"
+                              : chat.kind === "channel"
+                                ? "Покинуть канал"
+                                : "Покинуть чат"}
                           </button>
                         )}
                       </div>
@@ -2084,7 +2108,7 @@ export default function Messenger({
                             }
                             person={persons.get(m.senderId)}
                             meId={data.me.id}
-                            group={chat.kind === "group"}
+                            group={chat.kind === "group" || chat.kind === "channel"}
                             peerKey={peer?.publicKey || null}
                             reply={
                               m.replyTo
@@ -2099,6 +2123,7 @@ export default function Messenger({
                             }
                             read={
                               chat.kind === "saved" ||
+                              chat.kind === "channel" ||
                               !chat.readAt ||
                               new Date(m.createdAt).getTime() <=
                                 new Date(chat.readAt).getTime()
@@ -2121,7 +2146,9 @@ export default function Messenger({
                             ? LockKeyhole
                             : chat.kind === "saved"
                               ? Bookmark
-                              : MessageCircle
+                              : chat.kind === "channel"
+                                ? Megaphone
+                                : MessageCircle
                       }
                       title={
                         chatSearch
@@ -2130,7 +2157,9 @@ export default function Messenger({
                             ? "Секретный чат"
                             : chat.kind === "saved"
                               ? "Ваше избранное"
-                              : "Начните разговор"
+                              : chat.kind === "channel"
+                                ? "Публикации канала"
+                                : "Начните разговор"
                       }
                       text={
                         chatSearch
@@ -2139,7 +2168,9 @@ export default function Messenger({
                             ? "Переписка шифруется на устройствах. Только вы и ваш собеседник можете прочитать сообщения."
                             : chat.kind === "saved"
                               ? "Сохраняйте важные сообщения, файлы и идеи в одном месте."
-                              : "Отправьте первое сообщение — здесь начнётся ваша история."
+                              : chat.kind === "channel"
+                                ? "Здесь публикуются сообщения канала. Писать может только его создатель."
+                                : "Отправьте первое сообщение — здесь начнётся ваша история."
                       }
                     />
                   )}
@@ -2226,6 +2257,22 @@ export default function Messenger({
                     />
                   </div>
                 )}
+                {chat.kind === "channel" && chat.owner !== data.me.id ? (
+                  <div className="channel-bar">
+                    <span className="channel-bar-text">
+                      <Megaphone size={16} />
+                      Вы подписаны на этот канал
+                    </span>
+                    <button
+                      type="button"
+                      className="channel-bar-leave"
+                      onClick={() => void leaveChannel(chat.id)}
+                    >
+                      Покинуть канал
+                    </button>
+                  </div>
+                ) : (
+                  <>
                 <form
                   className={"composer " + (recording ? "is-recording" : "")}
                   onSubmit={(e) => {
@@ -2417,11 +2464,13 @@ export default function Messenger({
                     ) : (
                       <>
                         <CircleDot />{" "}
-                        {chat.kind === "group"
-                          ? "Групповой чат"
-                          : chat.kind === "saved"
-                            ? "Личная коллекция"
-                            : "Личный чат"}
+                        {chat.kind === "channel"
+                          ? "Канал · публикуются только ваши сообщения"
+                          : chat.kind === "group"
+                            ? "Групповой чат"
+                            : chat.kind === "saved"
+                              ? "Личная коллекция"
+                              : "Личный чат"}
                       </>
                     )}
                   </span>
@@ -2429,6 +2478,8 @@ export default function Messenger({
                     <kbd>Enter</kbd> — отправить
                   </span>
                 </div>
+                  </>
+                )}
               </div>
             </div>
           </>
@@ -2479,6 +2530,10 @@ export default function Messenger({
           onPerson={(p) => {
             setModal(null);
             setPerson(p);
+          }}
+          onLeaveChannel={() => {
+            setModal(null);
+            void leaveChannel(chat.id);
           }}
         />
       )}

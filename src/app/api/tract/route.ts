@@ -14,6 +14,7 @@ import {
   messages,
   calls,
   contacts,
+  channelOptOuts,
   pushSubscriptions,
   sessions,
   mediaDeliveries,
@@ -22,6 +23,7 @@ import {
   loginHandoffs,
   recoveryCodes,
 } from "@/db/schema";
+import { TRACT_CHANNEL_ID } from "@/lib/channels";
 import {
   eq,
   and,
@@ -145,6 +147,9 @@ const MUTATING = new Set([
   "preferences",
   "device-key",
   "create-chat",
+  "create-channel",
+  "channel-join",
+  "channel-leave",
   "add-contact",
   "remove-contact",
   "chat-edit",
@@ -355,6 +360,17 @@ async function handlePost(
           owner: userId,
         });
         await tx.insert(members).values({ chatId: savedId, userId });
+        // Every new account is subscribed to the official Tract channel.
+        const [tractChannel] = await tx
+          .select({ id: chats.id })
+          .from(chats)
+          .where(eq(chats.id, TRACT_CHANNEL_ID))
+          .limit(1);
+        if (tractChannel)
+          await tx
+            .insert(members)
+            .values({ chatId: TRACT_CHANNEL_ID, userId })
+            .onConflictDoNothing();
         if (invite) {
           const [claimed] = await tx
             .update(invites)
@@ -442,7 +458,7 @@ async function handlePost(
         notifyChat(
           c.id,
           uid,
-          c.kind === "group" ? c.name : me.name,
+          c.kind === "group" || c.kind === "channel" ? c.name : me.name,
           c.kind === "secret",
           originUrl,
         ),
@@ -469,6 +485,8 @@ async function handlePost(
     }
     if (action === "typing") {
       const { chat } = await getChat();
+      // Subscribers never type in a channel; keep the read receipts quiet.
+      if (chat.kind === "channel") return json({ ok: true });
       await db
         .update(members)
         .set({ typingAt: new Date() })
@@ -926,6 +944,93 @@ async function handlePost(
       });
       return json({ id });
     }
+    if (action === "create-channel") {
+      await limit("chat-create:" + uid, 60);
+      const name = value(b.name, 70, 2),
+        description = value(b.description ?? "", 350, 0);
+      const ids = [
+        ...new Set(
+          Array.isArray(b.people)
+            ? b.people.filter(
+                (p): p is string => typeof p === "string" && p !== uid,
+              )
+            : [],
+        ),
+      ];
+      if (ids.length > 60) fail("Слишком много подписчиков");
+      const found = ids.length
+        ? await db
+            .select({ id: users.id })
+            .from(users)
+            .where(
+              and(
+                inArray(users.id, ids),
+                eq(users.workspace, me.workspace),
+                ...(me.role === "admin" ? [] : [ne(users.role, "admin")]),
+              ),
+            )
+        : [];
+      if (found.length !== ids.length) fail("Участник не найден");
+      const id = randomUUID();
+      await db.transaction(async (t) => {
+        await t.insert(chats).values({
+          id,
+          name,
+          kind: "channel",
+          avatar: "group:channel",
+          description,
+          owner: uid,
+        });
+        await t
+          .insert(members)
+          .values([
+            { chatId: id, userId: uid },
+            ...ids.map((userId) => ({ chatId: id, userId })),
+          ])
+          .onConflictDoNothing();
+      });
+      return json({ id });
+    }
+    if (action === "channel-leave") {
+      const { chat } = await getChat();
+      if (chat.kind !== "channel") fail("Это не канал", 400);
+      if (chat.owner === uid)
+        fail("Создатель не может покинуть свой канал", 403);
+      await db.transaction(async (t) => {
+        await t
+          .delete(members)
+          .where(and(eq(members.chatId, chat.id), eq(members.userId, uid)));
+        await t
+          .insert(channelOptOuts)
+          .values({ userId: uid, chatId: chat.id })
+          .onConflictDoNothing();
+      });
+      return json({ ok: true });
+    }
+    if (action === "channel-join") {
+      const chatId = value(b.chatId, 60);
+      const [ch] = await db
+        .select({ id: chats.id })
+        .from(chats)
+        .where(and(eq(chats.id, chatId), eq(chats.kind, "channel")))
+        .limit(1);
+      if (!ch) fail("Канал не найден", 404);
+      await db.transaction(async (t) => {
+        await t
+          .delete(channelOptOuts)
+          .where(
+            and(
+              eq(channelOptOuts.userId, uid),
+              eq(channelOptOuts.chatId, chatId),
+            ),
+          );
+        await t
+          .insert(members)
+          .values({ chatId, userId: uid })
+          .onConflictDoNothing();
+      });
+      return json({ ok: true });
+    }
     if (action === "add-contact") {
       await limit("add-contact:" + uid, 240);
       const userId = value(b.userId, 160);
@@ -975,8 +1080,11 @@ async function handlePost(
     if (action === "chat-edit") {
       await limit("chat-edit:" + uid, 120);
       const { chat } = await getChat();
-      if (chat.owner !== uid || chat.kind !== "group")
-        fail("Редактировать группу может её создатель", 403);
+      if (
+        chat.owner !== uid ||
+        (chat.kind !== "group" && chat.kind !== "channel")
+      )
+        fail("Редактировать может создатель", 403);
       const name = value(b.name, 70, 2),
         description = value(b.description ?? "", 350, 0);
       const personIds = Array.isArray(b.people)
@@ -996,7 +1104,7 @@ async function handlePost(
               : {}),
           })
           .where(eq(chats.id, chat.id));
-        if (personIds) {
+        if (personIds && chat.kind === "group") {
           const ids = [...new Set([uid, ...personIds])];
           const found = await t
             .select({ id: users.id })
@@ -1042,9 +1150,17 @@ async function handlePost(
       if (chat.kind === "direct" || chat.owner === uid)
         await db.delete(chats).where(eq(chats.id, chat.id));
       else
-        await db
-          .delete(members)
-          .where(and(eq(members.chatId, chat.id), eq(members.userId, uid)));
+        await db.transaction(async (t) => {
+          await t
+            .delete(members)
+            .where(and(eq(members.chatId, chat.id), eq(members.userId, uid)));
+          // Leaving a channel is remembered so seeding does not re-add it.
+          if (chat.kind === "channel")
+            await t
+              .insert(channelOptOuts)
+              .values({ userId: uid, chatId: chat.id })
+              .onConflictDoNothing();
+        });
       return json({ ok: true });
     }
     if (action === "send") {
@@ -1052,6 +1168,9 @@ async function handlePost(
       const { chat } = await getChat();
       if (chat.kind === "secret")
         fail("Секретные сообщения передаются напрямую между устройствами");
+      // Channels are broadcast-only: subscribers read, the creator posts.
+      if (chat.kind === "channel" && chat.owner !== uid)
+        fail("Только создатель канала может публиковать сообщения", 403);
       const text = value(
           b.text ?? "",
           chat.kind === "secret" ? 20000 : 6000,
@@ -1125,7 +1244,10 @@ async function handlePost(
     if (action === "edit-message" || action === "delete-message") {
       const { message: m, chat } = await getMessage();
       if (action === "delete-message") {
-        // Any chat member may delete a message for everyone.
+        // Any chat member may delete a message for everyone, except in
+        // channels where only the creator moderates publications.
+        if (chat.kind === "channel" && chat.owner !== uid)
+          fail("Только создатель канала управляет его сообщениями", 403);
         await db.delete(messages).where(eq(messages.id, m.id));
         if (chat.pinId === m.id)
           await db
@@ -1183,7 +1305,9 @@ async function handlePost(
             .onConflictDoNothing();
         return json({ ok: true, removed: rows.length });
       }
-      // Any member may remove any message for everyone.
+      // Any member may remove any message for everyone (channels: creator only).
+      if (chat.kind === "channel" && chat.owner !== uid)
+        fail("Только создатель канала управляет его сообщениями", 403);
       await db.delete(messages).where(where);
       if (chat.pinId) {
         const [pin] = await db
@@ -1464,6 +1588,16 @@ async function handlePost(
           owner: id,
         });
         await t.insert(members).values({ userId: id, chatId: saved });
+        const [tractChannel] = await t
+          .select({ id: chats.id })
+          .from(chats)
+          .where(eq(chats.id, TRACT_CHANNEL_ID))
+          .limit(1);
+        if (tractChannel)
+          await t
+            .insert(members)
+            .values({ chatId: TRACT_CHANNEL_ID, userId: id })
+            .onConflictDoNothing();
       });
       return json({ id });
     }

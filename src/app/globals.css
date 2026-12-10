@@ -1326,6 +1326,40 @@ html[data-tract-theme="light"] .photo-content.photo-missing::after {
   max-width: 1240px;
   margin: 0 auto;
 }
+.channel-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 54px;
+  padding: 6px 8px 6px 14px;
+  background: #27313d;
+  border: 1px solid #3b4755;
+  border-radius: 12px;
+  box-shadow: 0 4px 12px #070b112b;
+  max-width: 1240px;
+  margin: 0 auto;
+}
+.channel-bar-text {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: #9fb2c8;
+  font-size: 14px;
+  min-width: 0;
+}
+.channel-bar-leave {
+  flex-shrink: 0;
+  padding: 9px 14px;
+  border-radius: 9px;
+  background: transparent;
+  color: #ff8a80;
+  font-size: 14px;
+  font-weight: 600;
+}
+.channel-bar-leave:active {
+  background: #2a1210;
+}
 .composer:focus-within {
   border-color: #526b87;
 }
@@ -4587,6 +4621,13 @@ html[data-tract-theme="light"] .photo-content.photo-missing::after {
 }
 .tg-profile-actions button:active {
   background: #2c3036;
+}
+.tg-profile-actions button.tg-profile-danger span {
+  color: #ff453a;
+  background: #2a1210;
+}
+.tg-profile-actions button.tg-profile-danger {
+  color: #ff8a80;
 }
 .tg-profile-card {
   background: #23262b;

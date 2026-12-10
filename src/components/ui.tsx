@@ -11,6 +11,7 @@ import {
   AudioLines,
   Boxes,
   Sparkles,
+  Megaphone,
   MessageCircle,
   type LucideIcon,
 } from "lucide-react";
@@ -94,6 +95,8 @@ export function Avatar({
             <AudioLines size={size * 0.56} />
           ) : kind === "saved" ? (
             <Bookmark size={size * 0.5} />
+          ) : kind === "channel" ? (
+            <Megaphone size={size * 0.52} />
           ) : (
             <Sparkles size={size * 0.53} />
           )}

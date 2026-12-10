@@ -166,6 +166,26 @@ export const contacts = pgTable(
     index("tract_contacts_contact").on(t.contactId),
   ],
 );
+// Channels a user explicitly left, so the official Tract channel is not
+// silently re-added on the next startup. Membership itself lives in members.
+export const channelOptOuts = pgTable(
+  "tract_channel_optouts",
+  {
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    chatId: text("chat_id")
+      .notNull()
+      .references(() => chats.id, { onDelete: "cascade" }),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.userId, t.chatId] }),
+    index("tract_channel_optouts_chat").on(t.chatId),
+  ],
+);
 export const messages = pgTable(
   "tract_messages",
   {

@@ -19,6 +19,8 @@ import {
   ChevronRight,
   UserRoundPlus,
   MessageCircle,
+  Megaphone,
+  UserMinus,
   Mountain,
 } from "lucide-react";
 import type { Snapshot, Chat, Person, Action, Message } from "@/lib/types";
@@ -41,7 +43,9 @@ export function ChatForm({
   action: Action;
   initialKind?: Chat["kind"];
 }) {
-  const [kind, setKind] = useState<Chat["kind"]>(edit ? "group" : initialKind),
+  const [kind, setKind] = useState<Chat["kind"]>(
+      edit ? (edit.kind === "channel" ? "channel" : "group") : initialKind,
+    ),
     [name, setName] = useState(edit?.name || ""),
     [description, setDescription] = useState(edit?.description || ""),
     [search, setSearch] = useState(""),
@@ -70,14 +74,21 @@ export function ChatForm({
     setError("");
     setBusy(true);
     try {
-      const r = await action(edit ? "chat-edit" : "create-chat", {
-        chatId: edit?.id,
-        kind,
-        name,
-        description,
-        people: chosen,
-        style,
-      });
+      const r =
+        !edit && kind === "channel"
+          ? await action("create-channel", {
+              name,
+              description,
+              people: chosen,
+            })
+          : await action(edit ? "chat-edit" : "create-chat", {
+              chatId: edit?.id,
+              kind,
+              name,
+              description,
+              people: chosen,
+              style,
+            });
       onDone(edit?.id || String(r.id));
     } catch (e) {
       setError((e as Error).message);
@@ -92,7 +103,9 @@ export function ChatForm({
       const r = await api("lookup", { query: search });
       setExtra((x) => [...x, r.person]);
       setChosen((x) =>
-        kind === "group" ? [...new Set([...x, r.person.id])] : [r.person.id],
+        kind === "group" || kind === "channel"
+          ? [...new Set([...x, r.person.id])]
+          : [r.person.id],
       );
       setSearch("");
     } catch (e) {
@@ -124,7 +137,13 @@ export function ChatForm({
   };
   return (
     <Dialog
-      title={edit ? "Настройки группы" : "Новый чат"}
+      title={
+        edit
+          ? edit.kind === "channel"
+            ? "Настройки канала"
+            : "Настройки группы"
+          : "Новый чат"
+      }
       kicker={edit ? "УПРАВЛЕНИЕ ЧАТОМ" : undefined}
       onClose={onClose}
       className={edit ? "" : "tg-new-chat-dialog"}
@@ -136,6 +155,7 @@ export function ChatForm({
               [
                 ["direct", "Личный", UserRound],
                 ["group", "Группа", UsersRound],
+                ["channel", "Канал", Megaphone],
               ] as const
             ).map(([v, l, Icon]) => (
               <button
@@ -154,7 +174,7 @@ export function ChatForm({
             ))}
           </div>
         )}
-        {kind === "group" && (
+        {(kind === "group" || kind === "channel") && (
           <>
             <div className="group-identity">
               <div className="avatar-options">
@@ -169,20 +189,24 @@ export function ChatForm({
                   </button>
                 ))}
               </div>
-              <span>Значок группы</span>
+              <span>{kind === "channel" ? "Значок канала" : "Значок группы"}</span>
             </div>
             <label className="field">
-              Название группы
+              {kind === "channel" ? "Название канала" : "Название группы"}
               <input
                 value={name}
                 onChange={(e) => setName(e.target.value)}
-                placeholder="Например, Клуб путешествий"
+                placeholder={
+                  kind === "channel"
+                    ? "Например, Новости Tract"
+                    : "Например, Клуб путешествий"
+                }
                 maxLength={70}
                 minLength={2}
                 required
               />
             </label>
-            {edit && (
+            {(edit || kind === "channel") && (
               <label className="field">
                 Описание
                 <textarea
@@ -195,7 +219,11 @@ export function ChatForm({
           </>
         )}
         <div className="form-section-heading">
-          {kind === "group" ? "Участники" : "Собеседник"}
+          {kind === "channel"
+            ? "Первые подписчики"
+            : kind === "group"
+              ? "Участники"
+              : "Собеседник"}
           {chosen.length > 0 && <span>{chosen.length}</span>}
         </div>
         <SearchBox
@@ -213,7 +241,11 @@ export function ChatForm({
                 (kind === "direct" ? " radio-choice" : "")
               }
               key={p.id}
-              aria-pressed={kind === "group" ? chosen.includes(p.id) : undefined}
+              aria-pressed={
+                kind === "group" || kind === "channel"
+                  ? chosen.includes(p.id)
+                  : undefined
+              }
               onClick={() => {
                 if (kind === "direct") {
                   void openDirect(p.id);
@@ -239,7 +271,7 @@ export function ChatForm({
                   {p.online ? "в сети" : p.bio || "Контакт Tract"}
                 </small>
               </span>
-              {kind === "group" && (
+              {(kind === "group" || kind === "channel") && (
                 <span
                   className={
                     "check-circle " + (chosen.includes(p.id) ? "checked" : "")
@@ -271,13 +303,15 @@ export function ChatForm({
           </button>
         )}
         <FormError error={error} />
-        {(kind === "group" || edit) && (
+        {(kind === "group" || kind === "channel" || edit) && (
         <button
           className="primary-btn"
           disabled={
             busy ||
-            !chosen.length ||
-            (kind === "group" && name.trim().length < 2)
+            (!edit && kind === "channel"
+              ? name.trim().length < 2
+              : !chosen.length ||
+                (kind === "group" && name.trim().length < 2))
           }
         >
           {busy ? (
@@ -287,7 +321,9 @@ export function ChatForm({
           )}{" "}
           {edit
             ? "Сохранить изменения"
-            : "Создать группу"}
+            : kind === "channel"
+              ? "Создать канал"
+              : "Создать группу"}
         </button>
         )}
       </form>
@@ -304,6 +340,7 @@ export function ChatInfo({
   onPhoto,
   onPerson,
   onTimer,
+  onLeaveChannel,
 }: {
   onTimer: (seconds: number) => void;
   chat: Chat;
@@ -313,6 +350,7 @@ export function ChatInfo({
   onMute: () => void;
   onPhoto: (m: Message) => void;
   onPerson: (p: Person) => void;
+  onLeaveChannel?: () => void;
 }) {
   const [tab, setTab] = useState("about"),
     [code, setCode] = useState("");
@@ -324,7 +362,11 @@ export function ChatInfo({
   return (
     <Dialog
       title={
-        chat.kind === "group" ? "Информация о группе" : "Информация о чате"
+        chat.kind === "channel"
+          ? "Информация о канале"
+          : chat.kind === "group"
+            ? "Информация о группе"
+            : "Информация о чате"
       }
       kicker="TRAct MESSENGER"
       onClose={onClose}
@@ -334,13 +376,15 @@ export function ChatInfo({
           <Avatar src={chat.avatar} name={chat.name} size={80} />
           <h3>{chat.name}</h3>
           <span>
-            {chat.kind === "group"
-              ? `${members.length} участников`
-              : chat.kind === "secret"
-                ? "Секретный чат"
-                : peer?.online
-                  ? "в сети"
-                  : "Личная переписка"}
+            {chat.kind === "channel"
+              ? `${chat.memberIds.length} подписчиков`
+              : chat.kind === "group"
+                ? `${members.length} участников`
+                : chat.kind === "secret"
+                  ? "Секретный чат"
+                  : peer?.online
+                    ? "в сети"
+                    : "Личная переписка"}
           </span>
         </div>
         <div className="info-actions">
@@ -348,12 +392,21 @@ export function ChatInfo({
             {chat.muted ? <BellOff /> : <Bell />}
             {chat.muted ? "Без звука" : "Со звуком"}
           </button>
-          {chat.owner === data.me.id && chat.kind === "group" && (
-            <button onClick={onEdit}>
-              <Pencil />
-              Изменить
-            </button>
-          )}
+          {chat.owner === data.me.id &&
+            (chat.kind === "group" || chat.kind === "channel") && (
+              <button onClick={onEdit}>
+                <Pencil />
+                Изменить
+              </button>
+            )}
+          {chat.kind === "channel" &&
+            chat.owner !== data.me.id &&
+            onLeaveChannel && (
+              <button className="danger" onClick={onLeaveChannel}>
+                <UserMinus />
+                Покинуть канал
+              </button>
+            )}
         </div>
         <div className="tab-line">
           <button

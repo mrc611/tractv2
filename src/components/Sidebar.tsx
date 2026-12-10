@@ -4,6 +4,7 @@ import {
   MessagesSquare,
   Phone,
   UsersRound,
+  UserMinus,
   Bookmark,
   Settings2,
   Settings,
@@ -133,6 +134,7 @@ export function Sidebar({
   onMuteChat,
   onMarkUnread,
   onReadAll,
+  onRemoveContact,
   connected,
   search,
   setSearch,
@@ -153,6 +155,7 @@ export function Sidebar({
   onMuteChat: (id: string) => void;
   onMarkUnread: (id: string) => void;
   onReadAll: () => void;
+  onRemoveContact?: (p: Person) => void;
   connected: boolean;
   search: string;
   setSearch: (s: string) => void;
@@ -307,7 +310,7 @@ export function Sidebar({
           name={c.name}
           src={c.avatar}
           size={46}
-          online={c.kind !== "group" && p?.online}
+          online={c.kind !== "group" && c.kind !== "channel" && p?.online}
         />
         <span className="chat-row-content">
           <span className="chat-row-head">
@@ -650,7 +653,16 @@ export function Sidebar({
                       </small>
                     </span>
                   </button>
-                )))}
+                ), data.contactIds.includes(p.id) && onRemoveContact
+                  ? [
+                      {
+                        label: "Удалить",
+                        tone: "danger" as const,
+                        icon: <UserMinus size={18} />,
+                        onAction: () => onRemoveContact(p),
+                      },
+                    ]
+                  : undefined))}
               </div>
             ))}
             {!contactLetters.length && (

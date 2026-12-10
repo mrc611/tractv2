@@ -24,7 +24,7 @@ export type Chat = {
   typingIds?: string[];
   id: string;
   name: string;
-  kind: "group" | "direct" | "secret" | "saved";
+  kind: "group" | "direct" | "secret" | "saved" | "channel";
   avatar: string;
   description: string;
   owner: string;

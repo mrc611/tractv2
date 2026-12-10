@@ -165,6 +165,26 @@ export function PersonProfile({
                 </span>
               </div>
             </TGSectionGroup>
+            <TGSectionGroup>
+              <button
+                type="button"
+                className={`tg-row${isContact ? " danger" : ""}`}
+                onClick={onToggleContact}
+              >
+                <span
+                  className={`tg-icon ${isContact ? "red" : "green"}`}
+                >
+                  {isContact ? (
+                    <UserMinus size={17} />
+                  ) : (
+                    <UserPlus size={17} />
+                  )}
+                </span>
+                <span className="tg-row-copy" style={isContact ? { color: "#ff453a" } : undefined}>
+                  {isContact ? "Удалить из контактов" : "Добавить в контакты"}
+                </span>
+              </button>
+            </TGSectionGroup>
             {shared.length > 0 && (
               <>
                 <div className="tg-section-label">
