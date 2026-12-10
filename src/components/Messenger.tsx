@@ -2607,7 +2607,14 @@ export default function Messenger({
               .filter(
                 (p) =>
                   p.id !== data.me.id &&
-                  (modal === "new-call" || chat?.memberIds.includes(p.id)),
+                  // A from-scratch call picker is directory surface:
+                  // contacts only (admins keep the whole workspace).
+                  // Picking a member inside an existing chat may use that
+                  // chat's participants, including group co-members.
+                  (modal === "new-call"
+                    ? data.me.role === "admin" ||
+                      data.contactIds.includes(p.id)
+                    : chat?.memberIds.includes(p.id)),
               )
               .map((p) => (
                 <button

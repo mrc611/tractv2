@@ -374,17 +374,31 @@ export async function snapshot(u: DbUser): Promise<Snapshot> {
           .map((m) => m.userId),
       ),
   );
-  // Visibility rule: a regular user sees another person only after adding
-  // them to contacts. Sharing a group, channel subscription, call history or
-  // a legacy direct chat must NOT by itself expose the person in the
-  // directory. The exceptions are deliberate and narrow:
+  // Visibility rule: the directory (contacts tab, pickers, search) shows a
+  // person only after they were added to contacts. Contextual visibility is
+  // narrower than the directory but needed for conversations to work:
+  // co-members of a shared group stay visible to each other inside that
+  // group (name, @ID, avatar, tap-to-profile to add them as a contact),
+  // while channel co-subscribers and call-history counterparts do not gain
+  // any visibility. Channel posts are attributed to the channel itself.
+  // The deliberate ways to become a contact are unchanged:
   //  - starting a direct chat makes the peer a contact of the initiator
   //    (below, including a one-time backfill for legacy direct chats), and
   //  - accepting a secret-chat invite adds the inviter as a contact.
   // Administrators still receive the whole workspace because the admin
-  // panel needs it; their contacts tab is filtered client-side by
-  // contactIds like everyone else's. Finding someone new happens through
-  // lookup by @ID, which requires the target's discoverable flag.
+  // panel needs it; their contacts tab and pickers are filtered
+  // client-side by contactIds like everyone else's. Finding someone new
+  // happens through lookup by @ID, which requires the target's
+  // discoverable flag.
+  const groupPeerIds = new Set(
+    mine
+      .filter(({ chat }) => chat.kind === "group")
+      .flatMap(({ chat }) =>
+        allMembers
+          .filter((m) => m.chatId === chat.id && m.userId !== u.id)
+          .map((m) => m.userId),
+      ),
+  );
   const contactIds = (
     await db
       .select({ contactId: contacts.contactId })
@@ -417,10 +431,16 @@ export async function snapshot(u: DbUser): Promise<Snapshot> {
       : await db
           .select()
           .from(users)
-          .where(inArray(users.id, [u.id, ...contactSet]))
+          .where(
+            inArray(users.id, [u.id, ...contactSet, ...groupPeerIds]),
+          )
   )
     .filter(
-      (p) => p.id === u.id || u.role === "admin" || contactSet.has(p.id),
+      (p) =>
+        p.id === u.id ||
+        u.role === "admin" ||
+        contactSet.has(p.id) ||
+        groupPeerIds.has(p.id),
     )
     .map((p) => ({
       ...publicUser(

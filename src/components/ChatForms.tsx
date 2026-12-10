@@ -62,6 +62,14 @@ export function ChatForm({
   ].filter(
     (p) =>
       p.id !== data.me.id &&
+      // Directory visibility = contacts only. Group co-members are visible
+      // inside their group, but must not show up here as strangers; the
+      // exceptions are people just found by @ID lookup (extra) and the
+      // existing members when editing that very chat.
+      (data.me.role === "admin" ||
+        data.contactIds.includes(p.id) ||
+        extra.some((e) => e.id === p.id) ||
+        (edit ? edit.memberIds.includes(p.id) : false)) &&
       (p.name.toLowerCase().includes(search.toLowerCase()) ||
         (p.handle || "")
           .toLowerCase()
@@ -500,7 +508,10 @@ export function ChatInfo({
                       {p.name}
                       {p.id === data.me.id ? " (вы)" : ""}
                     </strong>
-                    <small>{p.online ? "в сети" : "был(а) недавно"}</small>
+                    <small>
+                      {p.handle ? "@" + p.handle + " · " : ""}
+                      {p.online ? "в сети" : "был(а) недавно"}
+                    </small>
                   </span>
                   {p.id === chat.owner ? (
                     <span className="role-badge">создатель</span>
