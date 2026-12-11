@@ -16,40 +16,6 @@ type LottieAnimation = {
   setSpeed: (speed: number) => void;
 };
 
-// A picker can mount hundreds of cells at once, and every Lottie canvas plays
-// on its own animation frame, which stalls phones. Only a fixed number run at
-// the same time; the rest hold their first frame until a slot frees up.
-const MAX_PLAYING = 24;
-type SlotTicket = { cancelled: boolean; start: () => void };
-let playingSlots = 0;
-const slotQueue: SlotTicket[] = [];
-
-const giveSlot = (ticket: SlotTicket) => {
-  if (playingSlots < MAX_PLAYING) {
-    playingSlots += 1;
-    ticket.start();
-    return true;
-  }
-  slotQueue.push(ticket);
-  return false;
-};
-
-const releaseSlot = () => {
-  playingSlots = Math.max(0, playingSlots - 1);
-  while (slotQueue.length > 0 && playingSlots < MAX_PLAYING) {
-    const next = slotQueue.shift()!;
-    if (next.cancelled) continue;
-    playingSlots += 1;
-    next.start();
-  }
-};
-
-const dropSlot = (ticket: SlotTicket) => {
-  ticket.cancelled = true;
-  const index = slotQueue.indexOf(ticket);
-  if (index >= 0) slotQueue.splice(index, 1);
-};
-
 const textCache = new Map<string, Promise<string>>();
 const loadTgsText = (src: string): Promise<string> => {
   const cached = textCache.get(src);
@@ -142,7 +108,7 @@ export function AnimatedEmoji({
         created.setSpeed(1);
         setReady(true);
         // Draw the first frame and stay paused: the effect below starts the
-        // animation only while the cell is visible and a slot is free.
+        // animation once the cell is on screen.
         created.goToFrame(0, true);
       } catch (error) {
         console.error("AnimatedEmoji: failed to play", src, error);
@@ -156,20 +122,14 @@ export function AnimatedEmoji({
     };
   }, [visible, src, failed]);
 
+  // Everything on screen plays; only cells outside the visible area of the
+  // picker or chat stay on their first frame.
   useEffect(() => {
     const anim = animRef.current;
     if (!anim || !ready || failed) return;
     if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-    if (!visible) {
-      anim.pause();
-      return;
-    }
-    const ticket: SlotTicket = { cancelled: false, start: () => anim.play() };
-    const started = giveSlot(ticket);
-    return () => {
-      if (started) releaseSlot();
-      else dropSlot(ticket);
-    };
+    if (visible) anim.play();
+    else anim.pause();
   }, [visible, ready, failed]);
 
   return (
