@@ -5,30 +5,20 @@ import { db } from "../src/db";
 import { users, avatars, chats, members } from "../src/db/schema";
 import { hashPassword } from "../src/lib/password";
 
-function normalizePhone(value: string) {
-  const phone = value
-    .trim()
-    .replace(/[\s()\-]/g, "")
-    .replace(/^8(?=\d{10}$)/, "+7");
-  if (!/^\+?\d{8,15}$/.test(phone))
-    throw new Error(
-      "BOOTSTRAP_ADMIN_PHONE must be a full international phone number.",
-    );
-  return phone.startsWith("+") ? phone : `+${phone}`;
-}
-
 async function main() {
-  const rawPhone = process.env.BOOTSTRAP_ADMIN_PHONE?.trim();
   const rawPassword = process.env.BOOTSTRAP_ADMIN_PASSWORD;
-  if (Boolean(rawPhone) !== Boolean(rawPassword))
-    throw new Error(
-      "Set both BOOTSTRAP_ADMIN_PHONE and BOOTSTRAP_ADMIN_PASSWORD, or neither.",
-    );
   if (rawPassword && rawPassword.length < 12)
     throw new Error(
       "BOOTSTRAP_ADMIN_PASSWORD must have at least 12 characters.",
     );
   if (rawPassword) hashPassword(rawPassword); // Validate before touching existing data.
+  const adminHandle = (process.env.BOOTSTRAP_ADMIN_LOGIN?.trim() || "admin")
+    .replace(/^@+/, "")
+    .toLowerCase();
+  if (rawPassword && !/^[a-z0-9_]{3,32}$/.test(adminHandle))
+    throw new Error(
+      "BOOTSTRAP_ADMIN_LOGIN must be 3-32 characters: latin letters, digits and underscore.",
+    );
 
   const result = await db.transaction(async (tx) => {
     // First-account signup and container bootstrap share the same lock.
@@ -124,22 +114,21 @@ async function main() {
       await tx.insert(members).values({ chatId: id, userId: user.id });
     }
 
-    if (!rawPhone || !rawPassword)
+    if (!rawPassword)
       return {
         removed: oldDemoUsers.length,
         admin: false,
         preserved: remainingUsers.length,
       };
-    const number = normalizePhone(rawPhone);
     const [existing] = await tx
       .select({ id: users.id, role: users.role })
       .from(users)
-      .where(eq(users.phone, number))
+      .where(eq(users.handle, adminHandle))
       .limit(1);
     if (existing) {
       if (existing.role !== "admin")
         throw new Error(
-          "The configured bootstrap phone belongs to a non-admin account. Refusing to change its role.",
+          "The configured bootstrap login belongs to a non-admin account. Refusing to change its role.",
         );
       return {
         removed: oldDemoUsers.length,
@@ -157,17 +146,12 @@ async function main() {
         preserved: remainingUsers.length,
       };
 
-    const adminHandle =
-      (process.env.BOOTSTRAP_ADMIN_LOGIN?.trim() || "admin")
-        .replace(/^@+/, "")
-        .toLowerCase();
     const id = randomUUID();
     await tx.insert(users).values({
       id,
       workspace,
       name: process.env.BOOTSTRAP_ADMIN_NAME?.trim() || "Tract Administrator",
       handle: adminHandle,
-      phone: number,
       password: hashPassword(rawPassword),
       avatar: "",
       bio: "",

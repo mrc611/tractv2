@@ -8,6 +8,7 @@ import {
   messages,
   calls,
   contacts,
+  contactRemovals,
   rateLimits,
   securityEvents,
   messageHidden,
@@ -31,10 +32,10 @@ import {
 import { randomBytes, randomUUID, createHash } from "node:crypto";
 import { cookies, headers } from "next/headers";
 import { ApiError } from "./server-errors";
-import { checkPassword, hashPassword, hashPasscode } from "./password";
+import { checkPassword, hashPassword } from "./password";
 import type { Person, Snapshot } from "./types";
 export { ApiError } from "./server-errors";
-export { checkPassword, hashPassword, hashPasscode } from "./password";
+export { checkPassword, hashPassword } from "./password";
 export type DbUser = typeof users.$inferSelect;
 export const fail = (message: string, status = 400): never => {
   throw new ApiError(message, status);
@@ -43,16 +44,6 @@ export function value(v: unknown, max = 500, min = 1) {
   if (typeof v !== "string" || v.trim().length < min || v.length > max)
     throw new ApiError("Проверьте введённые данные");
   return v.trim();
-}
-export function phone(v: unknown) {
-  const p = value(v, 30)
-    .replace(/[\s()\-]/g, "")
-    .replace(/^8(?=\d{10}$)/, "+7");
-  if (!/^\+?\d{8,15}$/.test(p))
-    throw new ApiError(
-      "Введите номер с кодом страны, например +7 999 123-45-67",
-    );
-  return p.startsWith("+") ? p : "+" + p;
 }
 export const digest = (s: string) =>
   createHash("sha256").update(s).digest("hex");
@@ -197,17 +188,35 @@ export async function limit(key: string, max: number) {
     fail("Слишком много попыток. Повторите через 15 минут.", 429);
   }
 }
-export function publicUser(u: DbUser, showPhone = false): Person {
+// Avatar visibility per the avatarVisibility preference: "none" hides the
+// avatar from everyone but yourself; "contacts" shows it only to contacts;
+// "everyone" (default) keeps the current behavior.
+export function visibleAvatar(
+  p: DbUser,
+  viewerId: string,
+  viewerContacts: Set<string>,
+): string {
+  if (p.id === viewerId) return p.avatar;
+  const mode = p.preferences?.avatarVisibility ?? "everyone";
+  if (mode === "none") return "";
+  if (mode === "contacts" && !viewerContacts.has(p.id)) return "";
+  return p.avatar;
+}
+export function publicUser(u: DbUser): Person {
+  // The online flag can be turned off in privacy settings; then the user's
+  // live heartbeat is not reported to others (or to themselves).
+  const online =
+    u.preferences?.onlineStatus !== false &&
+    u.lastSeen.getTime() > Date.now() - 180000;
   return {
     id: u.id,
     name: u.name,
     handle: u.handle,
     avatar: u.avatar,
     bio: u.bio,
-    online: u.lastSeen.getTime() > Date.now() - 180000,
+    online,
     publicKey: u.publicKey,
     role: u.role,
-    ...(showPhone ? { phone: u.phone } : {}),
   };
 }
 export async function access(userId: string, chatId: unknown) {
@@ -320,13 +329,14 @@ export async function snapshot(u: DbUser): Promise<Snapshot> {
             replyTo: messages.replyTo,
             forwardedFrom: messages.forwardedFrom,
             authorSignature: messages.authorSignature,
+            richJson: messages.richJson,
             encrypted: messages.encrypted,
             edited: messages.edited,
             reactions: messages.reactions,
             createdAt: messages.createdAt,
             media: sql<
               string | null
-            >`case when ${messages.type} = 'voice' then ${withBase("/api/media/")}::text || ${messages.id}::text when ${messages.media} like 'data:%' or ${messages.media} like '/api/media/%' then ${withBase("/api/media/")}::text || ${messages.id}::text else ${messages.media} end`,
+            >`case when ${messages.type} = 'voice' then ${withBase("/api/media/")}::text || ${messages.id}::text || '?v=' || ${messages.mediaVersion}::text when ${messages.media} like 'data:%' or ${messages.media} like '/api/media/%' then ${withBase("/api/media/")}::text || ${messages.id}::text || '?v=' || ${messages.mediaVersion}::text else ${messages.media} end`,
           })
           .from(messages)
           .where(
@@ -460,8 +470,18 @@ export async function snapshot(u: DbUser): Promise<Snapshot> {
       .where(eq(contacts.ownerId, u.id))
   ).map((r) => r.contactId);
   const contactSet = new Set(contactIds);
+  // Peers the user explicitly removed stay removed: without this block the
+  // backfill below would re-add them on the very next snapshot.
+  const removedSet = new Set(
+    (
+      await db
+        .select({ contactId: contactRemovals.contactId })
+        .from(contactRemovals)
+        .where(eq(contactRemovals.ownerId, u.id))
+    ).map((r) => r.contactId),
+  );
   const missingDirectPeers = [...directPeerIds].filter(
-    (id) => !contactSet.has(id),
+    (id) => !contactSet.has(id) && !removedSet.has(id),
   );
   if (missingDirectPeers.length) {
     await db
@@ -476,6 +496,8 @@ export async function snapshot(u: DbUser): Promise<Snapshot> {
     for (const id of missingDirectPeers) contactSet.add(id);
     contactIds.push(...missingDirectPeers);
   }
+  for (let i = contactIds.length - 1; i >= 0; i--)
+    if (removedSet.has(contactIds[i])) contactIds.splice(i, 1);
   const people = (
     u.role === "admin"
       ? await db
@@ -489,6 +511,9 @@ export async function snapshot(u: DbUser): Promise<Snapshot> {
             inArray(users.id, [
               u.id,
               ...contactSet,
+              // A removed contact who shares a chat stays visible inside
+              // that chat (names/avatars), just not in the directory.
+              ...directPeerIds,
               ...groupPeerIds,
               ...ownedChannelPeerIds,
             ]),
@@ -503,24 +528,17 @@ export async function snapshot(u: DbUser): Promise<Snapshot> {
         ownedChannelPeerIds.has(p.id),
     )
     .map((p) => ({
-      ...publicUser(
-        p,
-        p.id === u.id ||
-          (isSuperuser(u) &&
-            p.workspace === u.workspace &&
-            !p.preferences.hidePhone),
-      ),
+      ...publicUser(p),
       workspaceMember: p.workspace === u.workspace,
+      avatar: visibleAvatar(p, u.id, contactSet),
     }));
   return {
     me: {
-      ...publicUser(u, true),
+      ...publicUser(u),
       email: u.email,
       workspace: u.workspace,
       preferences: u.preferences,
       discoverable: u.discoverable,
-      // Код блокировки приложения настроен на этом аккаунте.
-      passcode: Boolean(u.passcodeHash),
     },
     people,
     contactIds,
@@ -548,7 +566,11 @@ export async function snapshot(u: DbUser): Promise<Snapshot> {
           isChannel && !ownsChannel
             ? new Date(0).toISOString()
             : new Date(
-                Math.max(0, ...others.map((m) => m.readAt.getTime())),
+                // The double check means "read by everyone": the slowest
+                // member gates it, not the fastest.
+                others.length
+                  ? Math.min(...others.map((m) => m.readAt.getTime()))
+                  : 0,
               ).toISOString(),
         typingIds: isChannel
           ? []
@@ -600,6 +622,9 @@ export async function snapshot(u: DbUser): Promise<Snapshot> {
           : undefined,
         viewed: isChannel ? viewedByMe.has(m.id) : undefined,
         authorSignature: isChannel ? m.authorSignature || null : null,
+        // «Статья» block documents exist only on channel posts; everywhere
+        // else the plain `text` remains the whole story.
+        richJson: isChannel ? m.richJson || null : null,
         type: m.type as Snapshot["messages"][0]["type"],
         createdAt: m.createdAt.toISOString(),
       };

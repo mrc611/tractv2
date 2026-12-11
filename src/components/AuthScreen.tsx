@@ -15,7 +15,6 @@ import { markAppReady } from "./Splash";
 import { clearMediaCache, startPwa } from "@/lib/pwa";
 import { useKeyboard } from "@/lib/keyboard";
 import { Brand, FormError } from "./ui";
-import { PhoneInput } from "./PhoneInput";
 import { isStandalone } from "./InstallGuide";
 
 export function AuthScreen({
@@ -378,7 +377,7 @@ export function AuthScreen({
             }}
           >
             {codeMode ? (
-              <strong>Войти по номеру и паролю</strong>
+              <strong>Войти по ID и паролю</strong>
             ) : (
               <>
                 Уже вошли в Safari? <strong>Войти с кодом из Safari</strong>

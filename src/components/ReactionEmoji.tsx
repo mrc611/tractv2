@@ -1,49 +1,36 @@
 "use client";
 
-import { useState } from "react";
-import { withBase } from "@/lib/base";
+import { AnimatedEmoji } from "@/components/AnimatedEmoji";
 import type { Reaction } from "@/lib/reactions";
 
+// Reactions are the Telegram animated emoji files (60 fps .tgs from the
+// parsed Telemoji catalog) played looped endlessly while on screen. The
+// unicode char stays as the fallback until the animation data arrives.
 export function ReactionEmoji({
   emoji,
   reaction,
   size,
-  play = false,
 }: {
   emoji: string;
   reaction?: Reaction;
   size: number;
+  // Kept for API compatibility: animations now always loop when visible.
   play?: boolean;
 }) {
-  const [loaded, setLoaded] = useState(false);
-  const [failed, setFailed] = useState<"animation" | "poster" | null>(null);
-  const base = reaction ? withBase(`/reactions/v1/${reaction.asset}`) : null;
-  const useImage = base && failed !== "poster";
-
   return (
-    <span className="reaction-emoji" style={{ width: size, height: size }} aria-hidden="true">
-      {(!loaded || !useImage) && <span>{emoji}</span>}
-      {useImage && (
-        <picture>
-          {play && !failed && (
-            <source media="(prefers-reduced-motion: no-preference)" srcSet={`${base}.webp`} />
-          )}
-          {/* Use the native picture sources so WebP frames are served unchanged. */}
-          <img
-            alt=""
-            src={`${base}-static.webp`}
-            width={size}
-            height={size}
-            loading={size > 24 ? "eager" : "lazy"}
-            draggable={false}
-            style={{ visibility: loaded ? undefined : "hidden" }}
-            onLoad={() => setLoaded(true)}
-            onError={(event) => {
-              setLoaded(false);
-              setFailed(event.currentTarget.currentSrc.endsWith(`${base}.webp`) ? "animation" : "poster");
-            }}
-          />
-        </picture>
+    <span
+      className="reaction-emoji"
+      style={{ width: size, height: size }}
+      aria-hidden="true"
+    >
+      {reaction ? (
+        <AnimatedEmoji
+          src={`/animated-emoji/v1/animated/U+${reaction.code}_1.tgs`}
+          size={size}
+          fallback={emoji}
+        />
+      ) : (
+        emoji
       )}
     </span>
   );

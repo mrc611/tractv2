@@ -231,7 +231,16 @@ export function avatarFromCrop(
   img: HTMLImageElement,
   crop: { x: number; y: number; size: number },
 ): string {
-  const size = Math.min(AVATAR_SIDE, Math.max(1, crop.size));
+  // The source window has to keep the natural-pixel size the caller picked.
+  // Clamping it to the 512 px output used to save a tiny corner of the chosen
+  // area (phone photos are thousands of pixels wide), so the avatar looked
+  // like an unrelated close-up after a crop taken on a phone.
+  const x = Math.max(0, Math.min(crop.x, img.naturalWidth - 1));
+  const y = Math.max(0, Math.min(crop.y, img.naturalHeight - 1));
+  const size = Math.max(
+    1,
+    Math.min(crop.size, img.naturalWidth - x, img.naturalHeight - y),
+  );
   const canvas = document.createElement("canvas");
   canvas.width = canvas.height = AVATAR_SIDE;
   const ctx = canvas.getContext("2d");
@@ -239,7 +248,7 @@ export function avatarFromCrop(
   ctx.fillStyle = "#fff";
   ctx.fillRect(0, 0, AVATAR_SIDE, AVATAR_SIDE);
   ctx.imageSmoothingQuality = "high";
-  ctx.drawImage(img, crop.x, crop.y, size, size, 0, 0, AVATAR_SIDE, AVATAR_SIDE);
+  ctx.drawImage(img, x, y, size, size, 0, 0, AVATAR_SIDE, AVATAR_SIDE);
   const data = canvas.toDataURL("image/jpeg", AVATAR_QUALITY);
   canvas.width = canvas.height = 0; // free iOS canvas memory at once
   return data;

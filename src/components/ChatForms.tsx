@@ -14,7 +14,6 @@ import {
   Bell,
   BellOff,
   Pencil,
-  Phone,
   KeyRound,
   ChevronRight,
   UserRoundPlus,
@@ -79,7 +78,6 @@ export function ChatForm({
         (p.handle || "")
           .toLowerCase()
           .includes(search.trim().replace(/^@/, "").toLowerCase()) ||
-        p.phone?.includes(search.replace(/\s/g, "")) ||
         extra.some((e) => e.id === p.id)),
   );
   const submit = async (e: React.FormEvent) => {
@@ -248,7 +246,7 @@ export function ChatForm({
         <SearchBox
           value={search}
           onChange={setSearch}
-          placeholder="Имя, @ID или номер телефона"
+          placeholder="Имя или @ID"
         />
         <div className="people-list pick-list">
           {people.map((p) => (
@@ -305,20 +303,19 @@ export function ChatForm({
             <Empty
               icon={Search}
               title="Контакт не найден"
-              text="Введите имя, @ID или полный номер телефона. Пользователи могут скрыть себя из поиска по @ID."
+              text="Введите имя или @ID. Пользователи могут скрыть себя из поиска по @ID."
             />
           )}
         </div>
-        {(/^@?[a-z0-9_]{3,32}$/i.test(search.trim()) ||
-          /^[+\d][\d\s()-]{7,}$/.test(search)) && (
+        {/^@?[a-z0-9_]{3,32}$/i.test(search.trim()) && (
           <button
             type="button"
             className="secondary-btn"
             disabled={busy}
             onClick={lookup}
           >
-            <Phone size={15} />
-            Найти по @ID или номеру
+            <Search size={15} />
+            Найти по @ID
           </button>
         )}
         <FormError error={error} />

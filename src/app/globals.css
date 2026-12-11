@@ -1644,6 +1644,172 @@ html[data-tract-theme="light"] .photo-content.photo-missing::after {
 .emoji-picker button:hover {
   background: #354353;
 }
+/* Parsed Telegram animated emoji/stickers (.tgs Lottie, 60 fps looped).
+   The popover widens for the catalog grid; cells fetch/play their
+   animation only when scrolled into view (see AnimatedEmoji). */
+.animated-emoji {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  vertical-align: middle;
+  line-height: 1;
+}
+.animated-emoji-host,
+.animated-emoji-fallback {
+  grid-area: 1 / 1;
+}
+.animated-emoji-host {
+  display: block;
+}
+.animated-emoji canvas {
+  display: block;
+  width: 100% !important;
+  height: 100% !important;
+}
+.emoji-picker:has(> .animated-picker) {
+  width: auto;
+  /* The wrap sits one mic button + paddings left of the pane's right edge;
+     compensate so the wide popover stays on screen on mobile. */
+  right: -56px;
+  padding: 10px;
+}
+.animated-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: min(368px, calc(100vw - 48px));
+}
+/* The legacy `.emoji-picker > div:last-child` grid rule above has higher
+   specificity than `.animated-picker` alone; reclaim flex column here. */
+.emoji-picker:has(> .animated-picker) > .animated-picker {
+  display: flex;
+}
+.animated-picker-tabs {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.animated-picker-tabs > button {
+  flex: none;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.2;
+  cursor: pointer;
+}
+.animated-picker-tabs > button.active {
+  background: var(--accent-wash);
+  color: var(--accent);
+  font-weight: 650;
+}
+.animated-picker-tabs input {
+  flex: 1;
+  min-width: 0;
+  margin-left: auto;
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: transparent;
+  color: inherit;
+  font-size: 12px;
+  line-height: 1.2;
+}
+.animated-picker-cats {
+  display: flex;
+  gap: 4px;
+  overflow-x: auto;
+  padding-bottom: 2px;
+  scrollbar-width: none;
+}
+.animated-picker-cats::-webkit-scrollbar {
+  display: none;
+}
+.animated-picker-cats > button {
+  flex: none;
+  padding: 5px 9px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.2;
+  cursor: pointer;
+}
+.animated-picker-cats > button.active {
+  background: var(--accent-wash);
+  color: var(--accent);
+  font-weight: 650;
+}
+.animated-picker-grid {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 2px;
+  height: 248px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 2px;
+}
+.animated-picker-grid > button {
+  display: grid;
+  place-items: center;
+  min-height: 44px;
+  padding: 4px 2px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  font-size: 12px;
+  line-height: 1.2;
+  cursor: pointer;
+}
+.animated-picker-grid > button:hover {
+  background: #354353;
+}
+.animated-picker-grid.stickers {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  height: 264px;
+}
+.animated-picker-grid.stickers > button {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  color: var(--muted);
+}
+.animated-picker-empty {
+  grid-column: 1 / -1;
+  padding: 18px 0;
+  color: var(--muted);
+  font-size: 12px;
+  text-align: center;
+}
+.animated-picker-note {
+  color: var(--muted);
+  font-size: 10.5px;
+  text-align: center;
+}
+.tg-thread-content .message-row > .bubble.sticker {
+  padding: 2px;
+  background: transparent;
+  box-shadow: none;
+}
+.bubble.sticker .tg-bubble-tail {
+  display: none;
+}
+.sticker-message {
+  display: grid;
+  place-items: center;
+}
+.inline-animated-emoji {
+  margin: 0 1px;
+  vertical-align: -0.35em;
+}
+.single-animated-emoji {
+  display: flex;
+  justify-content: center;
+  padding: 4px 2px 2px;
+}
 .icon-spacer {
   width: 15px;
 }
@@ -2394,20 +2560,12 @@ html[data-tract-theme="light"] .photo-content.photo-missing::after {
 .media-grid > .empty-state {
   grid-column: 1/-1;
 }
-.person-bio,
-.person-phone {
+.person-bio {
   text-align: center;
   color: #b0c0d0;
   font-size: 12px;
   line-height: 1.7;
   margin-top: 13px;
-}
-.person-phone {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  color: #8fb5dc;
 }
 .profile-action-grid {
   display: grid;
@@ -4120,10 +4278,8 @@ html[data-tract-theme="light"] .photo-content.photo-missing::after {
   background: #2a2f36;
   padding: 0;
   display: block;
-  transition:
-    width 0.24s ease,
-    height 0.24s ease,
-    border-radius 0.24s ease;
+  /* Width, height and radius are driven from JS with an iOS spring (see
+     TGExpandableProfileHeader); a CSS transition would fight every frame. */
 }
 .tg-hero-media .avatar,
 .tg-avatar-view .avatar {
@@ -4224,6 +4380,9 @@ html[data-tract-theme="light"] .photo-content.photo-missing::after {
 }
 .tg-icon.teal {
   background: #2fb6a8;
+}
+.tg-icon.purple {
+  background: #7d5aff;
 }
 .tg-icon.grey {
   background: #8e8e93;
@@ -4399,7 +4558,8 @@ html[data-tract-theme="light"] .photo-content.photo-missing::after {
   }
   input,
   textarea,
-  select {
+  select,
+  .composer-rich {
     font-size: 16px !important;
   }
   .filter-row {
@@ -6045,6 +6205,10 @@ textarea::placeholder {
   background: #0f2b27;
   color: #7fe8d6;
 }
+.tg-icon.purple {
+  background: #241a3d;
+  color: #b7a6ff;
+}
 .tg-icon.grey {
   background: #1b2321;
   color: #a7b6b1;
@@ -6494,7 +6658,8 @@ a:focus-visible {
 @media (max-width: 760px) and (pointer: coarse) {
   input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
   textarea,
-  select {
+  select,
+  .composer-rich {
     font-size: 16px !important;
   }
 }
@@ -7721,143 +7886,6 @@ html[data-keyboard="open"] .message-menu {
   }
 }
 
-/* "Вход по ID": one-time promo sheet shown after entering Tract. It sits
-   above the WhatsNew sheet and yields to an active call, like WhatsNew. */
-.id-login-promo {
-  position: fixed;
-  inset: 0;
-  z-index: 140;
-  display: flex;
-  align-items: flex-end;
-  justify-content: center;
-  background: #000000a3;
-  animation: tg-whats-new-fade 0.22s ease-out;
-}
-.id-login-promo-sheet {
-  width: min(100%, 480px);
-  max-height: 88dvh;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  padding: 10px 22px calc(env(safe-area-inset-bottom) + 18px);
-  border-radius: 26px 26px 0 0;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-bottom: 0;
-  box-shadow: 0 -20px 60px #00000080;
-  color: var(--text);
-  animation: tg-whats-new-up 0.34s cubic-bezier(0.32, 0.72, 0, 1);
-}
-.id-login-promo.closing {
-  animation: tg-whats-new-fade 0.22s ease-in reverse forwards;
-}
-.id-login-promo.closing .id-login-promo-sheet {
-  animation: tg-whats-new-up 0.22s ease-in reverse forwards;
-}
-.id-login-promo-icon {
-  display: grid;
-  place-items: center;
-  width: 52px;
-  height: 52px;
-  margin: 14px auto 14px;
-  border-radius: 17px;
-  background: var(--accent-wash);
-  color: var(--accent);
-}
-.id-login-promo-sheet .tg-whats-new-date {
-  display: block;
-  text-align: center;
-}
-.id-login-promo-sheet h2 {
-  margin: 6px 0 10px;
-  font-size: 24px;
-  font-weight: 700;
-  letter-spacing: -0.4px;
-  line-height: 1.18;
-  text-align: center;
-}
-.id-login-promo-sheet > p {
-  margin: 0 0 18px;
-  color: var(--muted);
-  font-size: 14px;
-  line-height: 1.45;
-  text-align: center;
-}
-.id-login-promo-id {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 13px 14px;
-  margin-bottom: 18px;
-  border: 1px solid var(--border);
-  border-radius: 16px;
-  background: var(--surface-2);
-}
-.id-login-promo-id > span {
-  color: var(--muted);
-  font-size: 12px;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
-}
-.id-login-promo-id > strong {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-family: ui-monospace, "SF Mono", Menlo, monospace;
-  font-size: 17px;
-  font-weight: 700;
-  color: var(--accent);
-}
-.id-login-promo-copy {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 8px 11px;
-  border: 0;
-  border-radius: 10px;
-  background: var(--accent-wash);
-  color: var(--accent);
-  font-size: 13px;
-  font-weight: 650;
-  cursor: pointer;
-}
-.id-login-promo-copy:active {
-  transform: scale(0.96);
-}
-.id-login-promo-sheet .id-login-promo-note {
-  margin: -8px 0 16px;
-}
-.id-login-promo-btn {
-  width: 100%;
-  border: 0;
-  border-radius: 14px;
-  padding: 15px;
-  background: var(--accent);
-  color: var(--accent-ink);
-  font-size: 16px;
-  font-weight: 700;
-  cursor: pointer;
-}
-.id-login-promo-btn:active {
-  transform: scale(0.98);
-}
-html[data-tract-call="1"] .id-login-promo {
-  display: none;
-}
-@media (min-width: 761px) {
-  .id-login-promo {
-    align-items: center;
-  }
-  .id-login-promo-sheet {
-    border-radius: 26px;
-    border-bottom: 1px solid var(--border);
-    padding-bottom: 22px;
-  }
-}
-
 /* Rich text in channel posts (and saved copies of them). */
 .bubble.rich {
   max-width: min(90%, 720px);
@@ -8189,22 +8217,37 @@ html[data-tract-call="1"] .id-login-promo {
   transform: scale(0.92);
 }
 
-/* Full-screen channel post editor (Telegram's “Текст” sheet). */
+/* Full-screen channel post editor (Telegram's “Текст” sheet): a rounded
+   sheet floating over the dimmed app, grabber handle, circular close,
+   centered title, undo/redo pill, and floating pill toolbars at the
+   bottom — «Статья» layout from Telegram iOS. */
 .post-editor {
   position: fixed;
-  top: 0;
-  right: 0;
-  left: 0;
-  height: var(--app-height, 100dvh);
+  top: calc(var(--sat, 0px) + 12px);
+  right: 10px;
+  left: 10px;
+  height: calc(var(--app-height, 100dvh) - var(--sat, 0px) - 12px);
   z-index: 120;
   display: flex;
   flex-direction: column;
-  padding: calc(var(--sat, 0px) + 10px) 14px
-    calc(env(safe-area-inset-bottom) + 12px);
-  background: var(--ink);
+  padding: 6px 14px calc(env(safe-area-inset-bottom) + 12px);
+  border: 1px solid var(--border);
+  border-bottom: 0;
+  border-radius: 26px 26px 0 0;
+  background: var(--surface);
+  box-shadow: 0 -12px 48px rgba(0, 0, 0, 0.45);
   color: var(--text);
   animation: post-editor-in 0.24s var(--ease-out, cubic-bezier(0.22, 1, 0.36, 1))
     both;
+}
+.post-editor-grabber {
+  width: 36px;
+  height: 4px;
+  flex: none;
+  margin: 2px auto 2px;
+  border-radius: 999px;
+  background: var(--text);
+  opacity: 0.28;
 }
 @keyframes post-editor-in {
   from {
@@ -8218,9 +8261,37 @@ html[data-tract-call="1"] .id-login-promo {
 }
 .post-editor-head {
   display: grid;
-  grid-template-columns: 44px 1fr 44px;
+  grid-template-columns: 48px 1fr auto;
   align-items: center;
   min-height: 52px;
+}
+.post-editor-close {
+  border-color: transparent;
+  background: color-mix(in srgb, var(--text) 9%, transparent);
+}
+.post-editor-history {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--text) 6%, transparent);
+}
+.post-editor-history button {
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 32px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text);
+  cursor: pointer;
+}
+.post-editor-history button:active {
+  background: color-mix(in srgb, var(--text) 14%, transparent);
+  transform: scale(0.94);
 }
 .post-editor-close,
 .post-editor-attach,
@@ -8228,8 +8299,8 @@ html[data-tract-call="1"] .id-login-promo {
   display: grid;
   flex: none;
   place-items: center;
-  width: 44px;
-  height: 44px;
+  width: 48px;
+  height: 48px;
   border: 1px solid var(--border);
   border-radius: 50%;
   background: var(--surface);
@@ -8250,9 +8321,9 @@ html[data-tract-call="1"] .id-login-promo {
 }
 .post-editor-title h2 {
   margin: 0;
-  font-size: 18px;
-  font-weight: 700;
-  letter-spacing: -0.02em;
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
 }
 .post-editor-title small {
   color: var(--muted);
@@ -8267,7 +8338,7 @@ html[data-tract-call="1"] .id-login-promo {
   padding: 10px 12px;
   border: 1px solid var(--border);
   border-radius: 14px;
-  background: var(--surface);
+  background: color-mix(in srgb, var(--text) 6%, transparent);
 }
 .post-editor-context > img {
   width: 38px;
@@ -8295,17 +8366,17 @@ html[data-tract-call="1"] .id-login-promo {
 .post-editor-context > button {
   display: grid;
   place-items: center;
-  width: 32px;
-  height: 32px;
+  width: 40px;
+  height: 40px;
   flex: none;
   border-radius: 50%;
   background: transparent;
   color: var(--muted);
   cursor: pointer;
 }
-/* Editing area on top, live post preview below it: the preview is the
-   very ChatMessage component the feed renders, so what is seen while
-   typing is exactly what subscribers will see. */
+/* The editing area itself is WYSIWYG (RichEditor): what the author sees
+   while typing is exactly what subscribers will see — no preview pane,
+   no visible markup markers. */
 .post-editor-body {
   display: flex;
   flex: 1;
@@ -8318,7 +8389,7 @@ html[data-tract-call="1"] .id-login-promo {
   flex: 1;
   width: 100%;
   min-height: 118px;
-  padding: 22px 4px 16px;
+  padding: 16px 20px;
   border: 0;
   background: transparent;
   color: var(--text);
@@ -8327,52 +8398,57 @@ html[data-tract-call="1"] .id-login-promo {
   outline: none;
   resize: none;
 }
-.post-editor-text::placeholder {
-  color: var(--muted);
+.rich-editor {
+  cursor: text;
+  overflow-wrap: anywhere;
 }
-.post-editor-preview {
-  flex: none;
-  max-height: 44%;
+.rich-editor:focus {
+  outline: none;
+}
+.rich-editor:empty::before {
+  content: attr(data-placeholder);
+  color: var(--muted);
+  pointer-events: none;
+}
+.post-editor-text {
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: 10px 2px 14px;
-  border-top: 1px solid var(--border);
+  scrollbar-width: thin;
 }
-.post-editor-preview-label {
-  margin: 0 4px 8px;
-  color: var(--muted);
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+.editor-spoiler {
+  padding: 0 5px;
+  border-radius: 6px;
+  background: #ffffff24;
+  box-shadow: inset 0 0 0 1px #ffffff2b;
+  cursor: text;
 }
-.post-editor-preview .message-row {
-  margin: 0;
+.composer-rich {
+  flex: 1;
+  min-width: 0;
+  max-height: min(180px, 40vh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 7px 4px;
+  font-size: 15px;
+  line-height: 1.48;
+  scrollbar-width: none;
 }
-.post-editor-preview-empty {
-  padding: 18px 14px;
-  border: 1px dashed var(--border);
-  border-radius: 16px;
-  color: var(--muted);
-  font-size: 14px;
-  line-height: 1.5;
-  text-align: center;
+.composer-rich::-webkit-scrollbar {
+  display: none;
+}
+.composer-field.has-expand .composer-rich {
+  padding-right: 36px;
 }
 @media (min-width: 900px) {
   .post-editor-body {
-    flex-direction: row;
-    gap: 22px;
     width: min(1120px, 100%);
   }
-  .post-editor-body .post-editor-text {
-    flex: 1.15;
-  }
-  .post-editor-preview {
-    flex: 1;
-    max-height: none;
-    padding: 22px 2px 14px 22px;
-    border-top: 0;
-    border-left: 1px solid var(--border);
+  .post-editor-context,
+  .post-editor-signature,
+  .post-editor-tools,
+  .post-editor-panel,
+  .post-editor-tray {
+    width: min(1120px, 100%);
   }
 }
 .post-editor-signature {
@@ -8381,8 +8457,7 @@ html[data-tract-call="1"] .id-login-promo {
   gap: 12px;
   width: min(820px, 100%);
   margin: 0 auto;
-  padding: 12px 0;
-  border-top: 1px solid var(--border);
+  padding: 10px 2px;
 }
 .post-editor-signature-copy {
   display: flex;
@@ -8414,19 +8489,178 @@ html[data-tract-call="1"] .id-login-promo {
 .post-editor-tools {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
   width: min(820px, 100%);
-  margin: 0 auto;
+  margin: 10px auto 0;
 }
-.post-editor-toolbar {
+.post-editor-bar {
   flex: 1;
   min-width: 0;
-  margin: 0;
-  padding: 2px 1px 4px;
+  display: flex;
+  align-items: center;
+  justify-content: space-around;
+  min-height: 54px;
+  padding: 6px 12px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--text) 6%, transparent);
 }
-.post-editor-toolbar button {
-  width: 40px;
-  height: 40px;
+.post-editor-bar > button {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text);
+  cursor: pointer;
+  transition:
+    transform 0.12s var(--ease-out, cubic-bezier(0.22, 1, 0.36, 1)),
+    background-color 0.15s ease,
+    color 0.15s ease;
+}
+.post-editor-bar > button:active {
+  transform: scale(0.92);
+}
+.post-editor-bar > button[aria-pressed="true"] {
+  background: var(--accent-wash);
+  color: var(--accent);
+}
+.post-editor-panel {
+  display: flex;
+  gap: 6px;
+  width: min(820px, 100%);
+  margin: 10px auto 0;
+  padding: 8px;
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: 20px;
+  background: color-mix(in srgb, var(--text) 6%, transparent);
+  scrollbar-width: none;
+}
+.post-editor-panel::-webkit-scrollbar {
+  display: none;
+}
+.post-editor-panel > button {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-width: 58px;
+  min-height: 48px;
+  padding: 7px 6px;
+  border: 0;
+  border-radius: 14px;
+  background: transparent;
+  color: var(--text);
+  font-size: 10px;
+  line-height: 1.1;
+  cursor: pointer;
+}
+.post-editor-panel > button:active {
+  background: var(--accent-wash);
+  color: var(--accent);
+  transform: scale(0.95);
+}
+.post-editor-emoji-panel {
+  /* One horizontally scrolling row, like the formatting panel — the
+     wrapped grid stacked into several rows and piled up the sheet. */
+  flex-wrap: nowrap;
+  overflow-x: auto;
+}
+.post-editor-emoji-panel > button {
+  min-width: 42px;
+  min-height: 42px;
+  font-size: 21px;
+}
+.post-editor-tray {
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 14px;
+  width: min(820px, 100%);
+  margin: 10px auto 0;
+  padding: 12px 18px 10px;
+  border: 1px solid var(--border);
+  border-radius: 28px;
+  background: color-mix(in srgb, var(--text) 6%, transparent);
+}
+.post-editor-tray > button {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  min-width: 68px;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 11px;
+  cursor: pointer;
+}
+.post-editor-tray-icon {
+  display: grid;
+  place-items: center;
+  width: 46px;
+  height: 46px;
+  border-radius: 50%;
+  background: transparent;
+  transition:
+    transform 0.12s var(--ease-out, cubic-bezier(0.22, 1, 0.36, 1)),
+    background-color 0.15s ease;
+}
+.post-editor-tray > button:active .post-editor-tray-icon {
+  transform: scale(0.92);
+}
+.post-editor-tray > button.active {
+  color: var(--text);
+}
+.post-editor-tray > button.active .post-editor-tray-icon {
+  background: #00000059;
+  color: #fff;
+}
+.post-editor-tray > button[aria-pressed="true"] .post-editor-tray-icon {
+  background: var(--accent-wash);
+  color: var(--accent);
+}
+.rich-editor-bubble {
+  position: fixed;
+  z-index: 400;
+  display: flex;
+  gap: 2px;
+  max-width: 94vw;
+  overflow-x: auto;
+  padding: 5px 7px;
+  border-radius: 999px;
+  background: rgba(24, 24, 28, 0.96);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+  transform: translateX(-50%);
+  scrollbar-width: none;
+}
+.rich-editor-bubble::-webkit-scrollbar {
+  display: none;
+}
+.rich-editor-bubble button {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 36px;
+  height: 33px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: #fff;
+  cursor: pointer;
+}
+.rich-editor-bubble button:active {
+  background: rgba(255, 255, 255, 0.18);
+}
+.post-editor button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 .post-editor-send {
   border-color: transparent;
@@ -8451,7 +8685,8 @@ html[data-keyboard="open"] .post-editor {
   }
   .post-editor-close,
   .post-editor-attach,
-  .post-editor-send {
+  .post-editor-send,
+  .post-editor .rich-toolbar button {
     transition: none;
   }
 }
@@ -8542,5 +8777,187 @@ html[data-keyboard="open"] .post-editor {
 }
 .channel-subscribers .people-list {
   margin-top: 4px;
+}
+
+/* Channel «Статья» block documents (RichBlocks renderer + ArticleEditor).
+   The renderer reuses .rich-text typography; these rules add the block
+   furniture (tables, checklists, inline media) and the TipTap surface. */
+.rich-blocks {
+  width: 100%;
+}
+.rich-blocks h1 {
+  margin: 18px 0 10px;
+  font-size: 26px;
+  line-height: 1.18;
+  letter-spacing: -0.02em;
+}
+.rich-blocks h2 {
+  margin: 16px 0 9px;
+  font-size: 21px;
+  line-height: 1.25;
+  letter-spacing: -0.015em;
+}
+.rich-blocks > :first-child {
+  margin-top: 0;
+}
+.rich-blocks > :last-child {
+  margin-bottom: 0;
+}
+.rich-table-wrap {
+  margin: 12px 0;
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+.rich-blocks table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+}
+.rich-blocks th,
+.rich-blocks td {
+  padding: 7px 10px;
+  border: 1px solid var(--border);
+  vertical-align: top;
+  text-align: left;
+}
+.rich-blocks th {
+  background: color-mix(in srgb, var(--text) 7%, transparent);
+  font-weight: 650;
+}
+.rich-blocks .rich-task-list {
+  padding-left: 2px;
+  list-style: none;
+}
+.rich-blocks .rich-task-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+}
+.rich-blocks .rich-task-item input {
+  flex: none;
+  width: 17px;
+  height: 17px;
+  margin-top: 3px;
+  appearance: auto;
+  accent-color: var(--accent);
+}
+.rich-blocks .rich-task-item > div {
+  min-width: 0;
+  flex: 1;
+}
+.rich-blocks-image {
+  margin: 14px 0;
+}
+.rich-blocks-image img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: 14px;
+}
+.rich-blocks-image figcaption {
+  margin-top: 7px;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.4;
+  text-align: center;
+}
+.post-editor-tray:has(> button:nth-child(4)) {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+.article-editor {
+  position: relative;
+  min-height: 180px;
+}
+.article-editor-content {
+  min-height: 180px;
+}
+.article-tiptap {
+  min-height: 180px;
+  outline: none;
+  caret-color: var(--accent);
+}
+.article-tiptap h1 {
+  margin: 18px 0 10px;
+  font-size: 26px;
+  line-height: 1.18;
+  letter-spacing: -0.02em;
+}
+.article-tiptap h2 {
+  margin: 16px 0 9px;
+  font-size: 21px;
+  line-height: 1.25;
+  letter-spacing: -0.015em;
+}
+.article-tiptap h3 {
+  margin: 14px 0 8px;
+  font-size: 18px;
+  line-height: 1.3;
+}
+.article-editor-placeholder {
+  /* Overlay the editor, but inherit the sheet's own padding so the hint
+     sits exactly where the first typed line will appear (top:0/left:0
+     against the padding box had it drifting up-left by the padding). */
+  position: absolute;
+  inset: 0;
+  padding: inherit;
+  color: var(--muted);
+  pointer-events: none;
+}
+.article-tiptap table {
+  width: 100%;
+  margin: 12px 0;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+.article-tiptap th,
+.article-tiptap td {
+  min-width: 72px;
+  padding: 7px 9px;
+  border: 1px solid var(--border);
+  vertical-align: top;
+}
+.article-tiptap th {
+  background: color-mix(in srgb, var(--text) 7%, transparent);
+  font-weight: 650;
+}
+.article-tiptap .selectedCell {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+}
+.article-tiptap img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 12px 0;
+  border-radius: 12px;
+}
+.article-tiptap ul[data-type="taskList"] {
+  padding-left: 2px;
+  list-style: none;
+}
+.article-tiptap ul[data-type="taskList"] li {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+}
+.article-tiptap ul[data-type="taskList"] li > label {
+  flex: none;
+  margin-top: 2px;
+}
+.article-tiptap ul[data-type="taskList"] li input {
+  width: 17px;
+  height: 17px;
+  appearance: auto;
+  accent-color: var(--accent);
+}
+.article-tiptap ul[data-type="taskList"] li > div {
+  min-width: 0;
+  flex: 1;
+}
+.article-bubble {
+  z-index: 1200;
+  /* TipTap/Floating UI positions by the bubble's left edge; the shared
+     .rich-editor-bubble centering transform would shift it off-screen. */
+  transform: none;
 }
 

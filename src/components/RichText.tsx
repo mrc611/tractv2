@@ -20,7 +20,7 @@ function safeUrl(raw: string) {
   }
 }
 
-function Spoiler({ children }: { children: ReactNode }) {
+export function Spoiler({ children }: { children: ReactNode }) {
   const [open, setOpen] = useState(false);
   return (
     <span

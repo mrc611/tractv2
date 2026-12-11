@@ -4,6 +4,11 @@ import { publish } from "@/lib/events";
 import { putSecret, takeSecrets } from "@/lib/secret-relay";
 import { ENVELOPE_RE } from "@/lib/protocol";
 import { stripRichText } from "@/lib/rich-text";
+import {
+  MAX_RICH_JSON_CHARS,
+  richDocToText,
+  sanitizeRichDoc,
+} from "@/lib/rich-blocks";
 import { getReaction } from "@/lib/reactions";
 import { createHash, createHmac, randomUUID, randomBytes } from "node:crypto";
 import { db } from "@/db";
@@ -15,6 +20,7 @@ import {
   messages,
   calls,
   contacts,
+  contactRemovals,
   channelOptOuts,
   pushSubscriptions,
   sessions,
@@ -48,18 +54,17 @@ import {
   digest,
   fail,
   hashPassword,
-  hashPasscode,
   isSuperuser,
   limit,
   logSecurity,
   logout,
   messageAccess,
-  phone,
   publicUser,
   session,
   sessionCookiePolicy,
   snapshot,
   value,
+  visibleAvatar,
 } from "@/lib/server";
 export const dynamic = "force-dynamic";
 // SDP is a line protocol: the final CRLF is required by WebRTC parsers.
@@ -70,7 +75,7 @@ function sessionDescription(input: unknown) {
   return description.replace(/\n/g, "\r\n") + "\r\n";
 }
 // A syntactically valid, deliberately unmatchable hash. Used when the login
-// phone is unknown so the scrypt work (and therefore the response time) is the
+// is unknown so the scrypt work (and therefore the response time) is the
 // same as for an existing account.
 const DUMMY_PASSWORD_HASH = "0".repeat(32) + ":" + "0".repeat(128);
 const MEDIA_DATA =
@@ -79,6 +84,18 @@ function mediaData(input: unknown) {
   const media = value(input, 6000000);
   if (!MEDIA_DATA.test(media)) fail("Формат файла не поддерживается");
   return media;
+}
+// Sticker messages reference a catalog asset parsed from GitHub (see
+// scripts/import-animated-assets.mjs) by path instead of an uploaded blob:
+// /animated-emoji/v1/<category>/<file>.tgs or the sticker pack path.
+const STICKER_RE =
+  /^\/(animated-emoji\/v1|stickers\/claude-code\/v1)\/[A-Za-z0-9_+\-/]+\.tgs$/;
+function stickerMedia(input: unknown) {
+  const raw = typeof input === "string" ? input.trim() : "";
+  const path = raw.startsWith("/") ? raw : `/${raw}`;
+  if (!STICKER_RE.test(path) || path.includes(".."))
+    fail("Неизвестный стикер");
+  return path;
 }
 // The channel-post footer signature is a label chosen by the owner at
 // publish time. The server derives it from the owner's profile instead of
@@ -98,6 +115,25 @@ function channelSignature(
 }
 function signatureMode(body: Record<string, unknown>) {
   return body.authorSignatureMode ?? body.signatureMode;
+}
+// «Статья» bodies arrive as untrusted editor JSON (or a JSON string).
+// Rebuild them from the allowlist before storing: only known block/mark
+// types survive, links and images are scheme-checked, sizes are capped.
+// The stored `text` is always the document's plain form, so previews,
+// search, pins and non-rich contexts never need the block model.
+function articleFromBody(input: unknown) {
+  let docInput: unknown = input;
+  if (typeof input === "string") {
+    if (input.length > MAX_RICH_JSON_CHARS) fail("Статья слишком большая");
+    try {
+      docInput = JSON.parse(input);
+    } catch {
+      fail("Повреждённый документ статьи");
+    }
+  }
+  const doc = sanitizeRichDoc(docInput);
+  if (!doc) return fail("Пустой или повреждённый документ статьи");
+  return { json: JSON.stringify(doc), text: richDocToText(doc) };
 }
 // Attachments live on the server for an hour only; a device that still has the
 // file must upload it again when it forwards or saves the message.
@@ -144,7 +180,7 @@ function error(e: unknown) {
       {
         error: String(cause.constraint || "").includes("handle")
           ? "Этот ID уже занят"
-          : "Этот номер уже используется",
+          : "Этот email уже используется",
       },
       409,
     );
@@ -279,13 +315,12 @@ async function handlePost(
       return json({ ok: true });
     }
     if (action === "login") {
-      // Login by handle (preferred) with a phone fallback for accounts that
-      // have not been migrated yet. Phone-based auth is being retired.
+      // Login is by @ID handle only.
       const rawLogin =
         typeof b.login === "string"
           ? b.login
-          : typeof b.phone === "string"
-            ? b.phone
+          : typeof b.handle === "string"
+            ? b.handle
             : "";
       const login = rawLogin.trim().replace(/^@+/, "").toLowerCase();
       await limit("login:" + ip, 65);
@@ -294,12 +329,7 @@ async function handlePost(
         ? await db
             .select()
             .from(users)
-            .where(
-              or(
-                eq(users.handle, login),
-                eq(users.phone, rawLogin.trim()),
-              ),
-            )
+            .where(eq(users.handle, login))
             .limit(1)
         : [];
       if (!p || !checkPassword(b.password, p.password || DUMMY_PASSWORD_HASH)) {
@@ -347,6 +377,9 @@ async function handlePost(
       const handle = handleRaw.trim().replace(/^@+/, "").toLowerCase();
       if (!/^[a-z0-9_]{3,32}$/.test(handle))
         fail("ID: 3–32 символа, латиница, цифры и подчёркивание");
+      // @611 is the reserved superuser identity (see isSuperuser): only the
+      // environment bootstrap may claim it, never an invite registration.
+      if (handle === "611") fail("Этот ID зарезервирован", 403);
       const password = hashPassword(b.password),
         name = value(b.name, 60, 2);
       const id = await db.transaction(async (tx) => {
@@ -371,7 +404,6 @@ async function handlePost(
             "tract-main",
           name,
           handle,
-          phone: null,
           password,
           avatar: "",
           bio: "",
@@ -382,7 +414,6 @@ async function handlePost(
             sounds: false,
             enterSend: true,
             animations: true,
-            hidePhone: false,
           },
         });
         const savedId = randomUUID();
@@ -440,12 +471,7 @@ async function handlePost(
       const [p] = await db
         .select()
         .from(users)
-        .where(
-          or(
-            eq(users.handle, login),
-            eq(users.phone, rawLogin.trim()),
-          ),
-        )
+        .where(eq(users.handle, login))
         .limit(1);
       if (!p) throw new ApiError("Пользователь не найден", 404);
       await limit("recovery-account:" + p.id, 10);
@@ -620,31 +646,6 @@ async function handlePost(
         .where(and(eq(sessions.userId, uid), ne(sessions.token, current)));
       return json({ ok: true });
     }
-    if (action === "passcode-set") {
-      await limit("passcode:" + uid, 30);
-      const next =
-        typeof b.passcode === "string" ? b.passcode.trim() : null;
-      const current =
-        typeof b.current === "string" ? b.current.trim() : "";
-      // Код уже установлен: если старый код передан — проверяем его. Это
-      // защищает смену с другого устройства, но не блокирует первый ввод на
-      // устройстве без локального кода (серверный хеш — только зеркало).
-      if (me.passcodeHash && current && !checkPassword(current, me.passcodeHash)) {
-        fail("Текущий код неверен", 403);
-      }
-      if (next) {
-        await db
-          .update(users)
-          .set({ passcodeHash: hashPasscode(next) })
-          .where(eq(users.id, uid));
-      } else {
-        await db
-          .update(users)
-          .set({ passcodeHash: null })
-          .where(eq(users.id, uid));
-      }
-      return json({ ok: true });
-    }
     if (action === "recovery-codes-status") {
       const rows = await db
         .select({ usedAt: recoveryCodes.usedAt })
@@ -709,6 +710,8 @@ async function handlePost(
         // cleared — it is the root of the workspace role model.
         if (me.handle === "611" && handle !== "611")
           fail("ID @611 нельзя изменить", 403);
+        if (handle === "611" && me.handle !== "611")
+          fail("Этот ID зарезервирован", 403);
         if (handle && !/^[a-z0-9_]{3,32}$/.test(handle))
           fail("ID: 3–32 символа, латиница, цифры и подчёркивание");
         if (handle) {
@@ -760,17 +763,25 @@ async function handlePost(
     }
     if (action === "preferences") {
       const key = value(b.key, 24);
-      if (
-        !["notifications", "sounds", "hidePhone", "animations"].includes(
-          key,
-        ) ||
-        typeof b.enabled !== "boolean"
+      const booleanKeys = [
+        "notifications",
+        "sounds",
+        "animations",
+        "onlineStatus",
+      ];
+      if (!booleanKeys.includes(key) && key !== "avatarVisibility")
+        fail("Неизвестная настройка");
+      if (booleanKeys.includes(key)) {
+        if (typeof b.enabled !== "boolean")
+          fail("Неизвестная настройка");
+      } else if (
+        !["none", "contacts", "everyone"].includes(b.enabled as string)
       )
         fail("Неизвестная настройка");
       await db
         .update(users)
         .set({
-          preferences: { ...me.preferences, [key]: b.enabled as boolean },
+          preferences: { ...me.preferences, [key]: b.enabled as string | boolean },
         })
         .where(eq(users.id, uid));
       return json({ ok: true });
@@ -808,7 +819,21 @@ async function handlePost(
       if (!/^[A-Za-z0-9+/]{43}=$/.test(publicKey)) fail("Некорректный ключ");
       if (me.publicKey && me.publicKey !== publicKey)
         fail("Секретные чаты привязаны к первому устройству", 409);
-      await db.update(users).set({ publicKey }).where(eq(users.id, uid));
+      // The update itself is conditional, so two concurrent first publishes
+      // cannot both win: the loser gets a 409 instead of silently orphaning
+      // the private key matching the published public key.
+      const claimed = await db
+        .update(users)
+        .set({ publicKey })
+        .where(
+          and(
+            eq(users.id, uid),
+            or(isNull(users.publicKey), eq(users.publicKey, publicKey)),
+          ),
+        )
+        .returning({ id: users.id });
+      if (!claimed.length)
+        fail("Секретные чаты привязаны к первому устройству", 409);
       return json({ ok: true });
     }
     if (action === "lookup") {
@@ -818,49 +843,37 @@ async function handlePost(
           ? b.query
           : typeof b.handle === "string"
             ? b.handle
-            : typeof b.phone === "string"
-              ? b.phone
-              : "",
+            : "",
       ).trim();
-      let p: typeof users.$inferSelect | undefined;
-      if (/^[+\d][\d\s()-]{7,}$/.test(raw)) {
-        [p] = await db
-          .select()
-          .from(users)
-          .where(
-            and(
-              eq(users.phone, phone(raw)),
-              eq(users.workspace, me.workspace),
-            ),
-          )
-          .limit(1);
-        if (!p || (p.preferences.hidePhone && me.role !== "admin"))
-          throw new ApiError("Контакт с таким номером не найден", 404);
-      } else {
-        const handle = raw.replace(/^@+/, "").toLowerCase();
-        if (!/^[a-z0-9_]{3,32}$/.test(handle))
-          throw new ApiError("Введите @ID или номер телефона", 400);
-        [p] = await db
-          .select()
-          .from(users)
-          .where(
-            and(
-              eq(users.handle, handle),
-              eq(users.workspace, me.workspace),
-              eq(users.discoverable, true),
-            ),
-          )
-          .limit(1);
-        if (!p)
-          throw new ApiError(
-            "Пользователь с таким ID не найден или скрыт из поиска",
-            404,
-          );
-      }
+      const handle = raw.replace(/^@+/, "").toLowerCase();
+      if (!/^[a-z0-9_]{3,32}$/.test(handle))
+        throw new ApiError("Введите @ID", 400);
+      const [p] = await db
+        .select()
+        .from(users)
+        .where(
+          and(
+            eq(users.handle, handle),
+            eq(users.workspace, me.workspace),
+            eq(users.discoverable, true),
+          ),
+        )
+        .limit(1);
+      if (!p)
+        throw new ApiError(
+          "Пользователь с таким ID не найден или скрыт из поиска",
+          404,
+        );
       if (p.id === uid) throw new ApiError("Это ваш собственный ID", 400);
       if (me.role !== "admin" && p.role === "admin")
         throw new ApiError("Пользователь не найден", 404);
-      return json({ person: publicUser(p) });
+      const viewerContacts = await db
+        .select({ contactId: contacts.contactId })
+        .from(contacts)
+        .where(eq(contacts.ownerId, me.id));
+      const person = publicUser(p);
+      person.avatar = visibleAvatar(p, me.id, new Set(viewerContacts.map((r) => r.contactId)));
+      return json({ person });
     }
     if (action === "secret-send") {
       await limit("secret-send:" + uid, 240);
@@ -1090,11 +1103,22 @@ async function handlePost(
     if (action === "channel-join") {
       const chatId = value(b.chatId, 60);
       const [ch] = await db
-        .select({ id: chats.id })
+        .select({ id: chats.id, owner: chats.owner })
         .from(chats)
         .where(and(eq(chats.id, chatId), eq(chats.kind, "channel")))
         .limit(1);
       if (!ch) fail("Канал не найден", 404);
+      // Chats have no workspace column: the owner's workspace gates joining
+      // a private channel. The official Tract channel is global by design.
+      if (ch.id !== TRACT_CHANNEL_ID) {
+        const [ownerRow] = await db
+          .select({ workspace: users.workspace })
+          .from(users)
+          .where(eq(users.id, ch.owner))
+          .limit(1);
+        if (!ownerRow || ownerRow.workspace !== me.workspace)
+          fail("Канал не найден", 404);
+      }
       await db.transaction(async (t) => {
         await t
           .delete(channelOptOuts)
@@ -1126,6 +1150,14 @@ async function handlePost(
         .insert(contacts)
         .values({ ownerId: uid, contactId: userId })
         .onConflictDoNothing();
+      await db
+        .delete(contactRemovals)
+        .where(
+          and(
+            eq(contactRemovals.ownerId, uid),
+            eq(contactRemovals.contactId, userId),
+          ),
+        );
       return json({ ok: true });
     }
     if (action === "remove-contact") {
@@ -1134,6 +1166,12 @@ async function handlePost(
       await db
         .delete(contacts)
         .where(and(eq(contacts.ownerId, uid), eq(contacts.contactId, userId)));
+      // Remember the removal so the snapshot backfill does not resurrect
+      // this contact from shared chat history on the next sync.
+      await db
+        .insert(contactRemovals)
+        .values({ ownerId: uid, contactId: userId })
+        .onConflictDoNothing();
       return json({ ok: true });
     }
     if (
@@ -1283,17 +1321,31 @@ async function handlePost(
       // Channels are broadcast-only: subscribers read, the creator posts.
       if (chat.kind === "channel" && chat.owner !== uid)
         fail("Только создатель канала может публиковать сообщения", 403);
-      const text = value(
-          b.text ?? "",
-          chat.kind === "secret"
-            ? 20000
-            : chat.kind === "channel"
-              ? 10000
-              : 6000,
-          0,
-        ),
-        type = value(b.type ?? "text", 20);
-      if (!["text", "photo", "file", "voice"].includes(type))
+      const type = value(b.type ?? "text", 20);
+      // «Статья»: a block document replaces the markup text entirely. The
+      // stored text is the document's plain form (see articleFromBody).
+      const wantsArticle = b.richJson !== undefined && b.richJson !== null;
+      let article: ReturnType<typeof articleFromBody> | null = null;
+      if (wantsArticle) {
+        if (chat.kind !== "channel" || chat.owner !== uid)
+          fail("Статья доступна только владельцу канала", 403);
+        if (type !== "text")
+          fail("Статья не может иметь отдельный тип вложения");
+        article = articleFromBody(b.richJson);
+        if (!article.text) fail("Статья пустая");
+      }
+      const text = article
+        ? article.text
+        : value(
+            b.text ?? "",
+            chat.kind === "secret"
+              ? 20000
+              : chat.kind === "channel"
+                ? 10000
+                : 6000,
+            0,
+          );
+      if (!["text", "photo", "file", "voice", "sticker"].includes(type))
         fail("Неверный формат сообщения");
       if (type !== "text") await limit("media-send:" + uid, 30);
       if (type === "text" && !text) fail("Введите сообщение");
@@ -1303,7 +1355,12 @@ async function handlePost(
           !ENVELOPE_RE.test(text))
       )
         fail("Секретные сообщения должны быть зашифрованы на устройстве");
-      const media = type === "text" ? null : mediaData(b.media);
+      const media =
+        type === "text"
+          ? null
+          : type === "sticker"
+            ? stickerMedia(b.sticker ?? b.media)
+            : mediaData(b.media);
       if (type === "photo" && !media?.startsWith("data:image/"))
         fail("Выберите изображение");
       if (type === "voice" && !media?.startsWith("data:audio/"))
@@ -1339,6 +1396,7 @@ async function handlePost(
                 ? new Date(Date.now() + chat.timerSeconds * 1000)
                 : null,
             authorSignature,
+            richJson: article?.json ?? null,
             encrypted: chat.kind === "secret",
           })
           .onConflictDoNothing()
@@ -1405,14 +1463,41 @@ async function handlePost(
       } else {
         if (m.senderId !== uid)
           fail("Можно изменять только свои сообщения", 403);
-        const text = value(
-          b.text,
-          chat.kind === "secret"
-            ? 20000
-            : chat.kind === "channel"
-              ? 10000
-              : 6000,
-        );
+        const replacesMedia =
+          typeof b.media === "string" && b.media.length > 0;
+        // «Статья» edits carry the block document; its plain form becomes
+        // the stored text. An explicit null converts the post back to an
+        // ordinary markup post, and a text-only edit of an article clears
+        // the document so stale blocks never outlive the new text.
+        const wantsArticle = b.richJson !== undefined && b.richJson !== null;
+        let article: ReturnType<typeof articleFromBody> | null = null;
+        if (wantsArticle) {
+          if (chat.kind !== "channel" || chat.owner !== uid)
+            fail("Статья доступна только владельцу канала", 403);
+          article = articleFromBody(b.richJson);
+          if (!article.text && !replacesMedia && !m.media)
+            fail("Статья пустая");
+        }
+        // A media post may keep an empty caption when its attachment is
+        // being replaced or already exists; a text-only message may not
+        // become empty.
+        const text = article
+          ? article.text
+          : value(
+              typeof b.text === "string" ? b.text : "",
+              chat.kind === "secret"
+                ? 20000
+                : chat.kind === "channel"
+                  ? 10000
+                  : 6000,
+              chat.kind === "secret" || (!replacesMedia && !m.media) ? 1 : 0,
+            );
+        const richJsonUpdate: Record<string, unknown> =
+          b.richJson !== undefined
+            ? { richJson: article?.json ?? null }
+            : m.richJson
+              ? { richJson: null }
+              : {};
         if (
           chat.kind === "secret" &&
           !ENVELOPE_RE.test(text)
@@ -1433,10 +1518,21 @@ async function handlePost(
           mediaUpdate.type = nextType;
           mediaUpdate.fileName = b.fileName ? value(b.fileName, 300) : null;
           mediaUpdate.duration = 0;
+          mediaUpdate.mediaVersion = sql`${messages.mediaVersion} + 1`;
+          // Delivery tracking belonged to the old attachment.
+          await db
+            .delete(mediaDeliveries)
+            .where(eq(mediaDeliveries.messageId, m.id));
         }
         await db
           .update(messages)
-          .set({ text, edited: true, ...signatureUpdate, ...mediaUpdate })
+          .set({
+            text,
+            edited: true,
+            ...signatureUpdate,
+            ...richJsonUpdate,
+            ...mediaUpdate,
+          })
           .where(eq(messages.id, m.id));
       }
       return json({ ok: true });
@@ -1519,8 +1615,11 @@ async function handlePost(
     }
     if (action === "pin-message") {
       const { message: m, chat } = await getMessage();
-      if (chat.kind === "group" && chat.owner !== uid)
-        fail("Закреплять сообщения может создатель группы", 403);
+      if (
+        (chat.kind === "group" || chat.kind === "channel") &&
+        chat.owner !== uid
+      )
+        fail("Только создатель чата может закреплять сообщения", 403);
       await db
         .update(chats)
         .set({
@@ -1544,7 +1643,10 @@ async function handlePost(
       const { chat: dest } = await getChat();
       if (m.encrypted || dest.kind === "secret")
         fail("Секретные сообщения нельзя пересылать");
-      const media = copiedMedia(m.media, b.media);
+      const media =
+        m.type === "sticker"
+          ? stickerMedia(m.media)
+          : copiedMedia(m.media, b.media);
       const [sender] = await db
         .select({ name: users.name })
         .from(users)
@@ -1564,6 +1666,9 @@ async function handlePost(
             dest.kind !== "saved"
               ? stripRichText(m.text)
               : m.text,
+          // Block documents stay articles only inside channel contexts;
+          // elsewhere the plain text above is the whole message.
+          richJson: dest.kind === "channel" ? m.richJson : null,
           media,
           createdAt: new Date(),
           forwardedFrom: m.forwardedFrom || sender?.name || "Пользователь",
@@ -1607,7 +1712,10 @@ async function handlePost(
         id: randomUUID(),
         chatId: r.id,
         senderId: uid,
-        media: copiedMedia(m.media, b.media),
+        media:
+          m.type === "sticker"
+            ? stickerMedia(m.media)
+            : copiedMedia(m.media, b.media),
         createdAt: new Date(),
         authorSignature: "",
         reactions: {},
@@ -1617,8 +1725,11 @@ async function handlePost(
       return json({ ok: true });
     }
     if (action === "call-delete") {
+      await limit("call-delete:" + uid, 60);
       // Bulk-remove finished calls from my history (the «Изм.» mode on the
-      // calls screen). Live signaling rows are never deletable.
+      // calls screen). Live signaling rows are never deletable, but a call
+      // ringing longer than a minute is already shown as missed/cancelled
+      // in the snapshot and must be removable too.
       const ids = Array.isArray(b.ids)
         ? [
             ...new Set(
@@ -1636,7 +1747,13 @@ async function handlePost(
           and(
             inArray(calls.id, ids),
             or(eq(calls.caller, uid), eq(calls.callee, uid)),
-            notInArray(calls.status, ["ringing", "connected"]),
+            or(
+              notInArray(calls.status, ["ringing", "connected"]),
+              and(
+                eq(calls.status, "ringing"),
+                lte(calls.createdAt, new Date(Date.now() - 60000)),
+              ),
+            ),
           ),
         );
       return json({ ok: true });
@@ -1744,6 +1861,8 @@ async function handlePost(
           })
           .where(eq(calls.id, id));
       } else {
+        if (c.status !== "ringing" && c.status !== "connected")
+          fail("Звонок уже завершён", 409);
         if (
           !b.candidate ||
           JSON.stringify(b.candidate).length > 3000 ||
@@ -1790,7 +1909,6 @@ async function handlePost(
           workspace: me.workspace,
           name,
           handle,
-          phone: null,
           password,
           role: b.role === "admin" ? "admin" : "user",
           avatar: "",
@@ -1842,6 +1960,8 @@ async function handlePost(
           typeof b.handle === "string"
             ? b.handle.trim().replace(/^@+/, "").toLowerCase()
             : p.handle;
+        if (targetHandle === "611" && p.handle !== "611")
+          fail("Этот ID зарезервирован", 403);
         const newRole =
           p.handle === "611" ? "admin" : b.role === "admin" ? "admin" : "user";
         await db
@@ -1868,8 +1988,14 @@ async function handlePost(
       const now = Date.now(),
         since24 = new Date(now - 86400000),
         since7 = new Date(now - 7 * 86400000);
-      const [wsUsers, activeCalls, calls24, recentEvents, events7, chatRows] =
-        await Promise.all([
+      const [
+        wsUsers,
+        activeCallsAll,
+        calls24All,
+        recentEvents,
+        events7,
+        chatRows,
+      ] = await Promise.all([
           db
             .select({
               id: users.id,
@@ -1877,6 +2003,7 @@ async function handlePost(
               handle: users.handle,
               role: users.role,
               lastSeen: users.lastSeen,
+              preferences: users.preferences,
             })
             .from(users)
             .where(eq(users.workspace, me.workspace)),
@@ -1898,8 +2025,19 @@ async function handlePost(
             .select()
             .from(securityEvents)
             .where(gte(securityEvents.createdAt, since7)),
-          db.select({ kind: chats.kind }).from(chats),
+          db
+            .select({ kind: chats.kind })
+            .from(chats)
+            .innerJoin(users, eq(users.id, chats.owner))
+            .where(eq(users.workspace, me.workspace)),
         ]);
+      // Calls carry no workspace column; keep only this workspace's traffic
+      // (the @611 console is per-workspace like everything else).
+      const wsIds = new Set(wsUsers.map((u) => u.id));
+      const inWorkspace = (c: typeof calls.$inferSelect) =>
+        wsIds.has(c.caller) || wsIds.has(c.callee);
+      const activeCalls = activeCallsAll.filter(inWorkspace);
+      const calls24 = calls24All.filter(inWorkspace);
       const byId = new Map(wsUsers.map((u) => [u.id, u]));
       const personLabel = (id: string | null) => {
         if (!id) return null;
@@ -1930,11 +2068,25 @@ async function handlePost(
         db
           .select({ n: sql<number>`count(*)::int` })
           .from(messages)
-          .where(sql`${messages.text} like '611.2.%'`),
+          .innerJoin(chats, eq(chats.id, messages.chatId))
+          .innerJoin(users, eq(users.id, chats.owner))
+          .where(
+            and(
+              sql`${messages.text} like '611.2.%'`,
+              eq(users.workspace, me.workspace),
+            ),
+          ),
         db
           .select({ n: sql<number>`count(*)::int` })
           .from(messages)
-          .where(sql`${messages.text} like '611.1.%'`),
+          .innerJoin(chats, eq(chats.id, messages.chatId))
+          .innerJoin(users, eq(users.id, chats.owner))
+          .where(
+            and(
+              sql`${messages.text} like '611.1.%'`,
+              eq(users.workspace, me.workspace),
+            ),
+          ),
       ]);
       const failedCalls24 = calls24.filter((c) =>
         ["missed", "cancelled", "declined"].includes(c.status),
@@ -2020,7 +2172,9 @@ async function handlePost(
         stats: {
           totalUsers: wsUsers.length,
           onlineNow: wsUsers.filter(
-            (u) => u.lastSeen.getTime() > now - 180000,
+            (u) =>
+              (u.preferences?.onlineStatus !== false &&
+                u.lastSeen.getTime() > now - 180000),
           ).length,
           admins: wsUsers.filter((u) => u.role === "admin").length,
           activeCalls: activeCalls.length,

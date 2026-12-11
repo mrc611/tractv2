@@ -59,6 +59,7 @@ COPY --chown=tract:tract scripts/migrate-logins.ts ./scripts/migrate-logins.ts
 COPY --chown=tract:tract scripts/migrate-email.ts ./scripts/migrate-email.ts
 COPY --chown=tract:tract scripts/migrate-recovery.ts ./scripts/migrate-recovery.ts
 COPY --chown=tract:tract scripts/drop-legacy-secret-relay.mjs ./scripts/drop-legacy-secret-relay.mjs
+COPY --chown=tract:tract scripts/drop-legacy-schema-columns.mjs ./scripts/drop-legacy-schema-columns.mjs
 COPY --chown=tract:tract scripts/container-start.sh ./scripts/container-start.sh
 RUN chmod 0555 ./scripts/container-start.sh
 USER tract

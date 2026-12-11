@@ -4,7 +4,7 @@
 // (scripts/ensure-tract-channel.ts). Its fixed id lets registration paths
 // subscribe new users without a lookup, and its posts carry the changelog.
 import { createHash } from "node:crypto";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { db } from "../db";
 import { channelOptOuts, chats, members, messages, users } from "../db/schema";
 import { CHANGELOG } from "./changelog";
@@ -19,8 +19,8 @@ function postId(seed: string): string {
   return `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-8${h.slice(17, 20)}-${h.slice(20, 32)}`;
 }
 
-// Chronological: older changelog entries first, then the welcome post, then
-// the login announcement on top. Fixed ids make seeding idempotent.
+// Chronological: older changelog entries first, then the welcome post.
+// Fixed ids make seeding idempotent.
 export function tractChannelPosts(): { id: string; text: string }[] {
   const posts: { seed: string; text: string }[] = [];
   for (const entry of [...CHANGELOG].reverse())
@@ -38,16 +38,6 @@ export function tractChannelPosts(): { id: string; text: string }[] {
         "Здесь публикуются журнал изменений, анонсы новых функций и важные уведомления. " +
         "Подписка оформлена автоматически — от канала можно отписаться в любой момент.",
     },
-    {
-      seed: "tract-logins-announcement",
-      text:
-        "Вход теперь по логину (ID), а не по номеру телефона.\n\n" +
-        "Ваш пароль не изменился — просто входите по своему @ID. Рекомендуем:\n" +
-        "• Если ваш ID совпадает с внутренним идентификатором, смените его в настройках.\n" +
-        "• Перед отправкой проверяйте, что получатель — именно тот @ID.\n" +
-        "• Для чувствительных тем используйте секретные чаты: сообщения шифруются на устройствах (611/2) и не хранятся на сервере.\n" +
-        "• Контакты теперь живут отдельно от чатов: удаление переписки не удаляет контакт.",
-    },
   );
   return posts.map((p) => ({ id: postId(p.seed), text: p.text }));
 }
@@ -58,13 +48,24 @@ export async function ensureTractChannel(): Promise<string | null> {
   const [byHandle] = await db
     .select()
     .from(users)
-    .where(eq(users.handle, "611"))
+    .where(
+      and(
+        eq(users.handle, "611"),
+        eq(
+          users.workspace,
+          process.env.TRACT_WORKSPACE_ID?.trim() || "tract-main",
+        ),
+      ),
+    )
     .limit(1);
-  let owner = byHandle;
-  if (owner && owner.role !== "admin") {
-    await db.update(users).set({ role: "admin" }).where(eq(users.id, owner.id));
-    owner = { ...owner, role: "admin" };
-  }
+  // Only an account that is already an administrator may own the channel:
+  // the handle alone must never be promoted, or anyone who somehow claimed
+  // @611 would become superuser on the next restart.
+  let owner = byHandle?.role === "admin" ? byHandle : undefined;
+  if (byHandle && !owner)
+    console.log(
+      `Account @611 (${byHandle.id}) is not an administrator; not promoting it.`,
+    );
   if (!owner) {
     const [admin] = await db
       .select()

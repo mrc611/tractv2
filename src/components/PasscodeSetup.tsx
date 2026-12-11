@@ -1,32 +1,43 @@
 "use client";
 
 import { useState } from "react";
-import { ArrowLeft, Lock, LoaderCircle } from "lucide-react";
-import { api } from "@/lib/types";
+import { ChevronRight, Lock, LoaderCircle } from "lucide-react";
 import { haptic, tapHaptic } from "@/lib/haptics";
 import {
   removePasscode,
   setPasscode,
+  setPasscodeTypePref,
   verifyPasscode,
+  getPasscodeType,
+  isValidPasscode,
+  PASSCODE_LENGTHS,
   getAutoLock,
   setAutoLock,
   AUTO_LOCK_OPTIONS,
   autoLockLabel,
   type AutoLockMinutes,
+  type PasscodeType,
 } from "@/lib/passcode";
+import {
+  PasscodeDots,
+  PasscodeIntroIcon,
+  PasscodeKeypad,
+  PasscodeTypeSheet,
+} from "./PasscodeEntry";
 import { FormError } from "./ui";
 
-const DOT_COUNT = 4;
-
-// Настройка кода блокировки приложения: включение, смена и выключение.
-// Хеш пишется и на сервер (аккаунт), и в localStorage устройства, так что
-// экран блокировки работает офлайн и переживает смену браузера.
+// Настройка код-пароля: включение, смена и выключение — в дизайне Telegram
+// iOS (экран с фирменной иконкой Tract, виды кода, своя клавиатура).
+// Код чисто локальный, как Local Passcode в Telegram: хеш живёт только в
+// localStorage этого устройства, сервер о нём не знает, экран блокировки
+// работает офлайн, а на новом устройстве код включают заново отдельно.
 export function PasscodeSetup({
   userId,
   hasPasscode,
   onDone,
 }: {
   userId: string;
+  // Только локальная запись этого устройства: сервер код не хранит.
   hasPasscode: boolean;
   onDone: (has: boolean) => void;
 }) {
@@ -34,22 +45,27 @@ export function PasscodeSetup({
     "idle",
   );
   const [intent, setIntent] = useState<"change" | "remove">("change");
+  const [type, setType] = useState<PasscodeType>(() => getPasscodeType(userId));
+  const [sheetOpen, setSheetOpen] = useState(false);
   const [value, setValue] = useState("");
   const [newCode, setNewCode] = useState("");
-  const [currentCode, setCurrentCode] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [autoLock, setAutoLockState] = useState<AutoLockMinutes>(() =>
     getAutoLock(userId),
   );
 
+  const pinLen = type === "alnum" ? 0 : PASSCODE_LENGTHS[type];
+  const complete = (code: string) =>
+    type === "alnum" ? isValidPasscode(code, "alnum") : code.length === pinLen;
+
   const append = (digit: string) => {
-    if (busy || value.length >= DOT_COUNT) return;
+    if (busy || (type !== "alnum" && value.length >= pinLen)) return;
     tapHaptic();
     const next = value + digit;
     setValue(next);
     // Как в Telegram iOS: шаг продолжается сразу после ввода последней цифры.
-    if (next.length === DOT_COUNT) void submit(next);
+    if (type !== "alnum" && next.length === pinLen) void submit(next);
   };
 
   const back = () => {
@@ -58,13 +74,27 @@ export function PasscodeSetup({
     setValue((v) => v.slice(0, -1));
   };
 
+  const pickType = (next: PasscodeType) => {
+    setType(next);
+    setPasscodeTypePref(userId, next);
+    setSheetOpen(false);
+    setValue("");
+    setError("");
+    // Смена вида посреди подтверждения начинает цепочку заново.
+    if (step === "confirm") {
+      setNewCode("");
+      setStep("new");
+    }
+  };
+
   const submit = async (codeOverride?: string) => {
     const code = codeOverride ?? value;
-    if (code.length !== DOT_COUNT || busy) return;
+    if (busy || !complete(code)) return;
     setBusy(true);
     setError("");
     try {
       if (step === "current") {
+        // Проверка только локальная: сервер код не знает (как в Telegram).
         const result = await verifyPasscode(userId, code);
         if (!result.ok) {
           setError(
@@ -76,10 +106,8 @@ export function PasscodeSetup({
           setValue("");
           return;
         }
-        setCurrentCode(code);
         setValue("");
         if (intent === "remove") {
-          await api("passcode-set", { passcode: null, current: code });
           removePasscode(userId);
           haptic(10);
           onDone(false);
@@ -97,11 +125,8 @@ export function PasscodeSetup({
           setValue("");
           return;
         }
-        await api("passcode-set", {
-          passcode: code,
-          current: currentCode || undefined,
-        });
-        await setPasscode(userId, code);
+        await setPasscode(userId, code, type);
+        setPasscodeTypePref(userId, type);
         haptic(10);
         onDone(true);
       }
@@ -114,205 +139,200 @@ export function PasscodeSetup({
     }
   };
 
-  const dots = [...Array(DOT_COUNT)].map((_, i) => (
-    <span
-      key={i}
-      className={`tg-passcode-dot${i < value.length ? " on" : ""}`}
-      aria-hidden="true"
-    />
-  ));
-
   const stepLabel =
     step === "current"
-      ? "Введите текущий код"
+      ? "Введите текущий код-пароль"
       : step === "new"
-        ? "Придумайте код блокировки"
+        ? "Введите код-пароль"
         : step === "confirm"
-          ? "Повторите код"
+          ? "Повторите код-пароль"
           : "";
+
+  const introBoxes = type === "alnum" ? 4 : PASSCODE_LENGTHS[type];
 
   return (
     <section
       className="tg-settings-page tg-passcode-settings"
-      aria-label="Код блокировки"
+      aria-label="Код-пароль"
     >
       <div className="tg-settings-scroll">
-        {step === "idle" && (
+        {step === "idle" && !hasPasscode && (
+          <div className="tg-passcode-intro">
+            <div className="passcode-boxes" aria-hidden="true">
+              {[...Array(introBoxes)].map((_, i) => (
+                <span key={i} className="passcode-box">
+                  *
+                </span>
+              ))}
+            </div>
+            <PasscodeIntroIcon />
+            <h3 className="tg-passcode-intro-title">Код-пароль</h3>
+            <p className="tg-passcode-intro-text">
+              После установки кода-пароля над списком чатов появится значок
+              замка для блокировки и разблокировки приложения.
+            </p>
+            <button
+              type="button"
+              className="tg-passcode-pill tg-passcode-pill-wide"
+              onClick={() => {
+                tapHaptic();
+                setIntent("change");
+                setError("");
+                setValue("");
+                setStep("new");
+              }}
+            >
+              Включить код-пароль
+            </button>
+            <p className="tg-passcode-intro-warn">
+              Важно: если Вы забудете код-пароль, Вам придётся выйти из
+              аккаунта, и все секретные чаты на этом устройстве будут утеряны.
+            </p>
+          </div>
+        )}
+        {step === "idle" && hasPasscode && (
           <div className="tg-card tg-section-group">
-            {hasPasscode ? (
-              <>
-                <div className="tg-row static">
-                  <span className="tg-icon blue">
-                    <Lock size={17} />
-                  </span>
-                  <span className="tg-row-copy">
-                    Код блокировки включён
-                    <small>
-                      Требуется при открытии приложения и после возвращения из
-                      фона
-                    </small>
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  className="tg-row"
-                  onClick={() => {
-                    tapHaptic();
-                    setIntent("change");
-                    setError("");
-                    setValue("");
-                    setStep("current");
-                  }}
-                >
-                  <span className="tg-icon grey">
-                    <Lock size={17} />
-                  </span>
-                  <span className="tg-row-copy">Изменить код</span>
-                  <ArrowLeft size={17} className="tg-chevron" />
-                </button>
-                <button
-                  type="button"
-                  className="tg-row danger"
-                  onClick={() => {
-                    tapHaptic();
-                    setIntent("remove");
-                    setError("");
-                    setValue("");
-                    setStep("current");
-                  }}
-                >
-                  <span className="tg-icon red">
-                    <Lock size={17} />
-                  </span>
-                  <span className="tg-row-copy">Выключить код блокировки</span>
-                </button>
-                <div className="tg-row static" style={{ flexDirection: "column", alignItems: "stretch" }}>
-                  <span className="tg-row-copy" style={{ marginBottom: 8 }}>
-                    Автоблокировка
-                    <small>Через сколько времени бездействия</small>
-                  </span>
-                  <div className="tg-pill-tabs" style={{ flexWrap: "wrap" }}>
-                    {AUTO_LOCK_OPTIONS.map((m) => (
-                      <button
-                        key={m}
-                        type="button"
-                        className={m === autoLock ? "active" : ""}
-                        onClick={() => {
-                          tapHaptic();
-                          setAutoLockState(m);
-                          setAutoLock(userId, m);
-                        }}
-                      >
-                        {autoLockLabel(m)}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-                <FormError error={error} />
-              </>
-            ) : (
-              <>
-                <button
-                  type="button"
-                  className="tg-row"
-                  onClick={() => {
-                    tapHaptic();
-                    setIntent("change");
-                    setError("");
-                    setValue("");
-                    setStep("new");
-                  }}
-                >
-                  <span className="tg-icon blue">
-                    <Lock size={17} />
-                  </span>
-                  <span className="tg-row-copy">Включить код блокировки</span>
-                  <ArrowLeft size={17} className="tg-chevron" />
-                </button>
-                <p className="tg-help">
-                  Придумайте 4-значный код. Он защищает содержимое приложения на
-                  этом устройстве. Если забудете код — выйдете из аккаунта и
-                  войдёте снова.
-                </p>
-              </>
-            )}
+            <div className="tg-row static">
+              <span className="tg-icon green">
+                <Lock size={17} />
+              </span>
+              <span className="tg-row-copy">
+                Код-пароль включён
+                <small>
+                  Требуется при открытии приложения и после возвращения из
+                  фона
+                </small>
+              </span>
+            </div>
+            <button
+              type="button"
+              className="tg-row"
+              onClick={() => {
+                tapHaptic();
+                setIntent("change");
+                setError("");
+                setValue("");
+                setStep("current");
+              }}
+            >
+              <span className="tg-icon grey">
+                <Lock size={17} />
+              </span>
+              <span className="tg-row-copy">Сменить код-пароль</span>
+              <ChevronRight size={17} className="tg-chevron" />
+            </button>
+            <button
+              type="button"
+              className="tg-row danger"
+              onClick={() => {
+                tapHaptic();
+                setIntent("remove");
+                setError("");
+                setValue("");
+                setStep("current");
+              }}
+            >
+              <span className="tg-icon red">
+                <Lock size={17} />
+              </span>
+              <span className="tg-row-copy">Выключить код-пароль</span>
+            </button>
+            <div
+              className="tg-row static"
+              style={{ flexDirection: "column", alignItems: "stretch" }}
+            >
+              <span className="tg-row-copy" style={{ marginBottom: 8 }}>
+                Автоблокировка
+                <small>Через сколько времени бездействия</small>
+              </span>
+              <div className="tg-pill-tabs" style={{ flexWrap: "wrap" }}>
+                {AUTO_LOCK_OPTIONS.map((m) => (
+                  <button
+                    key={m}
+                    type="button"
+                    className={m === autoLock ? "active" : ""}
+                    onClick={() => {
+                      tapHaptic();
+                      setAutoLockState(m);
+                      setAutoLock(userId, m);
+                    }}
+                  >
+                    {autoLockLabel(m)}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <FormError error={error} />
           </div>
         )}
         {step !== "idle" && (
           <form
-            className="tg-card tg-form tg-sub tg-passcode-setup"
+            className="tg-passcode-entry"
             onSubmit={(e) => {
               e.preventDefault();
               void submit();
             }}
           >
-            <div className="form-section-heading">{stepLabel}</div>
-            <div className="tg-passcode-dots tg-passcode-dots-setup">
-              {dots}
+            <div className="tg-passcode-entry-main">
+              <div className="tg-passcode-entry-title">{stepLabel}</div>
+              {type === "alnum" ? (
+                <input
+                  className="tg-passcode-alnum"
+                  type="password"
+                  value={value}
+                  autoFocus
+                  autoComplete="off"
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  spellCheck={false}
+                  maxLength={64}
+                  placeholder="Пароль"
+                  aria-label="Код-пароль"
+                  onChange={(e) =>
+                    setValue(e.target.value.replace(/[^A-Za-z0-9]/g, ""))
+                  }
+                />
+              ) : (
+                <PasscodeDots type={type} value={value} wrong={!!error} />
+              )}
+              <div className="tg-passcode-entry-status" role="alert">
+                {error ||
+                  (busy ? (
+                    <LoaderCircle size={18} className="spin" />
+                  ) : null)}
+              </div>
+              <button
+                type="button"
+                className="tg-passcode-type-link"
+                onClick={() => {
+                  tapHaptic();
+                  setSheetOpen(true);
+                }}
+              >
+                Виды кода-пароля
+              </button>
             </div>
-            {busy && (
-              <div className="tg-passcode-busy">
-                <LoaderCircle size={18} className="spin" />
-              </div>
+            {type === "alnum" ? (
+              <button
+                type="submit"
+                className="tg-passcode-pill"
+                disabled={busy || !isValidPasscode(value, "alnum")}
+              >
+                Продолжить
+              </button>
+            ) : (
+              <PasscodeKeypad
+                onDigit={append}
+                onDelete={back}
+                disabled={busy}
+              />
             )}
-            {error && (
-              <div className="form-error" role="alert">
-                {error}
-              </div>
-            )}
-            <div className="tg-passcode-keypad">
-              {["123", "456", "789"].map((row) => (
-                <div key={row} className="tg-passcode-key-row">
-                  {row.split("").map((d) => (
-                    <button
-                      key={d}
-                      type="button"
-                      className="tg-passcode-key"
-                      aria-label={d}
-                      disabled={busy || value.length >= DOT_COUNT}
-                      onClick={() => append(d)}
-                    >
-                      {d}
-                    </button>
-                  ))}
-                </div>
-              ))}
-              <div className="tg-passcode-key-row">
-                <span className="tg-passcode-key-spacer" />
-                <button
-                  type="button"
-                  className="tg-passcode-key"
-                  aria-label="0"
-                  disabled={busy || value.length >= DOT_COUNT}
-                  onClick={() => append("0")}
-                >
-                  0
-                </button>
-                <button
-                  type="button"
-                  className="tg-passcode-key tg-passcode-key-del"
-                  aria-label="Удалить"
-                  disabled={busy || !value.length}
-                  onClick={back}
-                >
-                  <ArrowLeft size={22} />
-                </button>
-              </div>
-            </div>
-            {step === "current" && (
-              <p className="tg-help">
-                Подтвердите текущий код, чтобы{" "}
-                {intent === "remove" ? "выключить" : "сменить"} блокировку.
-              </p>
-            )}
-            {step === "new" && (
-              <p className="tg-help">
-                Код из 4 цифр. Его нужно будет вводить при открытии Tract.
-              </p>
-            )}
-            {step === "confirm" && (
-              <p className="tg-help">Повторите код, чтобы подтвердить.</p>
-            )}
+            <PasscodeTypeSheet
+              open={sheetOpen}
+              type={type}
+              onPick={pickType}
+              onClose={() => setSheetOpen(false)}
+            />
           </form>
         )}
       </div>

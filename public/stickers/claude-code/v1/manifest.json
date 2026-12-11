@@ -1,0 +1,442 @@
+{
+ "version": 1,
+ "source": {
+  "repo": "https://github.com/klimofey/claude-code-emoji",
+  "commit": "d52b9b3a53b7f6629b8886d088297e5093329de1",
+  "license": "MIT"
+ },
+ "items": [
+  {
+   "id": "01_idle",
+   "name": "idle",
+   "file": "stickers/claude-code/v1/01_idle.tgs",
+   "fps": 60,
+   "frames": 180,
+   "width": 512,
+   "height": 512
+  },
+  {
+   "id": "02_jump",
+   "name": "jump",
+   "file": "stickers/claude-code/v1/02_jump.tgs",
+   "fps": 60,
+   "frames": 180,
+   "width": 512,
+   "height": 512
+  },
+  {
+   "id": "03_wave",
+   "name": "wave",
+   "file": "stickers/claude-code/v1/03_wave.tgs",
+   "fps": 60,
+   "frames": 180,
+   "width": 512,
+   "height": 512
+  },
+  {
+   "id": "04_happy",
+   "name": "happy",
+   "file": "stickers/claude-code/v1/04_happy.tgs",
+   "fps": 60,
+   "frames": 180,
+   "width": 512,
+   "height": 512
+  },
+  {
+   "id": "05_sad",
+   "name": "sad",
+   "file": "stickers/claude-code/v1/05_sad.tgs",
+   "fps": 60,
+   "frames": 180,
+   "width": 512,
+   "height": 512
+  },
+  {
+   "id": "06_love",
+   "name": "love",
+   "file": "stickers/claude-code/v1/06_love.tgs",
+   "fps": 60,
+   "frames": 180,
+   "width": 512,
+   "height": 512
+  },
+  {
+   "id": "07_think",
+   "name": "think",
+   "file": "stickers/claude-code/v1/07_think.tgs",
+   "fps": 60,
+   "frames": 180,
+   "width": 512,
+   "height": 512
+  },
+  {
+   "id": "08_sleep",
+   "name": "sleep",
+   "file": "stickers/claude-code/v1/08_sleep.tgs",
+   "fps": 60,
+   "frames": 180,
+   "width": 512,
+   "height": 512
+  },
+  {
+   "id": "09_dance",
+   "name": "dance",
+   "file": "stickers/claude-code/v1/09_dance.tgs",
+   "fps": 60,
+   "frames": 180,
+   "width": 512,
+   "height": 512
+  },
+  {
+   "id": "10_shock",
+   "name": "shock",
+   "file": "stickers/claude-code/v1/10_shock.tgs",
+   "fps": 60,
+   "frames": 180,
+   "width": 512,
+   "height": 512
+  },
+  {
+   "id": "11_angry",
+   "name": "angry",
+   "file": "stickers/claude-code/v1/11_angry.tgs",
+   "fps": 60,
+   "frames": 180,
+   "width": 512,
+   "height": 512
+  },
+  {
+   "id": "12_cry",
+   "name": "cry",
+   "file": "stickers/claude-code/v1/12_cry.tgs",
+   "fps": 60,
+   "frames": 180,
+   "width": 512,
+   "height": 512
+  },
+  {
+   "id": "13_party",
+   "name": "party",
+   "file": "stickers/claude-code/v1/13_party.tgs",
+   "fps": 60,
+   "frames": 180,
+   "width": 512,
+   "height": 512
+  },
+  {
+   "id": "14_typing",
+   "name": "typing",
+   "file": "stickers/claude-code/v1/14_typing.tgs",
+   "fps": 60,
+   "frames": 180,
+   "width": 512,
+   "height": 512
+  },
+  {
+   "id": "15_nod",
+   "name": "nod",
+   "file": "stickers/claude-code/v1/15_nod.tgs",
+   "fps": 60,
+   "frames": 180,
+   "width": 512,
+   "height": 512
+  },
+  {
+   "id": "16_cool",
+   "name": "cool",
+   "file": "stickers/claude-code/v1/16_cool.tgs",
+   "fps": 60,
+   "frames": 180,
+   "width": 512,
+   "height": 512
+  },
+  {
+   "id": "17_confused",
+   "name": "confused",
+   "file": "stickers/claude-code/v1/17_confused.tgs",
+   "fps": 60,
+   "frames": 180,
+   "width": 512,
+   "height": 512
+  },
+  {
+   "id": "18_laugh",
+   "name": "laugh",
+   "file": "stickers/claude-code/v1/18_laugh.tgs",
+   "fps": 60,
+   "frames": 180,
+   "width": 512,
+   "height": 512
+  },
+  {
+   "id": "19_spin",
+   "name": "spin",
+   "file": "stickers/claude-code/v1/19_spin.tgs",
+   "fps": 60,
+   "frames": 180,
+   "width": 512,
+   "height": 512
+  },
+  {
+   "id": "20_peek",
+   "name": "peek",
+   "file": "stickers/claude-code/v1/20_peek.tgs",
+   "fps": 60,
+   "frames": 180,
+   "width": 512,
+   "height": 512
+  },
+  {
+   "id": "21_facepalm",
+   "name": "facepalm",
+   "file": "stickers/claude-code/v1/21_facepalm.tgs",
+   "fps": 60,
+   "frames": 180,
+   "width": 512,
+   "height": 512
+  },
+  {
+   "id": "22_run",
+   "name": "run",
+   "file": "stickers/claude-code/v1/22_run.tgs",
+   "fps": 60,
+   "frames": 180,
+   "width": 512,
+   "height": 512
+  },
+  {
+   "id": "23_approve",
+   "name": "approve",
+   "file": "stickers/claude-code/v1/23_approve.tgs",
+   "fps": 60,
+   "frames": 180,
+   "width": 512,
+   "height": 512
+  },
+  {
+   "id": "24_fireworks",
+   "name": "fireworks",
+   "file": "stickers/claude-code/v1/24_fireworks.tgs",
+   "fps": 60,
+   "frames": 180,
+   "width": 512,
+   "height": 512
+  },
+  {
+   "id": "26_crazy",
+   "name": "crazy",
+   "file": "stickers/claude-code/v1/26_crazy.tgs",
+   "fps": 60,
+   "frames": 180,
+   "width": 512,
+   "height": 512
+  },
+  {
+   "id": "27_rage",
+   "name": "rage",
+   "file": "stickers/claude-code/v1/27_rage.tgs",
+   "fps": 60,
+   "frames": 180,
+   "width": 512,
+   "height": 512
+  },
+  {
+   "id": "28_puke",
+   "name": "puke",
+   "file": "stickers/claude-code/v1/28_puke.tgs",
+   "fps": 60,
+   "frames": 180,
+   "width": 512,
+   "height": 512
+  },
+  {
+   "id": "29_dab",
+   "name": "dab",
+   "file": "stickers/claude-code/v1/29_dab.tgs",
+   "fps": 60,
+   "frames": 180,
+   "width": 512,
+   "height": 512
+  },
+  {
+   "id": "30_clap",
+   "name": "clap",
+   "file": "stickers/claude-code/v1/30_clap.tgs",
+   "fps": 60,
+   "frames": 180,
+   "width": 512,
+   "height": 512
+  },
+  {
+   "id": "31_dizzy",
+   "name": "dizzy",
+   "file": "stickers/claude-code/v1/31_dizzy.tgs",
+   "fps": 60,
+   "frames": 180,
+   "width": 512,
+   "height": 512
+  },
+  {
+   "id": "32_rocket",
+   "name": "rocket",
+   "file": "stickers/claude-code/v1/32_rocket.tgs",
+   "fps": 60,
+   "frames": 180,
+   "width": 512,
+   "height": 512
+  },
+  {
+   "id": "33_ghost",
+   "name": "ghost",
+   "file": "stickers/claude-code/v1/33_ghost.tgs",
+   "fps": 60,
+   "frames": 180,
+   "width": 512,
+   "height": 512
+  },
+  {
+   "id": "34_heart_eyes",
+   "name": "heart_eyes",
+   "file": "stickers/claude-code/v1/34_heart_eyes.tgs",
+   "fps": 60,
+   "frames": 180,
+   "width": 512,
+   "height": 512
+  },
+  {
+   "id": "35_star_eyes",
+   "name": "star_eyes",
+   "file": "stickers/claude-code/v1/35_star_eyes.tgs",
+   "fps": 60,
+   "frames": 180,
+   "width": 512,
+   "height": 512
+  },
+  {
+   "id": "36_wink",
+   "name": "wink",
+   "file": "stickers/claude-code/v1/36_wink.tgs",
+   "fps": 60,
+   "frames": 180,
+   "width": 512,
+   "height": 512
+  },
+  {
+   "id": "37_devil",
+   "name": "devil",
+   "file": "stickers/claude-code/v1/37_devil.tgs",
+   "fps": 60,
+   "frames": 180,
+   "width": 512,
+   "height": 512
+  },
+  {
+   "id": "38_angel",
+   "name": "angel",
+   "file": "stickers/claude-code/v1/38_angel.tgs",
+   "fps": 60,
+   "frames": 180,
+   "width": 512,
+   "height": 512
+  },
+  {
+   "id": "39_tongue",
+   "name": "tongue",
+   "file": "stickers/claude-code/v1/39_tongue.tgs",
+   "fps": 60,
+   "frames": 180,
+   "width": 512,
+   "height": 512
+  },
+  {
+   "id": "40_scared",
+   "name": "scared",
+   "file": "stickers/claude-code/v1/40_scared.tgs",
+   "fps": 60,
+   "frames": 180,
+   "width": 512,
+   "height": 512
+  },
+  {
+   "id": "41_blush",
+   "name": "blush",
+   "file": "stickers/claude-code/v1/41_blush.tgs",
+   "fps": 60,
+   "frames": 180,
+   "width": 512,
+   "height": 512
+  },
+  {
+   "id": "42_on_fire",
+   "name": "on_fire",
+   "file": "stickers/claude-code/v1/42_on_fire.tgs",
+   "fps": 60,
+   "frames": 180,
+   "width": 512,
+   "height": 512
+  },
+  {
+   "id": "43_swear",
+   "name": "swear",
+   "file": "stickers/claude-code/v1/43_swear.tgs",
+   "fps": 60,
+   "frames": 180,
+   "width": 512,
+   "height": 512
+  },
+  {
+   "id": "44_x_eyes",
+   "name": "x_eyes",
+   "file": "stickers/claude-code/v1/44_x_eyes.tgs",
+   "fps": 60,
+   "frames": 180,
+   "width": 512,
+   "height": 512
+  },
+  {
+   "id": "45_cool_wink",
+   "name": "cool_wink",
+   "file": "stickers/claude-code/v1/45_cool_wink.tgs",
+   "fps": 60,
+   "frames": 180,
+   "width": 512,
+   "height": 512
+  },
+  {
+   "id": "46_rainbow",
+   "name": "rainbow",
+   "file": "stickers/claude-code/v1/46_rainbow.tgs",
+   "fps": 60,
+   "frames": 180,
+   "width": 512,
+   "height": 512
+  },
+  {
+   "id": "47_money",
+   "name": "money",
+   "file": "stickers/claude-code/v1/47_money.tgs",
+   "fps": 60,
+   "frames": 180,
+   "width": 512,
+   "height": 512
+  },
+  {
+   "id": "48_frozen",
+   "name": "frozen",
+   "file": "stickers/claude-code/v1/48_frozen.tgs",
+   "fps": 60,
+   "frames": 180,
+   "width": 512,
+   "height": 512
+  },
+  {
+   "id": "49_sleepy",
+   "name": "sleepy",
+   "file": "stickers/claude-code/v1/49_sleepy.tgs",
+   "fps": 60,
+   "frames": 180,
+   "width": 512,
+   "height": 512
+  }
+ ]
+}

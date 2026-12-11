@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  useCallback,
   useEffect,
   useId,
   useLayoutEffect,
@@ -23,6 +24,7 @@ import {
   useSpring,
   useTransform,
   type MotionValue,
+  type Timeline,
 } from "framer-motion";
 import { createPortal } from "react-dom";
 import { X } from "lucide-react";
@@ -31,6 +33,12 @@ import { haptic, tapHaptic } from "@/lib/haptics";
 import { animateX, bindHorizontalSwipe, swipeMotionEnabled } from "@/lib/swipe";
 
 export const TG_SPRING = { type: "spring", stiffness: 420, damping: 32, mass: 0.8 } as const;
+// Collapsed avatar in the profile header; the expanded header fills the width.
+const HERO_COLLAPSED = 104;
+const HERO_RADIUS = HERO_COLLAPSED / 2;
+// iOS-like spring for the circle-to-header morph. Damping is high enough that
+// the full-width header never overshoots the scroll box horizontally.
+const HERO_SPRING = { type: "spring", stiffness: 380, damping: 36, mass: 0.9 } as const;
 const ROW_REVEAL = 92;
 const ACTION_WIDTH = 104;
 const ACTION_GAP = 8;
@@ -619,6 +627,31 @@ export function TGChatRoom<T extends { id: string }>({
   );
 }
 
+type HeroSize = { width: number; height: number; borderRadius: number };
+
+// Reads the size the stylesheet wants for the current header state without
+// leaving the inline override behind: the styles are cleared only long enough
+// to force a layout, then restored before the browser can paint.
+function readHeroSize(element: HTMLElement, borderRadius: number): HeroSize {
+  const width = element.style.width;
+  const height = element.style.height;
+  const radius = element.style.borderRadius;
+  element.style.width = "";
+  element.style.height = "";
+  element.style.borderRadius = "";
+  const rect = element.getBoundingClientRect();
+  element.style.width = width;
+  element.style.height = height;
+  element.style.borderRadius = radius;
+  return { width: rect.width, height: rect.height, borderRadius };
+}
+
+function pinHeroSize(element: HTMLElement, size: HeroSize) {
+  element.style.width = `${size.width}px`;
+  element.style.height = `${size.height}px`;
+  element.style.borderRadius = `${size.borderRadius}px`;
+}
+
 export function TGExpandableProfileHeader({
   name,
   subtitle,
@@ -642,6 +675,82 @@ export function TGExpandableProfileHeader({
 }) {
   const media = useRef<HTMLButtonElement>(null);
   const hero = useRef<HTMLDivElement>(null);
+  const spring = useRef<Timeline | null>(null);
+  const reduce = useReducedMotion();
+
+  // Drives the avatar from its current on-screen size to the size the
+  // stylesheet wants for this state (104 px circle or full-width header).
+  // Called after React has already toggled the `expanded` class, so the CSS
+  // target is available while the inline override still shows the old size.
+  const settleToCss = useCallback(() => {
+    const element = media.current;
+    if (!element) return;
+    const target = readHeroSize(element, expanded ? 0 : HERO_RADIUS);
+    const start = element.getBoundingClientRect();
+    const computedRadius = getComputedStyle(element).borderTopLeftRadius;
+    // A percentage radius (the collapsed avatar uses `border-radius: 50%`)
+    // parses as a plain number; resolve it against the box so the spring
+    // starts from the radius actually on screen.
+    const startRadius = computedRadius.endsWith("%")
+      ? (Math.min(start.width, start.height) * Number.parseFloat(computedRadius)) / 100
+      : Number.parseFloat(computedRadius) || 0;
+    if (
+      Math.abs(start.width - target.width) < 0.5 &&
+      Math.abs(start.height - target.height) < 0.5 &&
+      Math.abs(startRadius - target.borderRadius) < 0.5
+    ) {
+      pinHeroSize(element, target);
+      return;
+    }
+    spring.current?.stop();
+    spring.current = null;
+    if (reduce) {
+      pinHeroSize(element, target);
+      return;
+    }
+    // Animate a single 0→1 progress and write the interpolated size by hand.
+    // Framer caches per-element keyframe values, and the pull writes the
+    // element's style directly, so asking it to animate width/height would
+    // resume from the last settled size and jump. Interpolating between two
+    // measured sizes is exact and matches a spring on each dimension.
+    const controls = animate(0, 1, {
+      ...HERO_SPRING,
+      onUpdate: (progress) => {
+        element.style.width = `${start.width + (target.width - start.width) * progress}px`;
+        element.style.height = `${start.height + (target.height - start.height) * progress}px`;
+        element.style.borderRadius = `${startRadius + (target.borderRadius - startRadius) * progress}px`;
+      },
+      onComplete: () => {
+        // Keep the final pixel size pinned: React applies the collapsed or
+        // expanded class before this effect runs, so without a pinned start
+        // the next collapse would measure the already-collapsed stylesheet
+        // box and jump instead of springing back.
+        pinHeroSize(element, target);
+      },
+    });
+    spring.current = controls;
+    void controls.finished.then(() => {
+      if (spring.current === controls) spring.current = null;
+    });
+  }, [expanded, reduce]);
+
+  useLayoutEffect(() => {
+    settleToCss();
+  }, [settleToCss]);
+
+  // The expanded header is relative to the viewport, so refit it when the
+  // phone rotates or the browser chrome changes the visible height.
+  useEffect(() => {
+    if (!expanded) return;
+    const refit = () => settleToCss();
+    window.addEventListener("resize", refit);
+    window.addEventListener("orientationchange", refit);
+    return () => {
+      window.removeEventListener("resize", refit);
+      window.removeEventListener("orientationchange", refit);
+    };
+  }, [expanded, settleToCss]);
+
   useEffect(() => {
     const scroll = scrollRef.current;
     const element = media.current;
@@ -658,25 +767,20 @@ export function TGExpandableProfileHeader({
       // Once expanded the header is already full width; a further pull only
       // measures the distance to the photo viewer.
       if (expanded || !swipeMotionEnabled(scroll)) return;
+      // A spring may still be settling from a previous gesture; the finger
+      // owns the size from here on.
+      spring.current?.stop();
+      spring.current = null;
       const width = scroll.clientWidth;
       const height = Math.min(window.innerHeight * 0.46, 440);
       const progress = Math.min(1, distance / 120);
-      element.style.width = `${104 + (width - 104) * progress}px`;
-      element.style.height = `${104 + (height - 104) * progress}px`;
-      element.style.borderRadius = `${50 - 50 * progress}%`;
+      element.style.width = `${HERO_COLLAPSED + (width - HERO_COLLAPSED) * progress}px`;
+      element.style.height = `${HERO_COLLAPSED + (height - HERO_COLLAPSED) * progress}px`;
+      element.style.borderRadius = `${HERO_RADIUS * (1 - progress)}px`;
     };
     const settle = () => {
       container.classList.remove("tg-hero-pulling");
-      container.classList.add("tg-hero-settling");
-      requestAnimationFrame(() => {
-        element.style.width = "";
-        element.style.height = "";
-        element.style.borderRadius = "";
-      });
-      window.setTimeout(
-        () => container.classList.remove("tg-hero-settling"),
-        280,
-      );
+      settleToCss();
     };
     const begin = (event: TouchEvent) => {
       start =
@@ -707,9 +811,18 @@ export function TGExpandableProfileHeader({
       const distance = pull;
       start = undefined;
       pull = 0;
-      settle();
-      if (distance >= OPEN_AT && onPhoto) onPhoto();
-      else if (distance >= EXPAND_AT) onExpand();
+      container.classList.remove("tg-hero-pulling");
+      if (distance >= OPEN_AT && onPhoto) {
+        settleToCss();
+        onPhoto();
+      } else if (distance >= EXPAND_AT) {
+        // Let the layout effect spring from the pulled size to the expanded
+        // header once React applies the class; snapping back here would make
+        // the avatar collapse for a frame before opening again.
+        onExpand();
+      } else {
+        settleToCss();
+      }
     };
     const cancel = () => {
       start = undefined;
@@ -726,21 +839,19 @@ export function TGExpandableProfileHeader({
       scroll.removeEventListener("touchend", end);
       scroll.removeEventListener("touchcancel", cancel);
     };
-  }, [expanded, gestures, onExpand, onPhoto, scrollRef]);
+  }, [expanded, gestures, onExpand, onPhoto, scrollRef, settleToCss]);
   return (
     <>
       <div className="tg-hero" ref={hero}>
-        <motion.button
+        <button
           ref={media}
           type="button"
-          layout
-          transition={{ layout: TG_SPRING }}
           className="tg-hero-media"
           onClick={onPhoto ?? onExpand}
           aria-label={onPhoto ? "Открыть фото профиля" : "Фото профиля"}
         >
           {avatar}
-        </motion.button>
+        </button>
         {onEdit ? (
           <button type="button" className="tg-hero-info tg-hero-edit" onClick={onEdit}>
             <h2>{name}</h2>

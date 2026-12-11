@@ -10,14 +10,12 @@ export type Person = {
   publicKey: string | null;
   role: string;
   workspaceMember?: boolean;
-  phone?: string | null;
   email?: string | null;
 };
 export type Me = Person & {
   preferences: Record<string, string | boolean>;
   workspace: string;
   discoverable: boolean;
-  passcode: boolean;
 };
 export type Chat = {
   timerSeconds?: number;
@@ -47,7 +45,7 @@ export type Message = {
   chatId: string;
   senderId: string;
   text: string;
-  type: "text" | "photo" | "voice" | "file";
+  type: "text" | "photo" | "voice" | "file" | "sticker";
   media: string | null;
   fileName: string | null;
   duration: number;
@@ -58,6 +56,9 @@ export type Message = {
   views?: number;
   viewed?: boolean;
   authorSignature?: string | null;
+  // «Статья» block document (TipTap JSON) for channel posts; null/undefined
+  // for ordinary markup posts rendered from `text`.
+  richJson?: string | null;
   reactions: Record<string, string[]>;
   createdAt: string;
   pending?: boolean;
@@ -132,6 +133,8 @@ export function preview(m?: Message, rich = false) {
       ? "Секретное сообщение"
       : m.type === "voice"
         ? "Голосовое сообщение"
+        : m.type === "sticker"
+          ? "Стикер"
         : m.type === "file"
           ? m.fileName || "Документ"
           : (rich ? stripRichText(m.text) : m.text) || "Фотография";

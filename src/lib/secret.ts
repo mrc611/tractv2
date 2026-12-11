@@ -41,14 +41,33 @@ function identity(id: string): Promise<CryptoKeyPair> {
           false,
           ["deriveBits"],
         )) as CryptoKeyPair;
-        await new Promise<void>((res, rej) => {
-          const tx = store.transaction("identities", "readwrite");
-          tx.objectStore("identities").put(generated, id);
-          tx.oncomplete = () => res();
-          tx.onerror = () => rej(tx.error);
-        });
-        store.close();
-        return generated;
+        try {
+          await new Promise<void>((res, rej) => {
+            const tx = store.transaction("identities", "readwrite");
+            // add(), not put(): if another tab/context created the identity
+            // first, adopt the stored pair instead of overwriting it — an
+            // unconditional put destroyed the private key matching the
+            // already-published public key.
+            tx.objectStore("identities").add(generated, id);
+            tx.oncomplete = () => res();
+            tx.onerror = () => rej(tx.error);
+          });
+          store.close();
+          return generated;
+        } catch {
+          const stored = await new Promise<CryptoKeyPair | undefined>(
+            (res, rej) => {
+              const r = store
+                .transaction("identities")
+                .objectStore("identities")
+                .get(id);
+              r.onsuccess = () => res(r.result);
+              r.onerror = () => rej(r.error);
+            },
+          );
+          store.close();
+          return stored ?? generated;
+        }
       })(),
     );
   return ids.get(id)!;
@@ -230,6 +249,18 @@ export async function encrypt(
     ["encrypt"],
   );
   const iv = crypto.getRandomValues(new Uint8Array(12));
+  // The terminator doubles as the truncation marker on decrypt, so an
+  // embedded NUL would cut the text short; reject it up front. Padding is
+  // measured in encoded bytes, not UTF-16 code units.
+  if (text.includes("\u0000"))
+    throw new Error("Сообщение содержит недопустимый символ");
+  const encoder = new TextEncoder();
+  let padded = text + "\u0000";
+  while (
+    encoder.encode(padded).length < 256 ||
+    encoder.encode(padded).length % 256 !== 0
+  )
+    padded += " ";
   const sealed = await crypto.subtle.encrypt(
     {
       name: "AES-GCM",
@@ -237,7 +268,7 @@ export async function encrypt(
       additionalData: protocolAad(PROTOCOL_NAME, chat),
     },
     key,
-          new TextEncoder().encode((() => { let p = text + "\u0000"; while (p.length < 256 || p.length % 256 !== 0) p += " "; return p; })()),
+          encoder.encode(padded),
     );
   // Pad to a fixed block size to hide message length (metadata).
   localStorage.setItem("tract-trust:" + id + ":" + chat, peer);

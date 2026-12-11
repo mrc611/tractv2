@@ -1,13 +1,25 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { ArrowLeft, Lock, LoaderCircle, X } from "lucide-react";
+import { LoaderCircle, X } from "lucide-react";
 import { haptic, tapHaptic } from "@/lib/haptics";
-import { verifyPasscode, lockRemaining } from "@/lib/passcode";
+import {
+  verifyPasscode,
+  lockRemaining,
+  getPasscodeType,
+  isValidPasscode,
+  PASSCODE_LENGTHS,
+  type PasscodeType,
+} from "@/lib/passcode";
+import { PasscodeDots, PasscodeRoundKeypad } from "./PasscodeEntry";
 
-// Экран блокировки приложения кодом, как «Пасс-код» в Telegram iOS.
-// Полностью перекрывает мессенджер и не отпускает, пока код не введён верно.
-// onForgot — сброс через выход из аккаунта (как в Telegram: нет кода — нет доступа).
+// Экран блокировки приложения кодом-паролем: тёмно-фиолетовый лок-скрин
+// с замком, заголовком «Приложение заблокировано», точками ввода и круглой
+// клавиатурой. Messenger при блокировке не рендерится вообще, а sync,
+// секрет-релей, пуш-события и очередь отправки стоят на паузе (см. гейты
+// в Messenger.tsx по passcodeLocked), так что контент недоступен, пока
+// код не введён. onForgot — сброс через выход из аккаунта (как в Telegram:
+// нет кода — нет доступа).
 export function PasscodeLock({
   userId,
   onUnlock,
@@ -17,8 +29,10 @@ export function PasscodeLock({
   onUnlock: () => void;
   onForgot: () => void;
 }) {
+  const [type] = useState<PasscodeType>(() => getPasscodeType(userId));
   const [value, setValue] = useState("");
   const [wrong, setWrong] = useState(false);
+  const [errorText, setErrorText] = useState("");
   const [lockUntilMs, setLockUntilMs] = useState(() => lockRemaining(userId));
   const [busy, setBusy] = useState(false);
   const timer = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -28,7 +42,7 @@ export function PasscodeLock({
     timer.current = null;
   };
 
-  const DOT_COUNT = 4;
+  const pinLen = type === "alnum" ? 0 : PASSCODE_LENGTHS[type];
 
   useEffect(() => {
     const tick = () => {
@@ -47,24 +61,12 @@ export function PasscodeLock({
 
   const isLocked = lockUntilMs > 0;
 
-  const append = (digit: string) => {
-    if (busy || isLocked || value.length >= DOT_COUNT) return;
-    tapHaptic();
-    const next = value + digit;
-    setValue(next);
-    // Как в Telegram iOS: код проверяется сразу после ввода последней цифры.
-    if (next.length === DOT_COUNT) void submit(next);
-  };
-
-  const back = () => {
-    if (busy || isLocked) return;
-    tapHaptic();
-    setValue((v) => v.slice(0, -1));
-  };
-
   const submit = async (codeOverride?: string) => {
     const code = codeOverride ?? value;
-    if (code.length !== DOT_COUNT || busy || isLocked) return;
+    if (busy || isLocked) return;
+    const ready =
+      type === "alnum" ? isValidPasscode(code, "alnum") : code.length === pinLen;
+    if (!ready) return;
     setBusy(true);
     try {
       const result = await verifyPasscode(userId, code);
@@ -73,6 +75,7 @@ export function PasscodeLock({
         onUnlock();
       } else {
         setWrong(true);
+        setErrorText("Неверный код. Попробуйте ещё раз.");
         haptic([10, 60, 10]);
         setValue("");
         if (result.lockUntilMs) setLockUntilMs(result.lockUntilMs);
@@ -82,6 +85,35 @@ export function PasscodeLock({
       setBusy(false);
     }
   };
+
+  const append = (digit: string) => {
+    if (busy || isLocked || (type !== "alnum" && value.length >= pinLen))
+      return;
+    tapHaptic();
+    setErrorText("");
+    const next = value + digit;
+    setValue(next);
+    // Код проверяется сразу после ввода последней цифры.
+    if (type !== "alnum" && next.length === pinLen) void submit(next);
+  };
+
+  const back = () => {
+    if (busy || isLocked) return;
+    tapHaptic();
+    setValue((v) => v.slice(0, -1));
+  };
+
+  // Физическая клавиатура на десктопе: цифры и Backspace.
+  useEffect(() => {
+    if (type === "alnum") return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (/^\d$/.test(e.key)) append(e.key);
+      else if (e.key === "Backspace") back();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  });
 
   const formattedRemaining = () => {
     const total = Math.ceil(lockUntilMs / 1000);
@@ -95,99 +127,127 @@ export function PasscodeLock({
       className="tg-passcode-lock"
       aria-modal="true"
       role="dialog"
-      aria-label="Введите код блокировки"
+      aria-label="Приложение заблокировано"
     >
-      <div className="tg-passcode-backdrop" />
-      <div className={`tg-passcode-card${wrong ? " tg-passcode-wrong" : ""}`}>
-        <div className="tg-passcode-head">
-          <Lock size={26} className="tg-passcode-icon" />
-          <div className="tg-passcode-copy">
-            <strong className="tg-passcode-title">Введите код</strong>
-            <span className="tg-passcode-subtitle">
-              Введите 4-значный код, чтобы открыть Tract.
-            </span>
-          </div>
-        </div>
-        <div className="tg-passcode-dots">
-          {[...Array(DOT_COUNT)].map((_, i) => (
-            <span
-              key={i}
-              className={`tg-passcode-dot${i < value.length ? " on" : ""}${
-                wrong ? " tg-passcode-dot-wrong" : ""
-              }`}
-              aria-hidden="true"
-            />
-          ))}
-        </div>
-        {busy && !wrong && (
-          <div className="tg-passcode-busy">
-            <LoaderCircle size={18} className="spin" />
-          </div>
-        )}
-        {isLocked && (
-          <div className="tg-passcode-lockout">
-            <X size={16} />
-            <span>
-              Попробуйте ещё раз через <strong>{formattedRemaining()}</strong>
-            </span>
-          </div>
-        )}
-        <div className="tg-passcode-keypad">
-          {["123", "456", "789"].map((row) => (
-            <div key={row} className="tg-passcode-key-row">
-              {row.split("").map((d) => (
-                <button
-                  key={d}
-                  type="button"
-                  className="tg-passcode-key"
-                  aria-label={d}
-                  disabled={busy || isLocked || value.length >= DOT_COUNT}
-                  onClick={() => append(d)}
-                >
-                  {d}
-                </button>
-              ))}
-            </div>
-          ))}
-          <div className="tg-passcode-key-row">
-            <span className="tg-passcode-key-spacer" />
-            <button
-              type="button"
-              className="tg-passcode-key"
-              aria-label="0"
-              disabled={busy || isLocked || value.length >= DOT_COUNT}
-              onClick={() => append("0")}
-            >
-              0
-            </button>
-            <button
-              type="button"
-              className="tg-passcode-key tg-passcode-key-del"
-              aria-label="Удалить"
-              disabled={busy || isLocked || !value.length}
-              onClick={back}
-            >
-              <ArrowLeft size={22} />
-            </button>
-          </div>
-        </div>
-        <div className="tg-passcode-actions">
-          <button
-            type="button"
-            className="tg-passcode-forgot"
-            disabled={busy || isLocked}
-            onClick={() => {
-              tapHaptic();
-              onForgot();
-            }}
+      <form
+        className="tg-passcode-lock-form"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void submit();
+        }}
+      >
+        <div className="tg-passcode-lock-head">
+          <svg
+            className="tg-passcode-lock-icon"
+            width="36"
+            height="36"
+            viewBox="0 0 24 24"
+            aria-hidden="true"
           >
-            Забыли код?
-          </button>
+            <path
+              d="M7 11V7a5 5 0 0 1 10 0v4"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2.2"
+              strokeLinecap="round"
+            />
+            <rect x="4.5" y="11" width="15" height="9.5" rx="2.4" fill="currentColor" />
+          </svg>
+          <div className="tg-passcode-lock-title">Приложение заблокировано</div>
+          {type === "alnum" ? (
+            <input
+              className="tg-passcode-alnum tg-passcode-lock-alnum"
+              type="password"
+              value={value}
+              autoFocus
+              autoComplete="off"
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
+              maxLength={64}
+              placeholder="Пароль"
+              aria-label="Код-пароль"
+              disabled={isLocked}
+              onChange={(e) =>
+                setValue(e.target.value.replace(/[^A-Za-z0-9]/g, ""))
+              }
+            />
+          ) : (
+            <PasscodeDots type={type} value={value} wrong={wrong} />
+          )}
+          <div className="tg-passcode-entry-status" role="alert">
+            {isLocked ? (
+              <span className="tg-passcode-lockout">
+                <X size={15} />
+                <span>
+                  Попробуйте ещё раз через{" "}
+                  <strong>{formattedRemaining()}</strong>
+                </span>
+              </span>
+            ) : errorText ? (
+              errorText
+            ) : busy ? (
+              <LoaderCircle size={18} className="spin" />
+            ) : null}
+          </div>
         </div>
-        <div className="tg-passcode-error" role="alert" aria-live="polite">
-          {wrong ? "Неверный код. Попробуйте ещё раз." : null}
-        </div>
-      </div>
+        {type === "alnum" ? (
+          <>
+            <button
+              type="submit"
+              className="tg-passcode-pill tg-passcode-lock-pill"
+              disabled={busy || isLocked || !isValidPasscode(value, "alnum")}
+            >
+              Продолжить
+            </button>
+            <div className="tg-passcode-lock-bottom">
+              <button
+                type="button"
+                className="tg-passcode-lock-forgot"
+                disabled={busy || isLocked}
+                onClick={() => {
+                  tapHaptic();
+                  onForgot();
+                }}
+              >
+                Забыли код?
+              </button>
+              <span />
+            </div>
+          </>
+        ) : (
+          <>
+            <div className="tg-passcode-lock-keys">
+              <PasscodeRoundKeypad
+                onDigit={append}
+                disabled={busy || isLocked}
+              />
+            </div>
+            <div className="tg-passcode-lock-bottom">
+              <button
+                type="button"
+                className="tg-passcode-lock-forgot"
+                disabled={busy || isLocked}
+                onClick={() => {
+                  tapHaptic();
+                  onForgot();
+                }}
+              >
+                Забыли код?
+              </button>
+              <button
+                type="button"
+                className="tg-passcode-lock-delete"
+                aria-label="Удалить"
+                disabled={busy || isLocked}
+                onClick={back}
+              >
+                Удалить
+              </button>
+            </div>
+          </>
+        )}
+      </form>
     </div>
   );
 }

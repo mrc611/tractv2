@@ -18,15 +18,14 @@ export const users = pgTable(
     id: text("id").primaryKey(),
     workspace: text("workspace").notNull(),
     name: text("name").notNull(),
-    phone: text("phone").unique(),
     email: text("email"),
     handle: text("handle"),
     discoverable: boolean("discoverable").notNull().default(true),
     password: text("password"),
-    // Device-local lock code (Tg iOS "Пасс-код"). scrypt-хеш, Duplicate на
-    // сервере, чтобы код не привязывался к одному браузеру и переживал
-    // очистку localStorage. Пусто — блокировка выключена.
-    passcodeHash: text("passcode_hash"),
+    // Код-пароль блокировки приложения — чисто локальный для устройства,
+    // как локальный passcode в Telegram: хеш живёт только на устройстве
+    // (localStorage), сервер о нём не знает и не хранит. Колонку
+    // passcode_hash здесь больше нет — при деплое её нужно дропнуть.
     avatar: text("avatar").notNull().default(""),
     bio: text("bio").notNull().default(""),
     role: text("role").notNull().default("user"),
@@ -166,6 +165,27 @@ export const contacts = pgTable(
     index("tract_contacts_contact").on(t.contactId),
   ],
 );
+// Contacts the user explicitly removed. The snapshot backfill re-adds any
+// direct-chat peer into contacts on every sync, so a removal must be
+// remembered here or "remove contact" would not survive one refresh.
+export const contactRemovals = pgTable(
+  "tract_contact_removals",
+  {
+    ownerId: text("owner_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    contactId: text("contact_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.ownerId, t.contactId] }),
+    index("tract_contact_removals_contact").on(t.contactId),
+  ],
+);
 // Channels a user explicitly left, so the official Tract channel is not
 // silently re-added on the next startup. Membership itself lives in members.
 export const channelOptOuts = pgTable(
@@ -206,8 +226,16 @@ export const messages = pgTable(
     // Stored as the label chosen at publish time so later profile edits do
     // not rewrite already-published posts.
     authorSignature: text("author_signature").notNull().default(""),
+    // TipTap JSON document for channel «Статья» posts (block structure:
+    // headings, tables, checklists, inline media). Null for ordinary
+    // markup posts; `text` always holds the plain/strip version used by
+    // chat list previews, search and forwards outside rich contexts.
+    richJson: text("rich_json"),
     encrypted: boolean("encrypted").notNull().default(false),
     edited: boolean("edited").notNull().default(false),
+    // Bumped whenever an edit replaces the attachment, so the snapshot can
+    // hand out a fresh /api/media/<id>?v=N URL instead of a stale cached one.
+    mediaVersion: integer("media_version").notNull().default(0),
     reactions: jsonb("reactions")
       .$type<Record<string, string[]>>()
       .notNull()

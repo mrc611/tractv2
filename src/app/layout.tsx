@@ -29,7 +29,6 @@ export const metadata: Metadata = {
     ],
     apple: withBase("/apple-touch-icon-v2.png"),
   },
-  formatDetection: { telephone: false },
 };
 export const viewport: Viewport = {
   themeColor: "#131e2c",

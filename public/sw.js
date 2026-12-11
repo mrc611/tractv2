@@ -143,7 +143,6 @@ self.addEventListener("fetch", (event) => {
   if (
     url.pathname.startsWith(p("/_next/static/")) ||
     url.pathname.startsWith(p("/fonts/")) ||
-    (url.pathname.startsWith(p("/reactions/v1/")) && url.pathname.endsWith(".webp")) ||
     url.pathname === p("/offline.html") ||
     /\.(svg|png|webmanifest)$/.test(url.pathname)
   ) {

@@ -72,8 +72,17 @@ export function mergeSecretStore(snapshot: Snapshot, userId: string): Snapshot {
     ids.has(message.chatId),
   );
   const seen = new Set(messages.map((message) => message.id));
+  // Local messages belong to device-only secret chats. A stored message
+  // whose chatId is a server chat (e.g. an invite forged onto a channel id)
+  // must never be spliced into that chat's thread.
+  const localSecretIds = new Set(
+    store.chats
+      .filter((chat) => chat.kind === "secret" && !ids.has(chat.id))
+      .map((chat) => chat.id),
+  );
   for (const message of store.messages)
-    if (!seen.has(message.id)) messages.push(message);
+    if (!seen.has(message.id) && localSecretIds.has(message.chatId))
+      messages.push(message);
   messages.sort(
     (a, b) =>
       new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime(),

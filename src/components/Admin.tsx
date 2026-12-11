@@ -429,11 +429,10 @@ export function Admin({
                     <div className="row-copy">
                       <strong>{p.name}</strong>
                       <small>
-                        {superuser
-                          ? p.phone ||
-                            (p.handle ? "@" + p.handle : "ID не указан")
-                          : p.handle
-                            ? "@" + p.handle
+                        {p.handle
+                          ? "@" + p.handle
+                          : superuser
+                            ? "ID не указан"
                             : "ID " + p.id.slice(0, 8)}
                       </small>
                     </div>

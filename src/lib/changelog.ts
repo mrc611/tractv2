@@ -9,6 +9,18 @@ export type ChangelogEntry = {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-online-status-privacy",
+    title: "Конфиденциальность статуса «онлайн»",
+    date: "Декабрь 2026",
+    items: [
+      {
+        icon: "sparkles",
+        title: "Скрыть статус «онлайн»",
+        text: "В настройках конфиденциальности можно выключить показ статуса «онлайн» и выбрать, кто может видеть ваши фото: никто, только контакты, или все.",
+      },
+    ],
+  },
+  {
     id: "2026-12-id-login-rich-posts",
     title: "Вход по @ID и богатые посты",
     date: "Декабрь 2026",

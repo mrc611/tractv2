@@ -24,11 +24,6 @@ export function checkPassword(password: unknown, hash: string | null) {
   );
 }
 
-// Хеш блокирующего кода (пасс-кода): ровно 4 цифры, тот же scrypt, что и пароль аккаунта.
-export function hashPasscode(code: unknown) {
-  if (typeof code !== "string" || !/^\d{4}$/.test(code)) {
-    throw new ApiError("Код должен состоять из 4 цифр");
-  }
-  const salt = randomBytes(16).toString("hex");
-  return `${salt}:${scryptSync(code, salt, 64).toString("hex")}`;
-}
+// Код-пароль блокировки приложения сервер не хранит: как локальный
+// passcode в Telegram, его хеш живёт только на устройстве
+// (см. src/lib/passcode.ts). Серверного hashPasscode больше нет.

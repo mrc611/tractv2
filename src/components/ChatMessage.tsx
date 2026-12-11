@@ -28,10 +28,18 @@ import type { Message, Person } from "@/lib/types";
 import { formatViews, time } from "@/lib/types";
 import { getReaction, MORE_REACTIONS, QUICK_REACTIONS, type Reaction } from "@/lib/reactions";
 import { ReactionEmoji } from "./ReactionEmoji";
+import { AnimatedEmoji } from "./AnimatedEmoji";
+import {
+  InlineAnimatedEmojiText,
+  singleAnimatedEmoji,
+  useAnimatedEmojiMap,
+} from "./AnimatedText";
+import { animatedSrc } from "@/lib/animated-emoji";
 import { Avatar, formatDuration } from "./ui";
 import { decrypt } from "@/lib/secret";
 import { stripRichText } from "@/lib/rich-text";
 import { RichText } from "./RichText";
+import { RichBlocks } from "./RichBlocks";
 import { haptic } from "@/lib/haptics";
 import { trackTouchHold } from "@/lib/hold";
 import { TG_SPRING, useTGActionSwipe } from "./tg-ios-kit";
@@ -279,6 +287,17 @@ export default function ChatMessage({
   // and the menu preview show the plain-text form.
   const plainText =
     richText && !m.encrypted ? stripRichText(text) : text;
+  // Animated emoji catalog for inline/single-emoji rendering of plain
+  // texts; articles (richJson) keep their block rendering untouched.
+  const animatedMap = useAnimatedEmojiMap(
+    m.type === "text" &&
+      !m.richJson &&
+      /\p{Extended_Pictographic}/u.test(text),
+  );
+  const singleEmoji =
+    m.type === "text" && !m.richJson
+      ? singleAnimatedEmoji(plainText, animatedMap)
+      : null;
   const canSwipeReply = canOpenMenu && !menu && !m.pending;
   const swipe = useTGActionSwipe({
     enabled: canSwipeReply,
@@ -462,7 +481,9 @@ export default function ChatMessage({
                   ? "Секретное сообщение"
                   : reply.type === "photo"
                     ? "Фотография"
-                    : (richText ? stripRichText(reply.text) : reply.text) ||
+                    : reply.type === "sticker"
+                      ? "Стикер"
+                      : (richText ? stripRichText(reply.text) : reply.text) ||
                       reply.fileName ||
                       "Вложение"}
               </span>
@@ -505,6 +526,11 @@ export default function ChatMessage({
             />
           </button>
         )}
+        {m.type === "sticker" && m.media && (
+          <div className="sticker-message">
+            <AnimatedEmoji src={m.media} size={160} fallback="🎨" />
+          </div>
+        )}
         {m.type === "voice" ? (
           <Voice message={m} onError={actions.notice} richText={richText} />
         ) : m.type === "file" ? (
@@ -523,10 +549,27 @@ export default function ChatMessage({
             <Download size={16} />
           </a>
         ) : null}
-        {m.type !== "voice" && text && (
-          <div className="message-text">
-            {richText && !m.encrypted ? <RichText text={text} /> : text}
+        {m.type !== "voice" && text && singleEmoji ? (
+          <div className="single-animated-emoji">
+            <AnimatedEmoji
+              src={animatedSrc(singleEmoji)}
+              size={64}
+              fallback={singleEmoji.emoji}
+            />
           </div>
+        ) : (
+          m.type !== "voice" &&
+          text && (
+            <div className="message-text">
+              {richText && !m.encrypted && channelPost && m.richJson ? (
+                <RichBlocks json={m.richJson} fallbackText={text} />
+              ) : (
+                <InlineAnimatedEmojiText map={animatedMap}>
+                  {richText && !m.encrypted ? <RichText text={text} /> : text}
+                </InlineAnimatedEmojiText>
+              )}
+            </div>
+          )
         )}
         <div
           className={`message-meta ${rx.length ? "has-reactions" : ""} ${channelPost ? "channel-meta" : ""}`}

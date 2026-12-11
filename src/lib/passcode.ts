@@ -1,9 +1,12 @@
 "use client";
 
 // Блокировка приложения кодом (как «Пасс-код» в Telegram iOS).
-// Хеш хранится в localStorage устройства — как ключ в нативном Keychain — и
-// никогда не уходит с клиента. Сервер дублирует хеш в users.passcode_hash,
-// чтобы код не пропадал после очистки localStorage или смены браузера.
+// Чисто локальная механика, как Local Passcode в Telegram: хеш хранится в
+// localStorage только этого устройства — как ключ в нативном Keychain —
+// никогда не уходит с клиента, и сервер о нём не знает. На новом
+// устройстве код не появится сам: его включают отдельно на каждом
+// устройстве. Забыт код — выход из аккаунта на этом устройстве
+// (секретные чаты устройства при этом теряются, как в Telegram).
 
 const ITERATIONS = 100_000;
 const KEY_BITS = 256;
@@ -15,10 +18,29 @@ export function passcodeKey(userId: string) {
   return `tract-passcode:${userId}`;
 }
 
+// Виды кода-пароля, как в Telegram iOS: 6 цифр (по умолчанию), 4 цифры или
+// буквенно-цифровой пароль. Тип хранится в записи устройства и в отдельной
+// локальной настройке, чтобы экран разблокировки знал, что показывать.
+export type PasscodeType = "pin6" | "pin4" | "alnum";
+export const PASSCODE_LENGTHS: Record<"pin4" | "pin6", number> = {
+  pin4: 4,
+  pin6: 6,
+};
 export const PASSCODE_DIGITS = 4;
+
+export function isValidPasscode(code: string, type: PasscodeType): boolean {
+  if (type === "pin4") return /^\d{4}$/.test(code);
+  if (type === "pin6") return /^\d{6}$/.test(code);
+  if (code.length < 4 || code.length > 64 || !/^[A-Za-z0-9]+$/.test(code))
+    return false;
+  // Чисто цифровой пароль законной длины — это pin4/pin6, а не alnum:
+  // иначе экран разблокировки не мог бы понять, каким типом вводить код.
+  return !/^\d+$/.test(code) || code.length === 4 || code.length === 6;
+}
 
 type Stored = {
   alg: "pbkdf2";
+  kind?: PasscodeType;
   digits: number;
   salt: string; // hex
   iterations: number;
@@ -27,31 +49,47 @@ type Stored = {
   lockUntil: number; // ms
 };
 
+// When localStorage writes fail (quota, private mode), the record lives
+// here for the session so the lock, fail counter and lockout keep working
+// instead of silently disabling the passcode.
+const memStored = new Map<string, Stored>();
+
 function readStored(userId: string): Stored | null {
+  const mem = memStored.get(userId);
+  if (mem) return mem;
   try {
     const raw = localStorage.getItem(passcodeKey(userId));
     if (!raw) return null;
     const s = JSON.parse(raw) as Stored;
-    // Записи прошлой версии (6 цифр) больше не подходят: код теперь 4-значный.
-    // Возвращаем null, чтобы человек мог задать новый код, а не оказался заперт.
-    if (s.alg !== "pbkdf2" || !s.salt || !s.key || s.digits !== PASSCODE_DIGITS) {
+    // Легаси-записи без kind — это 4-значные коды прошлой версии.
+    const kind =
+      s.kind === "pin6" || s.kind === "pin4" || s.kind === "alnum"
+        ? s.kind
+        : s.digits === PASSCODE_DIGITS
+          ? "pin4"
+          : null;
+    if (s.alg !== "pbkdf2" || !s.salt || !s.key || !kind) {
       return null;
     }
-    return s;
+    return { ...s, kind };
   } catch {
     return null;
   }
 }
 
-function writeStored(userId: string, stored: Stored) {
+function writeStored(userId: string, stored: Stored): boolean {
   try {
     localStorage.setItem(passcodeKey(userId), JSON.stringify(stored));
+    memStored.delete(userId);
+    return true;
   } catch {
-    /* Storage unavailable: app remains usable without a lock. */
+    memStored.set(userId, stored);
+    return false;
   }
 }
 
 export function removePasscode(userId: string) {
+  memStored.delete(userId);
   try {
     localStorage.removeItem(passcodeKey(userId));
   } catch {}
@@ -59,6 +97,32 @@ export function removePasscode(userId: string) {
 
 export function hasPasscode(userId: string) {
   return Boolean(readStored(userId));
+}
+
+export function storedKind(userId: string): PasscodeType | null {
+  return readStored(userId)?.kind ?? null;
+}
+
+function passcodeTypeKey(userId: string) {
+  return `tract-passcode-type:${userId}`;
+}
+
+// Вид кода для экранов ввода: сначала тип установленной записи, затем выбор
+// пользователя с этого устройства, и только потом дефолт Telegram — 6 цифр.
+export function getPasscodeType(userId: string): PasscodeType {
+  const kind = storedKind(userId);
+  if (kind) return kind;
+  try {
+    const pref = localStorage.getItem(passcodeTypeKey(userId));
+    if (pref === "pin6" || pref === "pin4" || pref === "alnum") return pref;
+  } catch {}
+  return "pin6";
+}
+
+export function setPasscodeTypePref(userId: string, type: PasscodeType) {
+  try {
+    localStorage.setItem(passcodeTypeKey(userId), type);
+  } catch {}
 }
 
 // Автоблокировка: через сколько минут бездействия (или ухода в фон)
@@ -132,15 +196,24 @@ function constEq(a: string, b: string) {
   return diff === 0;
 }
 
-export async function setPasscode(userId: string, passcode: string) {
-  if (!/^\d{4}$/.test(passcode)) {
-    throw new Error("Код должен состоять из 4 цифр");
+export async function setPasscode(
+  userId: string,
+  passcode: string,
+  type: PasscodeType = "pin4",
+) {
+  if (!isValidPasscode(passcode, type)) {
+    throw new Error(
+      type === "alnum"
+        ? "Пароль: от 4 символов, буквы и цифры"
+        : `Код должен состоять из ${PASSCODE_LENGTHS[type as "pin4" | "pin6"]} цифр`,
+    );
   }
   const salt = crypto.getRandomValues(new Uint8Array(16));
   const key = hex(await deriveKey(passcode, salt.buffer));
   writeStored(userId, {
     alg: "pbkdf2",
-    digits: PASSCODE_DIGITS,
+    kind: type,
+    digits: type === "alnum" ? 0 : PASSCODE_LENGTHS[type as "pin4" | "pin6"],
     salt: hex(salt.buffer),
     iterations: ITERATIONS,
     key,
@@ -155,7 +228,7 @@ export async function verifyPasscode(
   userId: string,
   passcode: string,
 ): Promise<{ ok: boolean; lockUntilMs?: number }> {
-  if (!/^\d{4}$/.test(passcode)) return { ok: false };
+  if (!passcode || passcode.length > 128) return { ok: false };
   const stored = readStored(userId);
   if (!stored) return { ok: false };
   const now = Date.now();

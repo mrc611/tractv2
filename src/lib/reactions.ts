@@ -1,22 +1,24 @@
 // Keep the Unicode keys stable: they're stored with messages and synced as-is.
+// `code` is the Telemoji animated file token (animated/U+<code>_1.tgs in
+// public/animated-emoji/v1, parsed by scripts/import-animated-assets.mjs).
 export const REACTIONS = [
-  { emoji: "👍", label: "Нравится", asset: "thumbs-up" },
-  { emoji: "❤️", label: "Сердце", asset: "heart" },
-  { emoji: "🔥", label: "Огонь", asset: "fire" },
-  { emoji: "😂", label: "Смешно", asset: "laugh" },
-  { emoji: "🎉", label: "Поздравляю", asset: "party" },
-  { emoji: "😍", label: "В восторге", asset: "heart-eyes" },
-  { emoji: "👏", label: "Аплодисменты", asset: "clap" },
-  { emoji: "😮", label: "Удивление", asset: "surprise" },
-  { emoji: "😢", label: "Грустно", asset: "sad" },
-  { emoji: "🙏", label: "Спасибо", asset: "pray" },
-  { emoji: "💯", label: "Сто процентов", asset: "hundred" },
-  { emoji: "🤝", label: "Договорились", asset: "handshake" },
-  { emoji: "😎", label: "Круто", asset: "cool" },
-  { emoji: "✨", label: "Искры", asset: "sparkles" },
-  { emoji: "🤔", label: "Задумался", asset: "thinking" },
-  { emoji: "🥳", label: "Празднуем", asset: "celebrate" },
-  { emoji: "🫶", label: "С любовью", asset: "heart-hands" },
+  { emoji: "👍", label: "Нравится", code: "1F44D" },
+  { emoji: "❤️", label: "Сердце", code: "2764" },
+  { emoji: "🔥", label: "Огонь", code: "1F525" },
+  { emoji: "😂", label: "Смешно", code: "1F602" },
+  { emoji: "🎉", label: "Поздравляю", code: "1F389" },
+  { emoji: "😍", label: "В восторге", code: "1F60D" },
+  { emoji: "👏", label: "Аплодисменты", code: "1F44F" },
+  { emoji: "😮", label: "Удивление", code: "1F62E" },
+  { emoji: "😢", label: "Грустно", code: "1F622" },
+  { emoji: "🙏", label: "Спасибо", code: "1F64F" },
+  { emoji: "💯", label: "Сто процентов", code: "1F4AF" },
+  { emoji: "🤝", label: "Договорились", code: "1F91D" },
+  { emoji: "😎", label: "Круто", code: "1F60E" },
+  { emoji: "✨", label: "Искры", code: "2728" },
+  { emoji: "🤔", label: "Задумался", code: "1F914" },
+  { emoji: "🥳", label: "Празднуем", code: "1F973" },
+  { emoji: "🫶", label: "С любовью", code: "1FAF6" },
 ] as const;
 
 export type Reaction = (typeof REACTIONS)[number];

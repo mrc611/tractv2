@@ -20,7 +20,6 @@ import {
   KeyRound,
   Link2,
   UsersRound,
-  EyeOff,
   LoaderCircle,
   LogOut,
   LockKeyhole,
@@ -32,10 +31,9 @@ import {
   Trash2,
   UserRound,
   Volume2,
+  Wifi,
 } from "lucide-react";
-import { AsYouType } from "libphonenumber-js/min";
 import { Avatar, FormError, Toggle } from "./ui";
-import { PhoneInput } from "./PhoneInput";
 import { api, type Action, type Snapshot } from "@/lib/types";
 import { disablePush, enablePush, pushAvailable } from "@/lib/push-client";
 import { forcePwaUpdate } from "@/lib/pwa";
@@ -44,6 +42,16 @@ import { AvatarCropper } from "./AvatarCropper";
 import { PasscodeSetup } from "./PasscodeSetup";
 import { useScreenHistory } from "@/lib/nav";
 import { tapHaptic } from "@/lib/haptics";
+type AvatarVisibility = "none" | "contacts" | "everyone";
+const AVATAR_VISIBILITY_VALUES: AvatarVisibility[] = ["none", "contacts", "everyone"];
+function readAvatarVisibility(
+  preferences: Record<string, string | boolean> | undefined,
+): AvatarVisibility {
+  const value = preferences?.avatarVisibility;
+  return AVATAR_VISIBILITY_VALUES.includes(value as AvatarVisibility)
+    ? (value as AvatarVisibility)
+    : "everyone";
+}
 type InstallPrompt = Event & {
   prompt: () => Promise<void>;
   userChoice: Promise<{ outcome: string }>;
@@ -69,7 +77,7 @@ const TITLES: Record<Exclude<Screen, null>, string> = {
   appearance: "Оформление",
   admin: "Администрирование",
   password: "Сменить пароль",
-  "passcode-lock": "Код блокировки",
+  "passcode-lock": "Код-пароль",
 };
 function deviceName(agent: string) {
   const system = /iPhone/.test(agent)
@@ -136,6 +144,10 @@ export function MobileSettings({
     [email, setEmail] = useState(data.me.email || ""),
     [handle, setHandle] = useState(data.me.handle || ""),
     [discoverable, setDiscoverable] = useState(data.me.discoverable !== false),
+    [showOnlineStatus, setShowOnlineStatus] = useState(
+      data.me.preferences?.onlineStatus !== false,
+    ),
+    [avatarVisibility, setAvatarVisibility] = useState(readAvatarVisibility(data.me.preferences)),
     [busy, setBusy] = useState(false),
     [photoBusy, setPhotoBusy] = useState(false),
     [cropFile, setCropFile] = useState<File | null>(null),
@@ -158,7 +170,7 @@ export function MobileSettings({
     [inviteUrl, setInviteUrl] = useState(""),
     [inviteBusy, setInviteBusy] = useState(false),
     [adminName, setAdminName] = useState(""),
-    [adminPhone, setAdminPhone] = useState(""),
+    [adminHandle, setAdminHandle] = useState(""),
     [adminPassword, setAdminPassword] = useState(""),
     [adminRole, setAdminRole] = useState<"user" | "admin">("user"),
     [adminBusy, setAdminBusy] = useState(false),
@@ -271,9 +283,11 @@ export function MobileSettings({
       setEmail(data.me.email || "");
       setHandle(data.me.handle || "");
       setDiscoverable(data.me.discoverable !== false);
+      setShowOnlineStatus(data.me.preferences?.onlineStatus !== false);
+      setAvatarVisibility(readAvatarVisibility(data.me.preferences));
     }, 0);
     return () => window.clearTimeout(timer);
-  }, [data.me.name, data.me.bio, data.me.handle, data.me.discoverable]);
+  }, [data.me.name, data.me.bio, data.me.email, data.me.handle, data.me.discoverable, data.me.preferences]);
   useEffect(() => {
     if (!active || !full) return;
     document.documentElement.classList.add("tg-viewing-avatar");
@@ -399,18 +413,65 @@ export function MobileSettings({
       setError((e as Error).message);
     }
   }
+  async function toggleOnlineStatus(next: boolean) {
+    setShowOnlineStatus(next);
+    setError("");
+    try {
+      await action("preferences", { key: "onlineStatus", enabled: next });
+      notify(
+        next
+          ? "Статус «в сети» включён"
+          : "Статус «в сети» скрыт",
+      );
+    } catch (e) {
+      setShowOnlineStatus(!next);
+      setError((e as Error).message);
+    }
+  }
+  async function setAvatarVisibilityMode(next: "none" | "contacts" | "everyone") {
+    setAvatarVisibility(next);
+    setError("");
+    try {
+      await action("preferences", { key: "avatarVisibility", enabled: next });
+      notify(
+        next === "everyone"
+          ? "Мои фото видны тем, кому видны профиль"
+          : next === "contacts"
+            ? "Мои фото видны только контактам"
+            : "Мои фото больше никому не видно",
+      );
+    } catch (e) {
+      setAvatarVisibility(readAvatarVisibility(data.me.preferences));
+      setError((e as Error).message);
+    }
+  }
   async function saveProfile(e: React.FormEvent) {
     e.preventDefault();
     setBusy(true);
     setError("");
     try {
-      await action("profile", { name, bio, email, handle, discoverable });
+      await action("profile", { name, bio, handle, discoverable });
       notify("Профиль сохранён");
       setScreen(null);
     } catch (e) {
       setError((e as Error).message);
     } finally {
       setBusy(false);
+    }
+  }
+  // Email lives with the access keys (privacy screen), not in the public
+  // profile: it saves on blur and reverts to the server value on error.
+  async function saveEmail() {
+    const next = email.trim().toLowerCase();
+    if (next === (data.me.email || "")) return;
+    setError("");
+    try {
+      await action("profile", { email: next });
+      notify(next ? "Email сохранён" : "Email удалён");
+    } catch (e) {
+      setEmail(data.me.email || "");
+      setError((e as Error).message);
+      notify((e as Error).message);
     }
   }
   async function endOthers() {
@@ -482,12 +543,12 @@ export function MobileSettings({
     try {
       await action("admin-create", {
         name: adminName,
-        handle: adminPhone,
+        handle: adminHandle,
         password: adminPassword,
         role: adminRole,
       });
       setAdminName("");
-      setAdminPhone("");
+      setAdminHandle("");
       setAdminPassword("");
       setAdminRole("user");
       notify("Пользователь создан");
@@ -589,10 +650,7 @@ export function MobileSettings({
           <h1 className="tg-settings-root-title">Настройки</h1>
           <TGExpandableProfileHeader
             name={name}
-            subtitle={<>
-              {data.me.phone ? new AsYouType().input(data.me.phone) : "Номер не указан"}
-              {handle ? " · @" + handle : ""}
-            </>}
+            subtitle={handle ? "@" + handle : "ID не задан"}
             avatar={<Avatar src={data.me.avatar} name={data.me.name} size={104} />}
             expanded={expanded}
             onExpand={expandProfile}
@@ -624,7 +682,7 @@ export function MobileSettings({
             {navRow(
               "privacy",
               "Конфиденциальность и безопасность",
-              "Пароль, номер телефона и поиск по @ID",
+              "Поиск по @ID и сеансы",
               ShieldCheck,
               "grey",
             )}
@@ -905,19 +963,6 @@ export function MobileSettings({
                     />
                   </label>
                   <label className="tg-edit-row">
-                    <span>Email</span>
-                    <input
-                      value={email}
-                      onChange={(e) => setEmail(e.target.value.trim())}
-                      maxLength={254}
-                      placeholder="name@example.com"
-                      type="email"
-                      autoCapitalize="none"
-                      autoCorrect="off"
-                      spellCheck={false}
-                    />
-                  </label>
-                  <label className="tg-edit-row">
                     <span>Имя пользователя</span>
                     <input
                       value={handle ? "@" + handle : ""}
@@ -1062,14 +1107,6 @@ export function MobileSettings({
             ) : screen === "privacy" ? (
               <div className="tg-sub">
                 <TGSectionGroup>
-                  {toggleRow(
-                    "hidePhone",
-                    "Скрыть номер телефона",
-                    "Другие увидят только ваш @ID",
-                    EyeOff,
-                    "grey",
-                    false,
-                  )}
                   <div className="tg-row static">
                     <span className="tg-icon blue">
                       <AtSign size={17} />
@@ -1084,14 +1121,62 @@ export function MobileSettings({
                       onClick={() => void toggleDiscoverable(!discoverable)}
                     />
                   </div>
+                  <div className="tg-row static">
+                    <span className="tg-icon blue">
+                      <Wifi size={17} />
+                    </span>
+                    <span className="tg-row-copy">
+                      Статус «в сети»
+                      <small>Если выключить, собеседники не узнают, что вы «онлайн»</small>
+                    </span>
+                    <Toggle
+                      on={showOnlineStatus}
+                      label="Показывать статус «в сети»"
+                      onClick={() => void toggleOnlineStatus(!showOnlineStatus)}
+                    />
+                  </div>
+                </TGSectionGroup>
+                <TGSectionGroup>
+                  <div className="tg-row static">
+                    <span className="tg-icon blue">
+                      <Camera size={17} />
+                    </span>
+                    <span className="tg-row-copy">
+                      Кто может видеть мои фото?
+                      <small>Никто, только контакты, или все, как раньше</small>
+                    </span>
+                  </div>
+                  <div className="segmented-tabs">
+                    <button
+                      type="button"
+                      className={avatarVisibility === "none" ? "selected" : ""}
+                      onClick={() => void setAvatarVisibilityMode("none")}
+                    >
+                      Никто
+                    </button>
+                    <button
+                      type="button"
+                      className={avatarVisibility === "contacts" ? "selected" : ""}
+                      onClick={() => void setAvatarVisibilityMode("contacts")}
+                    >
+                      Контакты
+                    </button>
+                    <button
+                      type="button"
+                      className={avatarVisibility === "everyone" ? "selected" : ""}
+                      onClick={() => void setAvatarVisibilityMode("everyone")}
+                    >
+                      Все
+                    </button>
+                  </div>
                 </TGSectionGroup>
                 <TGSectionGroup>
                   {navRow(
                     "passcode-lock",
-                    "Код блокировки",
-                    "Закрыть приложение кодом",
+                    "Код-пароль",
+                    hasPasscode(data.me.id) ? "Вкл" : "Нет",
                     LockKeyhole,
-                    "grey",
+                    "green",
                   )}
                   {navRow(
                     "password",
@@ -1110,11 +1195,11 @@ export function MobileSettings({
                 </TGSectionGroup>
                 <TGSectionGroup>
                   <div className="tg-row static">
-                    <span className="tg-icon grey">
+                    <span className="tg-icon purple">
                       <KeyRound size={17} />
                     </span>
                     <span className="tg-row-copy">
-                      Коды восстановления
+                      Ключи доступа
                       <small>
                         {recoveryUnused === null
                           ? "Загружаем…"
@@ -1216,6 +1301,31 @@ export function MobileSettings({
                     </button>
                   ) : null}
                 </TGSectionGroup>
+                <TGSectionGroup>
+                  <label className="tg-edit-row">
+                    <span className="tg-edit-email-label">
+                      <span className="tg-icon purple">
+                        <AtSign size={16} />
+                      </span>
+                      Почта для входа
+                    </span>
+                    <input
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value.trim())}
+                      onBlur={() => void saveEmail()}
+                      maxLength={254}
+                      placeholder="name@example.com"
+                      type="email"
+                      autoCapitalize="none"
+                      autoCorrect="off"
+                      spellCheck={false}
+                    />
+                  </label>
+                </TGSectionGroup>
+                <p className="tg-help">
+                  Укажите адрес электронной почты для отправки проверочных
+                  кодов для восстановления доступа.
+                </p>
                 <FormError error={error} />
               </div>
             ) : screen === "data" ? (
@@ -1379,9 +1489,9 @@ export function MobileSettings({
                   <label className="field">
                     ID (логин)
                     <input
-                      value={adminPhone}
+                      value={adminHandle}
                       onChange={(e) =>
-                        setAdminPhone(
+                        setAdminHandle(
                           e.target.value.replace(/^@+/, "").toLowerCase(),
                         )
                       }

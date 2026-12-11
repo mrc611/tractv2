@@ -73,6 +73,16 @@ import {
   Quote,
   List,
   ListOrdered,
+  Plus,
+  Undo2,
+  Redo2,
+  Sparkles,
+  Newspaper,
+  PenLine,
+  Table2,
+  ListChecks,
+  AlignLeft,
+  Minus,
 } from "lucide-react";
 import {
   api,
@@ -127,14 +137,38 @@ import { isImage, preparePhoto } from "@/lib/image";
 import { markAppReady } from "./Splash";
 import { useKeyboard } from "@/lib/keyboard";
 import { PasscodeLock } from "./PasscodeLock";
-import { IdLoginPromo } from "./IdLoginPromo";
 import { RichText } from "./RichText";
+import {
+  RichEditor,
+  type RichEditorHandle,
+  type RichFormat,
+} from "./RichEditor";
+import {
+  ArticleEditor,
+  type ArticleEditorHandle,
+  type ArticleFormat,
+} from "./ArticleEditor";
 import { stripRichText } from "@/lib/rich-text";
+import {
+  parseRichJson,
+  richDocToMarkup,
+  richDocToText,
+  sanitizeRichDoc,
+  type RichDoc,
+} from "@/lib/rich-blocks";
 import {
   hasPasscode,
   removePasscode,
   getAutoLock,
 } from "@/lib/passcode";
+import { AnimatedEmoji } from "./AnimatedEmoji";
+import { AnimatedEmojiPicker } from "./AnimatedEmojiPicker";
+import {
+  animatedSrc,
+  emojiToken,
+  loadAnimatedManifest,
+  type AnimatedEmojiItem,
+} from "@/lib/animated-emoji";
 
 type Attachment = {
   type: "photo" | "file" | "voice";
@@ -142,20 +176,6 @@ type Attachment = {
   fileName: string;
   duration?: number;
 };
-type RichFormat =
-  | "bold"
-  | "italic"
-  | "underline"
-  | "strike"
-  | "spoiler"
-  | "code"
-  | "codeBlock"
-  | "link"
-  | "heading1"
-  | "heading2"
-  | "quote"
-  | "bullet"
-  | "ordered";
 type AuthorSignatureMode = "none" | "name" | "handle";
 type InstallPrompt = Event & {
   prompt: () => Promise<void>;
@@ -209,6 +229,25 @@ const readQueue = (uid: string): Record<string, unknown>[] => {
   }
 };
 const LIST_TABS = MOBILE_TABS.filter((tab) => tab !== "settings");
+// A secret chat opened but never messaged exists only in memory (Telegram's
+// lazy secret-chat mechanic): nothing is persisted and no invite is sent
+// until the first message. While it is open, it is re-injected into every
+// merged snapshot so polls cannot make the open composer vanish.
+const withPendingSecretChat = (
+  snapshot: Snapshot,
+  pending: { chat: Chat; person: Person } | null,
+): Snapshot => {
+  if (!pending) return snapshot;
+  if (snapshot.chats.some((chat) => chat.id === pending.chat.id))
+    return snapshot;
+  return {
+    ...snapshot,
+    chats: [...snapshot.chats, pending.chat],
+    people: snapshot.people.some((person) => person.id === pending.person.id)
+      ? snapshot.people
+      : [...snapshot.people, pending.person],
+  };
+};
 
 export default function Messenger({
   initial,
@@ -257,6 +296,11 @@ export default function Messenger({
     [chatSearch, setChatSearch] = useState<string | null>(null),
     [menu, setMenu] = useState(false),
     [emojiOpen, setEmojiOpen] = useState(false),
+    // Parsed Telegram animated emoji catalog (60 fps .tgs), loaded lazily
+    // for the post-editor emoji row; keyed by upstream emoji_code token.
+    [animatedByToken, setAnimatedByToken] = useState<
+      Map<string, AnimatedEmojiItem>
+    >(new Map()),
     [toast, setToast] = useState(""),
     [draft, setDraft] = useState(""),
     // Which chat the current draft text belongs to. The save effect only
@@ -266,6 +310,15 @@ export default function Messenger({
     [authorSignatureMode, setAuthorSignatureMode] =
       useState<AuthorSignatureMode>("none"),
     [postEditorOpen, setPostEditorOpen] = useState(false),
+    [postFormatOpen, setPostFormatOpen] = useState(false),
+    [postEmojiOpen, setPostEmojiOpen] = useState(false),
+    [postTrayOpen, setPostTrayOpen] = useState(true),
+    [postSignatureOpen, setPostSignatureOpen] = useState(false),
+    // «Статья» mode inside the post sheet: the block editor replaces the
+    // markup RichEditor. `draft` stays the plain-text projection while in
+    // article mode so length checks, counters and fallbacks keep working.
+    [postMode, setPostMode] = useState<"text" | "article">("text"),
+    [articleDoc, setArticleDoc] = useState<RichDoc | null>(null),
     [sending, setSending] = useState(false),
     [attachment, setAttachment] = useState<Attachment | null>(null),
     [link, setLink] = useState<{
@@ -297,9 +350,16 @@ export default function Messenger({
   // Блокировка приложения кодом (как «Пасс-код» в Telegram iOS). Код —
   // локальный для устройства (localStorage), поэтому решение о блокировке
   // принимаем по хранилищу этого устройства, а не по серверному флагу.
-  const [passcodeLocked, setPasscodeLocked] = useState(
+  const [passcodeLocked, setPasscodeLockedState] = useState(
     hasPasscode(data.me.id),
   );
+  // Зеркало в ref: sync/pullSecret проверяют его синхронно, без ожидания
+  // ре-рендера, поэтому заблокированное приложение не ходит в сеть вообще.
+  const passcodeLockedRef = useRef(passcodeLocked);
+  const setPasscodeLocked = (locked: boolean) => {
+    passcodeLockedRef.current = locked;
+    setPasscodeLockedState(locked);
+  };
   const searchRef = useRef<HTMLInputElement>(null),
     inputRef = useRef<HTMLTextAreaElement>(null),
     uploadRef = useRef<HTMLInputElement>(null),
@@ -318,7 +378,15 @@ export default function Messenger({
     avatarPressTimer = useRef<number | null>(null),
     richSelection = useRef<{ start: number; end: number } | null>(null),
     postRichSelection = useRef<{ start: number; end: number } | null>(null),
-    postEditorRef = useRef<HTMLTextAreaElement>(null),
+    postEditorRichRef = useRef<RichEditorHandle | null>(null),
+    articleEditorRef = useRef<ArticleEditorHandle | null>(null),
+    composerRichRef = useRef<RichEditorHandle | null>(null),
+    draftBeforeEditRef = useRef<string | null>(null),
+    // A secret chat opened but never messaged lives only in memory: no store
+    // row, no contact and no invite reach the peer before the first message
+    // (Telegram's lazy secret-chat mechanic). It is re-injected into merged
+    // snapshots while open and dropped the moment it is left or sent.
+    pendingSecret = useRef<{ chat: Chat; person: Person } | null>(null),
     viewedChannelPosts = useRef(new Set<string>()),
     nearBottom = useRef(true),
     dataRef = useRef(data),
@@ -329,10 +397,93 @@ export default function Messenger({
     deliveredIds = useRef(new Set<string>()),
     dismissedCalls = useRef(new Set<string>()),
     pendingCall = useRef("");
+  // Device-store merge that survives snapshot syncs: the not-yet-messaged
+  // secret chat (and its peer) is held in memory only and re-injected after
+  // every merge so the open composer does not vanish on the next poll. It is
+  // persisted (and cleared) the moment the first message is sent.
+  const mergeSecret = useCallback(
+    (snapshot: Snapshot): Snapshot =>
+      withPendingSecretChat(
+        mergeSecretStore(snapshot, dataRef.current.me.id),
+        pendingSecret.current,
+      ),
+    [],
+  );
+  // Dropping the in-memory secret room (leaving before the first message):
+  // nothing was persisted, so it simply stops being re-injected by merges
+  // and disappears from the chat list.
+  const discardPendingSecret = useCallback(() => {
+    if (!pendingSecret.current) return;
+    pendingSecret.current = null;
+    setData((current) => mergeSecret(current));
+  }, [mergeSecret]);
   const mobileViewport = useTGMobileViewport();
   const mobileSettings = settings.open;
   const activeTab = mobileSettings ? "settings" : section === "saved" ? "chats" : section;
   const overlayOpen = Boolean(modal || person || callTarget || forward || photo || confirm || deleteTarget || postEditorOpen);
+  const closePostEditor = useCallback(() => {
+    // Closing the editor mid-edit must restore the pre-edit composer draft,
+    // exactly like cancelling from the context chip; otherwise Escape/X left
+    // the edited text in the composer as an unsent "new" draft and kept the
+    // edit link alive. An attachment picked inside the editor is dropped too,
+    // so it can never silently replace the edited message's media.
+    if (link?.kind === "edit") {
+      setDraft(draftBeforeEditRef.current ?? "");
+      draftBeforeEditRef.current = null;
+      setLink(null);
+      setAttachment(null);
+    }
+    setPostMode("text");
+    setArticleDoc(null);
+    setPostEditorOpen(false);
+  }, [link]);
+  // Plain draft → block document seed when «Статья» is opened on existing
+  // markup text: paragraphs from blank-line splits, marks dropped (the
+  // reverse trip through richDocToMarkup restores the common ones).
+  const docFromDraft = (text: string): RichDoc => {
+    const plain = stripRichText(text).trim();
+    if (!plain) return { type: "doc", content: [{ type: "paragraph" }] };
+    const doc = sanitizeRichDoc({
+      type: "doc",
+      content: plain
+        .split(/\n{2,}/)
+        .map((chunk) => chunk.trim())
+        .filter(Boolean)
+        .map((chunk) => ({
+          type: "paragraph",
+          content: chunk
+            .split("\n")
+            .flatMap((line, i) =>
+              i === 0
+                ? [{ type: "text", text: line }]
+                : [{ type: "hardBreak" }, { type: "text", text: line }],
+            ),
+        })),
+    });
+    return doc || { type: "doc", content: [{ type: "paragraph" }] };
+  };
+  const enterArticleMode = () => {
+    if (postMode === "article") {
+      articleEditorRef.current?.focus();
+      return;
+    }
+    if (!articleDoc) setArticleDoc(docFromDraft(draft));
+    setPostMode("article");
+    requestAnimationFrame(() => articleEditorRef.current?.focus());
+  };
+  const exitArticleMode = () => {
+    const doc = articleEditorRef.current?.getDoc() || articleDoc;
+    if (doc) {
+      setArticleDoc(doc);
+      setDraft(richDocToMarkup(doc));
+    }
+    setPostMode("text");
+    requestAnimationFrame(() => postEditorRichRef.current?.focus());
+  };
+  const resetArticleState = () => {
+    setPostMode("text");
+    setArticleDoc(null);
+  };
   const closeSettings = useCallback(() => {
     // Reset the settings subpage when leaving, while keeping its next visit ready.
     setSettings((current) => current.open ? { open: false, session: current.session + 1 } : current);
@@ -344,6 +495,7 @@ export default function Messenger({
       setModal(null);
       setPerson(null);
       setMenu(false);
+      discardPendingSecret();
       setMobileChat(false);
       setChatSearch(null);
       if (tab === "settings") {
@@ -354,7 +506,7 @@ export default function Messenger({
         setSearch("");
       }
     });
-  }, [closeSettings]);
+  }, [closeSettings, discardPendingSecret]);
   const openSearch = useCallback(() => {
     if (activeTab === "chats") {
       searchRef.current?.focus();
@@ -372,9 +524,12 @@ export default function Messenger({
   }, [activeTab]);
 
   const closeConversation = useCallback(() => {
+    // Backing out of a not-yet-messaged secret chat discards the in-memory
+    // room entirely: it must not linger in the chat list.
+    discardPendingSecret();
     setMobileChat(false);
     setChatSearch(null);
-  }, []);
+  }, [discardPendingSecret]);
   useScreenHistory(mobileChat, closeConversation);
   useScreenHistory(mobileSettings, closeSettings);
   useScreenHistory(Boolean(callTarget), () => setCallTarget(null));
@@ -415,10 +570,8 @@ export default function Messenger({
   useEffect(() => {
     if (!postEditorOpen) return;
     const frame = requestAnimationFrame(() => {
-      const el = postEditorRef.current;
-      if (!el) return;
-      el.focus();
-      el.setSelectionRange(el.value.length, el.value.length);
+      if (!postEditorRichRef.current) return;
+      postEditorRichRef.current.focusEnd();
     });
     return () => cancelAnimationFrame(frame);
   }, [postEditorOpen]);
@@ -437,7 +590,7 @@ export default function Messenger({
   }, []);
   const receive = useCallback((snapshot: Snapshot) => {
     // Server secret chats no longer exist; the local device store is merged in.
-    const s = mergeSecretStore(snapshot, snapshot.me.id);
+    const s = mergeSecret(snapshot);
     const queue = readQueue(s.me.id);
     const optimistic = queue
       .filter((q) => !s.messages.some((m) => m.id === q.id))
@@ -478,8 +631,11 @@ export default function Messenger({
     safeStore("tract-offline", JSON.stringify(next));
     setConnected(true);
     setReady(true);
-  }, []);
+  }, [mergeSecret]);
   const sync = useCallback(async () => {
+    // Пока приложение заблокировано код-паролем, контент не запрашивается:
+    // возвращаем последний снапшот, на сеть не ходим.
+    if (passcodeLockedRef.current) return dataRef.current;
     const ticket = ++syncSeq.current;
     const r = await fetch(withBase("/api/tract"), { cache: "no-store" });
     if (r.status === 401) {
@@ -564,7 +720,7 @@ export default function Messenger({
     };
   }, [ready, data.me.id, data.me.publicKey]);
   const pullSecret = useCallback(async () => {
-    if (!secretPrimary || !ready) return;
+    if (!secretPrimary || !ready || passcodeLockedRef.current) return;
     try {
       const response = await api("secret-fetch");
       const items = ((response as { items?: SecretRelayItem[] }).items || []);
@@ -582,12 +738,23 @@ export default function Messenger({
       const arrivedSenders: Person[] = [];
       const autoContactIds = new Set<string>();
       const store = readSecretStore(me.id);
+      const serverChatIds = new Set(
+        dataRef.current.chats
+          .filter((entry) => entry.kind !== "secret")
+          .map((entry) => entry.id),
+      );
       const ack: string[] = [];
       for (const item of items) {
         const person = people.get(item.from);
         // 611/1 fetch is one-shot: the server has already dropped the envelope
         // before this response arrived. Local ack is kept for compatibility.
         if (!person) {
+          ack.push(item.id);
+          continue;
+        }
+        // A secret envelope must never land in a server chat thread: its
+        // chatId is attacker-controlled and can collide with a channel id.
+        if (serverChatIds.has(item.chatId)) {
           ack.push(item.id);
           continue;
         }
@@ -708,7 +875,10 @@ export default function Messenger({
       writeSecretStore(me.id, store);
       if (ack.length) await api("secret-ack", { ids: ack }).catch(() => {});
       setData((current) => {
-        const merged = mergeSecretStore(current, me.id);
+        const merged = withPendingSecretChat(
+          mergeSecretStore(current, me.id),
+          pendingSecret.current,
+        );
         if (!arrivedSenders.length) return merged;
         return {
           ...merged,
@@ -728,7 +898,9 @@ export default function Messenger({
     }
   }, [secretPrimary, ready]);
   useEffect(() => {
-    if (!secretPrimary) return;
+    // Пока приложение заблокировано код-паролем, контент не тянется вообще:
+    // ни снапшот, ни релей секретных чатов.
+    if (!secretPrimary || passcodeLocked) return;
     void pullSecret();
     const timer = window.setInterval(() => {
       if (!document.hidden) void pullSecret();
@@ -741,17 +913,21 @@ export default function Messenger({
       window.removeEventListener("online", wake);
       document.removeEventListener("visibilitychange", wake);
     };
-  }, [secretPrimary, pullSecret]);
+  }, [secretPrimary, pullSecret, passcodeLocked]);
   useEffect(() => {
     const offline = () => setConnected(false);
-    const online = () => void sync().catch(() => setConnected(false));
+    const online = () => {
+      if (!passcodeLocked) void sync().catch(() => setConnected(false));
+    };
     const installation = (event: Event) => {
       event.preventDefault();
       setInstall(event as InstallPrompt);
     };
     const hotkey = (event: KeyboardEvent) => {
+      if (passcodeLocked) return;
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
         event.preventDefault();
+        discardPendingSecret();
         setMobileChat(false);
         searchRef.current?.focus();
       }
@@ -759,10 +935,10 @@ export default function Messenger({
         setMenu(false);
         setEmojiOpen(false);
         setChatSearch(null);
-        setPostEditorOpen(false);
+        closePostEditor();
       }
     };
-    void sync().catch(() => setConnected(false));
+    if (!passcodeLocked) void sync().catch(() => setConnected(false));
     window.addEventListener("offline", offline);
     window.addEventListener("online", online);
     window.addEventListener("beforeinstallprompt", installation);
@@ -775,9 +951,11 @@ export default function Messenger({
       window.removeEventListener("keydown", hotkey);
       recordStream.current?.getTracks().forEach((track) => track.stop());
     };
-  }, [sync, build]);
+  }, [sync, build, discardPendingSecret, closePostEditor, passcodeLocked]);
   useEffect(() => {
-    if (!ready) return;
+    // Заблокированное приложение не отправляет очередь и не синхронизируется,
+    // пока код не введён: эффект встанет на паузу и оживёт на разблокировке.
+    if (!ready || passcodeLocked) return;
     let active = true;
     const tick = async () => {
       if (!navigator.onLine || pending.current || flushing.current) return;
@@ -826,7 +1004,7 @@ export default function Messenger({
       active = false;
       clearInterval(interval);
     };
-  }, [ready, sync, notify]);
+  }, [ready, sync, notify, passcodeLocked]);
   // Both panels and the tab indicator follow the swipe without React renders.
   useLayoutEffect(() => {
     const root = messengerRef.current;
@@ -850,7 +1028,7 @@ export default function Messenger({
   // Push updates from the server. The 3.2 s poll above stays as a fallback,
   // but normally a change on one device reaches the others immediately.
   useEffect(() => {
-    if (!ready) return;
+    if (!ready || passcodeLocked) return;
     let source: EventSource | null = null,
       reload: number | undefined;
     const connect = () => {
@@ -886,7 +1064,7 @@ export default function Messenger({
       window.removeEventListener("online", wake);
       window.removeEventListener("pageshow", restored);
     };
-  }, [ready, sync]);
+  }, [ready, sync, passcodeLocked]);
   useEffect(() => {
     if (!ready) return;
     let active = true;
@@ -1073,10 +1251,13 @@ export default function Messenger({
       ready &&
       activeChatId &&
       activeChatKind !== "secret" &&
-      draftOwnerId === activeChatId
+      draftOwnerId === activeChatId &&
+      // While editing, the composer holds the message text, not the draft:
+      // persisting it would overwrite the saved draft with the edit text.
+      link?.kind !== "edit"
     )
       safeStore("tract-draft:" + activeChatId, draft);
-  }, [draft, activeChatId, activeChatKind, ready, draftOwnerId]);
+  }, [draft, activeChatId, activeChatKind, ready, draftOwnerId, link]);
   useEffect(() => {
     if (ready && connected && activeChatId && unreadCount) {
       void api("read", { chatId: activeChatId })
@@ -1187,6 +1368,8 @@ export default function Messenger({
         e.data?.type === "open-chat" &&
         dataRef.current.chats.some((c) => c.id === e.data.chatId)
       ) {
+        if (pendingSecret.current?.chat.id !== e.data.chatId)
+          discardPendingSecret();
         setActiveId(e.data.chatId);
         setMobileChat(true);
         setSection("chats");
@@ -1196,7 +1379,7 @@ export default function Messenger({
     navigator.serviceWorker.addEventListener("message", handler);
     return () =>
       navigator.serviceWorker.removeEventListener("message", handler);
-  }, [sync]);
+  }, [sync, discardPendingSecret]);
   // A suspended tab stops its poll; coming back must ring at once, not after
   // the next tick. Same for a phone that just regained a network.
   useEffect(() => {
@@ -1365,6 +1548,10 @@ export default function Messenger({
   };
   const selectChat = (id: string) => {
     stopRecord(true);
+    // Leaving a not-yet-messaged secret chat discards the in-memory room:
+    // nothing was persisted, so it simply stops being re-injected by merges.
+    if (pendingSecret.current && pendingSecret.current.chat.id !== id)
+      pendingSecret.current = null;
     setActiveId(id);
     const target = data.chats.find((item) => item.id === id);
     if (target?.kind === "secret" && target.unread) {
@@ -1373,7 +1560,7 @@ export default function Messenger({
       if (local) {
         local.unread = 0;
         writeSecretStore(data.me.id, store);
-        setData((current) => mergeSecretStore(current, data.me.id));
+        setData((current) => mergeSecret(current));
       }
     }
     if (isTGMobileViewport()) setMobileChat(true);
@@ -1391,7 +1578,10 @@ export default function Messenger({
     if (next === "saved") {
       const saved = data.chats.find((c) => c.kind === "saved");
       if (saved) selectChat(saved.id);
-    } else setMobileChat(false);
+    } else {
+      discardPendingSecret();
+      setMobileChat(false);
+    }
   }
   const openSettings = () => switchTab("settings");
   const openDirect = async (p: Person, secret = false) => {
@@ -1402,27 +1592,34 @@ export default function Messenger({
       if (existing) return existing.id;
       const chatId = crypto.randomUUID(),
         createdAt = new Date().toISOString();
-      // Local-only until the first message: no contact row and no invite
-      // envelope yet, so backing out leaves nothing on either device.
-      addLocalPerson(data.me.id, p);
-      addLocalChat(data.me.id, {
-        id: chatId,
-        name: p.name,
-        kind: "secret",
-        avatar: p.avatar,
-        description: "",
-        owner: data.me.id,
-        timerSeconds: 0,
-        pinText: "",
-        pinId: null,
-        pinned: false,
-        muted: false,
-        unread: 0,
-        memberIds: [data.me.id, p.id],
-        createdAt,
-        readAt: createdAt,
-      });
-      setData((current) => mergeSecretStore(current, data.me.id));
+      // In-memory only until the first message: no store row, no contact and
+      // no invite envelope yet, so backing out leaves nothing on either
+      // device — exactly like Telegram, where a secret chat is established
+      // only by the first sent message. Reopening the same peer within the
+      // session returns to the same pending room (keeps its state).
+      const pending = pendingSecret.current;
+      if (pending && pending.chat.memberIds.includes(p.id)) return pending.chat.id;
+      pendingSecret.current = {
+        chat: {
+          id: chatId,
+          name: p.name,
+          kind: "secret",
+          avatar: p.avatar,
+          description: "",
+          owner: data.me.id,
+          timerSeconds: 0,
+          pinText: "",
+          pinId: null,
+          pinned: false,
+          muted: false,
+          unread: 0,
+          memberIds: [data.me.id, p.id],
+          createdAt,
+          readAt: createdAt,
+        },
+        person: p,
+      };
+      setData((current) => mergeSecret(current));
       return chatId;
     }
     const existing = data.chats.find(
@@ -1451,7 +1648,7 @@ export default function Messenger({
       createdAt,
       readAt: createdAt,
     });
-    setData((current) => mergeSecretStore(current, data.me.id));
+    setData((current) => mergeSecret(current));
     return draftChatId(p.id);
   };
   const direct = (p: Person, secret = false) => {
@@ -1514,7 +1711,7 @@ export default function Messenger({
         data.chats.find((c) => c.id !== chatId && c.kind !== "saved")?.id ||
         data.chats.find((c) => c.id !== chatId)?.id;
       if (next) selectChat(next);
-      else setMobileChat(false);
+      else closeConversation();
       notify("Вы покинули канал");
     } catch (e) {
       notify((e as Error).message);
@@ -1559,9 +1756,26 @@ export default function Messenger({
     ["ordered", ListOrdered, "Нумерованный список"],
   ] as const;
   const applyRichFormat = (format: RichFormat) => {
-    const usePostEditor =
-      postEditorOpen && Boolean(postEditorRef.current);
-    const ta = usePostEditor ? postEditorRef.current : inputRef.current;
+    // WYSIWYG editors (post editor sheet and the channel composer) apply
+    // formatting to the rendered DOM directly; the markup-string path below
+    // remains only as a fallback for the plain textarea.
+    if (
+      postEditorOpen &&
+      postMode === "article" &&
+      articleEditorRef.current
+    ) {
+      articleEditorRef.current.applyFormat(format);
+      return;
+    }
+    if (postEditorOpen && postEditorRichRef.current) {
+      postEditorRichRef.current.applyFormat(format);
+      return;
+    }
+    if (composerRichRef.current) {
+      composerRichRef.current.applyFormat(format);
+      return;
+    }
+    const ta = inputRef.current;
     if (!ta) return;
     const value = draft;
     const liveStart = ta.selectionStart ?? value.length,
@@ -1569,9 +1783,7 @@ export default function Messenger({
     // Mobile browsers may collapse the textarea selection when a toolbar
     // button is tapped; fall back to the last selection reported by the
     // textarea itself. A deliberate caret collapse updates that record too.
-    const stored = usePostEditor
-      ? postRichSelection.current
-      : richSelection.current;
+    const stored = richSelection.current;
     const useStored =
       stored !== null &&
       liveStart === liveEnd &&
@@ -1585,7 +1797,7 @@ export default function Messenger({
       selEnd = end;
     const finish = () => {
       setDraft(next);
-      (usePostEditor ? postRichSelection : richSelection).current = {
+      richSelection.current = {
         start: selStart,
         end: selEnd,
       };
@@ -1753,7 +1965,24 @@ export default function Messenger({
     if (!chat || sending || !ready) return false;
     const a = voice || attachment,
       original = draft.trim();
-    if (!original && !a) return false;
+    // In «Статья» mode the editor document (not the synced plain draft)
+    // is authoritative for the outgoing text and the richJson payload.
+    const articlePayload =
+      postMode === "article" && chat?.kind === "channel"
+        ? sanitizeRichDoc(
+            articleEditorRef.current?.getDoc() || articleDoc,
+          )
+        : null;
+    const articleText = articlePayload ? richDocToText(articlePayload) : "";
+    // An edit that replaces the attachment (or keeps the existing one) may
+    // legitimately have an empty caption.
+    if (
+      !original &&
+      !articleText &&
+      !a &&
+      !(link?.kind === "edit" && link.m.media)
+    )
+      return false;
     setEmojiOpen(false);
     setSending(true);
     let id = "",
@@ -1762,8 +1991,12 @@ export default function Messenger({
     const oldLink = link;
     let payload: Record<string, unknown> = {};
     try {
-      const maxLength = chat.kind === "channel" ? 10000 : 6000;
-      if (original.length > maxLength)
+      const maxLength = articlePayload
+        ? 32768
+        : chat.kind === "channel"
+          ? 10000
+          : 6000;
+      if ((articlePayload ? articleText : original).length > maxLength)
         throw new Error(
           `Сообщение не должно быть длиннее ${maxLength} символов`,
         );
@@ -1800,6 +2033,15 @@ export default function Messenger({
             throw new Error(
               "Не удалось отправить приглашение в секретный чат",
             );
+          // The first sent message establishes the secret chat: persist it
+          // (and the peer) on this device. Until now it existed only in
+          // memory, so a failed invite left nothing behind.
+          const pending = pendingSecret.current;
+          if (pending?.chat.id === chat.id) {
+            addLocalChat(data.me.id, pending.chat);
+            addLocalPerson(data.me.id, pending.person);
+            pendingSecret.current = null;
+          }
         }
         if (oldLink?.kind === "edit") {
           const cipher = await encrypt(
@@ -1812,9 +2054,10 @@ export default function Messenger({
             text: plain,
             edited: true,
           });
-          setData((current) => mergeSecretStore(current, data.me.id));
+          setData((current) => mergeSecret(current));
           setLink(null);
           setDraft("");
+          draftBeforeEditRef.current = null;
           setSending(false);
           await api("secret-send", {
             toUser: peer.id,
@@ -1850,7 +2093,7 @@ export default function Messenger({
           createdAt: secretAt,
           local: true,
         });
-        setData((current) => mergeSecretStore(current, data.me.id));
+        setData((current) => mergeSecret(current));
         setDraft("");
         setLink(null);
         setAttachment(null);
@@ -1876,11 +2119,16 @@ export default function Messenger({
           );
         effectiveChatId = await materializeDraft(chat.id);
       }
-      let text = voice ? "" : original;
+      let text = voice ? "" : articlePayload ? articleText : original;
       if (oldLink?.kind === "edit") {
         await act("edit-message", {
           id: oldLink.m.id,
           text,
+          ...(articlePayload
+            ? { richJson: JSON.stringify(articlePayload) }
+            : oldLink.m.richJson
+              ? { richJson: null }
+              : {}),
           // A freshly attached file replaces the post media, exactly as
           // the editor preview showed it; without one it is kept.
           ...(a && a.type !== "voice"
@@ -1897,7 +2145,9 @@ export default function Messenger({
         });
         setLink(null);
         setDraft("");
+        draftBeforeEditRef.current = null;
         setAttachment(null);
+        resetArticleState();
         notify("Сообщение изменено");
         return true;
       }
@@ -1922,6 +2172,9 @@ export default function Messenger({
         fileName: a?.fileName || null,
         duration: a?.duration || 0,
         replyTo: oldLink?.m.id || null,
+        ...(articlePayload
+          ? { richJson: JSON.stringify(articlePayload) }
+          : {}),
         ...(chat.kind === "channel" ? { authorSignatureMode } : {}),
         createdAt,
       };
@@ -1940,6 +2193,7 @@ export default function Messenger({
         views: chat.kind === "channel" ? 1 : undefined,
         viewed: chat.kind === "channel" ? true : undefined,
         authorSignature: signatureLabel,
+        richJson: articlePayload ? JSON.stringify(articlePayload) : null,
         reactions: {},
         createdAt,
         pending: true,
@@ -1958,6 +2212,7 @@ export default function Messenger({
           JSON.stringify([...readQueue(data.me.id), payload]),
         );
         notify("Сообщение будет отправлено при подключении");
+        resetArticleState();
         return true;
       }
       await api("send", payload);
@@ -1968,6 +2223,7 @@ export default function Messenger({
           m.id === id ? { ...m, pending: false } : m,
         ),
       }));
+      resetArticleState();
     } catch (e) {
       if (optimistic) {
         setData((d) => ({
@@ -1984,7 +2240,8 @@ export default function Messenger({
       setSending(false);
       if (connected && !pending.current)
         void sync().catch(() => setConnected(false));
-      (postEditorOpen ? postEditorRef.current : inputRef.current)?.focus();
+      if (postEditorOpen) postEditorRichRef.current?.focus();
+      else inputRef.current?.focus();
     }
     return succeeded;
   }
@@ -2086,6 +2343,20 @@ export default function Messenger({
         : null;
       const isPhoto =
         !!photo && /^image\/(png|jpeg|webp|gif)$/.test(photo.blob.type);
+      // Paste/drop/paperclip inside a «Статья» inserts the image into the
+      // document flow instead of making it the post's top-level caption.
+      if (postEditorOpen && postMode === "article" && isPhoto && photo) {
+        if (photo.blob.size > 4 * 1024 * 1024) {
+          notify("Максимальный размер вложения — 4 МБ");
+          return;
+        }
+        articleEditorRef.current?.insertImage(
+          await toData(photo.blob),
+          photo.name,
+        );
+        articleEditorRef.current?.focus();
+        return;
+      }
       const blob = isPhoto
         ? photo.blob
         : new Blob([file], { type: "application/octet-stream" });
@@ -2098,11 +2369,115 @@ export default function Messenger({
         media: await toData(blob),
         fileName: isPhoto ? photo.name : file.name,
       });
-      (postEditorOpen ? postEditorRef.current : inputRef.current)?.focus();
+      if (postEditorOpen && postMode === "article")
+        articleEditorRef.current?.focus();
+      else if (postEditorOpen) postEditorRichRef.current?.focus();
+      else inputRef.current?.focus();
     } catch (e) {
       notify((e as Error).message);
     }
   }
+  // Lazily load the parsed animated-emoji catalog for the post editor.
+  useEffect(() => {
+    if (!postEditorOpen || animatedByToken.size) return;
+    let cancelled = false;
+    loadAnimatedManifest()
+      .then((manifest) => {
+        if (cancelled) return;
+        const map = new Map<string, AnimatedEmojiItem>();
+        for (const item of manifest.items)
+          if (item.type === "animated" && item.variant === 1 && item.code)
+            map.set(item.code, item);
+        setAnimatedByToken(map);
+      })
+      .catch(() => {
+        /* The post-editor row falls back to plain unicode emoji. */
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [postEditorOpen, animatedByToken.size]);
+  // Sticker messages carry only the parsed asset path ("/stickers/…" or
+  // "/animated-emoji/…"); the server validates it against the catalog and
+  // clients render it looped at its native 60 fps.
+  const sendSticker = async (file: string) => {
+    if (!chat) return;
+    setEmojiOpen(false);
+    if (chat.kind === "secret") {
+      notify("Стикеры недоступны в секретных чатах");
+      return;
+    }
+    if (isDraftChatId(chat.id)) {
+      notify("Сначала напишите собеседнику сообщение");
+      return;
+    }
+    if (chat.kind === "channel" && chat.owner !== data.me.id) {
+      notify("Публиковать может только создатель канала");
+      return;
+    }
+    const id = crypto.randomUUID(),
+      createdAt = new Date().toISOString();
+    const payload = {
+        id,
+        chatId: chat.id,
+        text: "",
+        type: "sticker",
+        sticker: file,
+        media: null,
+        fileName: null,
+        duration: 0,
+        replyTo: null,
+        createdAt,
+      },
+      m: Message = {
+        id,
+        chatId: chat.id,
+        senderId: data.me.id,
+        text: "",
+        type: "sticker",
+        media: "/" + file,
+        fileName: null,
+        duration: 0,
+        replyTo: null,
+        encrypted: false,
+        edited: false,
+        views: chat.kind === "channel" ? 1 : undefined,
+        viewed: chat.kind === "channel" ? true : undefined,
+        authorSignature: null,
+        richJson: null,
+        reactions: {},
+        createdAt,
+        pending: true,
+      };
+    pending.current++;
+    setData((d) => ({ ...d, messages: [...d.messages, m] }));
+    scrollDown();
+    try {
+      if (!navigator.onLine || !connected) {
+        safeStore(
+          "tract-outbox:" + data.me.id,
+          JSON.stringify([...readQueue(data.me.id), payload]),
+        );
+        notify("Стикер будет отправлен при подключении");
+        return;
+      }
+      await api("send", payload);
+      setData((d) => ({
+        ...d,
+        messages: d.messages.map((x) => (x.id === id ? { ...x, pending: false } : x)),
+      }));
+    } catch (e) {
+      setData((d) => ({
+        ...d,
+        messages: d.messages.filter((x) => x.id !== id),
+      }));
+      notify((e as Error).message);
+    } finally {
+      pending.current--;
+      if (connected && !pending.current)
+        void sync().catch(() => setConnected(false));
+    }
+  };
   const ask = (c: Confirmation) => {
     setConfirmError("");
     setConfirm(c);
@@ -2122,8 +2497,26 @@ export default function Messenger({
     edit: (m, text) => {
       richSelection.current = null;
       postRichSelection.current = null;
+      // Remember the unsent draft: editing replaces the composer text, and
+      // cancelling must restore the draft instead of deleting it. A file
+      // attached for a *new* message is dropped here so it can never
+      // silently replace the edited message's media.
+      if (link?.kind !== "edit") draftBeforeEditRef.current = draft;
+      setAttachment(null);
       setLink({ kind: "edit", m, text });
-      setDraft(text);
+      // Editing an existing «Статья» reopens it as a block document;
+      // the synced plain draft feeds counters and the no-article paths.
+      const parsedArticle =
+        chat?.kind === "channel" ? parseRichJson(m.richJson) : null;
+      if (parsedArticle) {
+        setArticleDoc(parsedArticle);
+        setPostMode("article");
+        setDraft(richDocToText(parsedArticle));
+      } else {
+        setArticleDoc(null);
+        setPostMode("text");
+        setDraft(text);
+      }
       if (chat?.kind === "channel" && chat.owner === data.me.id) {
         setAuthorSignatureMode(
           !m.authorSignature
@@ -2140,7 +2533,7 @@ export default function Messenger({
     remove: (m) => {
       if (m.local) {
         removeLocalMessage(data.me.id, m.id);
-        setData((current) => mergeSecretStore(current, data.me.id));
+        setData((current) => mergeSecret(current));
         if (peer)
           void api("secret-send", {
             toUser: peer.id,
@@ -2264,6 +2657,22 @@ export default function Messenger({
           "Он исчезнет на этом устройстве и у собеседника. Копий на сервере нет.",
         label: "Удалить чат",
         run: async () => {
+          // A pending secret chat (never messaged) exists only in memory: a
+          // chat-delete would reach a peer that never learned about it.
+          if (pendingSecret.current?.chat.id === chat.id) {
+            pendingSecret.current = null;
+            setData((current) => mergeSecret(current));
+            setActiveId((id) =>
+              id === chat.id
+                ? dataRef.current.chats.find(
+                    (c) => c.id !== chat.id && c.kind !== "saved",
+                  )?.id || ""
+                : id,
+            );
+            setMobileChat(false);
+            notify("Секретный чат закрыт");
+            return;
+          }
           const peerId = chat.memberIds.find((id) => id !== data.me.id);
           if (peerId)
             void api("secret-send", {
@@ -2272,7 +2681,7 @@ export default function Messenger({
               chatId: chat.id,
             }).catch(() => {});
           removeLocalChat(data.me.id, chat.id);
-          setData((current) => mergeSecretStore(current, data.me.id));
+          setData((current) => mergeSecret(current));
           setMobileChat(false);
           notify("Секретный чат удалён");
         },
@@ -2316,52 +2725,6 @@ export default function Messenger({
       : authorSignatureMode === "name"
         ? data.me.name
         : null;
-  // Live preview: a synthetic post rendered by the same ChatMessage the
-  // feed uses, so text, media framing, signature and footer in the
-  // editor are pixel-identical to the published post.
-  const previewActions: MessageActions = {
-    forward: () => {},
-    reply: () => {},
-    edit: () => {},
-    remove: () => {},
-    save: () => {},
-    pin: () => {},
-    react: () => {},
-    photo: () => {},
-    notice: () => {},
-  };
-  const editBase = link?.kind === "edit" ? link.m : null;
-  const previewMessage: Message | null =
-    chat?.kind === "channel"
-      ? {
-          id: "post-preview",
-          chatId: chat.id,
-          senderId: data.me.id,
-          text: draft,
-          type:
-            attachment?.type === "photo" || attachment?.type === "file"
-              ? attachment.type
-              : editBase?.type === "photo" || editBase?.type === "file"
-                ? editBase.type
-                : "text",
-          media:
-            attachment && attachment.type !== "voice"
-              ? attachment.media
-              : (editBase?.media ?? null),
-          fileName:
-            attachment && attachment.type !== "voice"
-              ? attachment.fileName
-              : (editBase?.fileName ?? null),
-          duration: attachment?.duration ?? editBase?.duration ?? 0,
-          replyTo: link?.kind === "reply" ? link.m.id : null,
-          encrypted: false,
-          edited: link?.kind === "edit",
-          views: 1,
-          authorSignature: editorSignatureLabel,
-          reactions: {},
-          createdAt: new Date().toISOString(),
-        }
-      : null;
   if (passcodeLocked) {
     // Приложение заблокировано кодом: ничего кроме экрана ввода кода не показываем.
     return (
@@ -2387,7 +2750,6 @@ export default function Messenger({
         onSettings={openSettings}
         onAdmin={() => setModal("admin")}
       />
-      <IdLoginPromo userId={data.me.id} handle={data.me.handle} />
       {(mobileViewport ? LIST_TABS : [section]).map((tab) => {
         const inactive = mobileViewport && tab !== activeTab;
         return (
@@ -2446,7 +2808,7 @@ export default function Messenger({
                 icon={ArrowLeft}
                 label="К списку чатов"
                 className="mobile-back"
-                onClick={() => setMobileChat(false)}
+                onClick={closeConversation}
               />
               <button
                 className="chat-identity"
@@ -2944,7 +3306,10 @@ export default function Messenger({
                       icon={X}
                       label="Отменить"
                       onClick={() => {
-                        if (link?.kind === "edit") setDraft("");
+                        if (link?.kind === "edit") {
+                          setDraft(draftBeforeEditRef.current ?? "");
+                          draftBeforeEditRef.current = null;
+                        }
                         setLink(null);
                         setAttachment(null);
                       }}
@@ -3027,6 +3392,54 @@ export default function Messenger({
                             : "")
                         }
                       >
+                      {chat.kind === "channel" &&
+                      chat.owner === data.me.id ? (
+                        <RichEditor
+                          ref={composerRichRef}
+                          className="composer-rich"
+                          ariaLabel="Написать сообщение"
+                          placeholder="Публикация в канале…"
+                          maxLength={10000}
+                          value={draft}
+                          onChange={(markup) => {
+                            setDraft(markup);
+                            if (
+                              ready &&
+                              connected &&
+                              Date.now() - typingTime.current > 2600
+                            ) {
+                              typingTime.current = Date.now();
+                              void api("typing", { chatId: chat.id }).catch(
+                                () => {},
+                              );
+                            }
+                          }}
+                          onPasteFile={(file) => void fileSelected(file)}
+                          onKeyDown={(e) => {
+                            if (
+                              (e.metaKey || e.ctrlKey) &&
+                              e.key === "Enter"
+                            ) {
+                              e.preventDefault();
+                              void send();
+                              return;
+                            }
+                            if (e.metaKey || e.ctrlKey) {
+                              const shortcuts: Record<string, RichFormat> = {
+                                b: "bold",
+                                i: "italic",
+                                u: "underline",
+                                k: "link",
+                              };
+                              const format = shortcuts[e.key.toLowerCase()];
+                              if (format) {
+                                e.preventDefault();
+                                applyRichFormat(format);
+                              }
+                            }
+                          }}
+                        />
+                      ) : (
                       <textarea
                         rows={1}
                         ref={inputRef}
@@ -3113,6 +3526,7 @@ export default function Messenger({
                           }
                         }}
                       />
+                      )}
                       <div className="emoji-wrap">
                         <IconButton
                           icon={Smile}
@@ -3128,55 +3542,23 @@ export default function Messenger({
                               onClick={() => setEmojiOpen(false)}
                             />
                             <div className="emoji-picker">
-                              <div className="form-section-heading">Эмодзи</div>
-                              <div>
-                                {[
-                                  "😊",
-                                  "❤️",
-                                  "👍",
-                                  "🔥",
-                                  "🙌",
-                                  "😍",
-                                  "🎉",
-                                  "🏔️",
-                                  "🌿",
-                                  "👋",
-                                  "✨",
-                                  "📸",
-                                  "🤍",
-                                  "👌",
-                                  "🚀",
-                                  "☕",
-                                  "😂",
-                                  "🤔",
-                                  "💙",
-                                  "🎒",
-                                  "🥳",
-                                  "🌄",
-                                  "🫶",
-                                  "💯",
-                                ].map((e) => (
-                                  <button
-                                    type="button"
-                                    key={e}
-                                    onClick={() => {
-                                      setDraft((v) => v + e);
-                                      setEmojiOpen(false);
-                                      inputRef.current?.focus();
-                                    }}
-                                  >
-                                    {e}
-                                  </button>
-                                ))}
-                              </div>
+                              <AnimatedEmojiPicker
+                             onInsert={(e) => {
+                               setDraft((v) => v + e);
+                               setEmojiOpen(false);
+                               requestAnimationFrame(() => {
+                                 if (composerRichRef.current)
+                                   composerRichRef.current.focusEnd();
+                                 else inputRef.current?.focus();
+                               });
+                             }}
+                             onSendSticker={(file) => void sendSticker(file)}
+                             />
                             </div>
                           </>
                         )}
                       </div>
-                      {chat.kind === "channel" &&
-                        chat.owner === data.me.id &&
-                        (draft.split("\n").length >= 4 ||
-                          draft.length >= 240) && (
+                      {chat.kind === "channel" && chat.owner === data.me.id && (
                           <button
                             type="button"
                             className="composer-expand"
@@ -3274,24 +3656,55 @@ export default function Messenger({
             className="post-editor"
             role="dialog"
             aria-modal="true"
-            aria-label="Текст публикации"
+            aria-label={
+              postMode === "article" ? "Статья" : "Текст публикации"
+            }
           >
+            <span className="post-editor-grabber" aria-hidden="true" />
             <header className="post-editor-head">
               <button
                 type="button"
                 className="post-editor-close"
                 aria-label="Закрыть редактор"
-                onClick={() => {
-                  setPostEditorOpen(false);
-                }}
+                onClick={closePostEditor}
               >
                 <X size={20} />
               </button>
               <div className="post-editor-title">
-                <h2>Текст</h2>
-                <small>{chat.name}</small>
+                <h2>{postMode === "article" ? "Статья" : "Текст"}</h2>
               </div>
-              <span aria-hidden="true" />
+              <div
+                className="post-editor-history"
+                role="group"
+                aria-label="Отмена и возврат"
+              >
+                <button
+                  type="button"
+                  aria-label="Отменить"
+                  title="Отменить"
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={() =>
+                    postMode === "article"
+                      ? articleEditorRef.current?.undo()
+                      : postEditorRichRef.current?.undo()
+                  }
+                >
+                  <Undo2 size={18} />
+                </button>
+                <button
+                  type="button"
+                  aria-label="Вернуть"
+                  title="Вернуть"
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={() =>
+                    postMode === "article"
+                      ? articleEditorRef.current?.redo()
+                      : postEditorRichRef.current?.redo()
+                  }
+                >
+                  <Redo2 size={18} />
+                </button>
+              </div>
             </header>
             {(link || attachment) && (
               <div className="post-editor-context">
@@ -3333,7 +3746,10 @@ export default function Messenger({
                       type="button"
                       aria-label="Отменить"
                       onClick={() => {
-                        if (link?.kind === "edit") setDraft("");
+                        if (link?.kind === "edit") {
+                          setDraft(draftBeforeEditRef.current ?? "");
+                          draftBeforeEditRef.current = null;
+                        }
                         setLink(null);
                       }}
                     >
@@ -3344,135 +3760,99 @@ export default function Messenger({
               </div>
             )}
             <div className="post-editor-body">
-              <textarea
-                ref={postEditorRef}
-                className="post-editor-text"
-                placeholder="Ваш текст…"
-                aria-label="Текст публикации"
-                value={draft}
-                maxLength={10000}
-                onChange={(e) => setDraft(e.target.value)}
-                onSelect={(e) => {
-                  postRichSelection.current = {
-                    start: e.currentTarget.selectionStart ?? 0,
-                    end: e.currentTarget.selectionEnd ?? 0,
-                  };
-                }}
-                onPaste={(e) => {
-                  const file = e.clipboardData.files[0];
-                  if (file) {
-                    e.preventDefault();
-                    void fileSelected(file);
-                  }
-                }}
-                onKeyDown={(e) => {
-                  if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
-                    e.preventDefault();
+              {postMode === "article" ? (
+                <ArticleEditor
+                  ref={articleEditorRef}
+                  className="rich-text post-editor-text"
+                  ariaLabel="Статья"
+                  placeholder="Ваш текст…"
+                  initialDoc={articleDoc}
+                  onChange={(doc) => {
+                    setArticleDoc(doc);
+                    setDraft(richDocToText(doc));
+                  }}
+                  onPasteFile={(file) => void fileSelected(file)}
+                  onSubmitShortcut={() =>
                     void (async () => {
                       if (await send()) setPostEditorOpen(false);
-                    })();
-                    return;
+                    })()
                   }
-                  if (e.metaKey || e.ctrlKey) {
-                    const shortcuts: Record<string, RichFormat> = {
-                      b: "bold",
-                      i: "italic",
-                      u: "underline",
-                      k: "link",
-                    };
-                    const format = shortcuts[e.key.toLowerCase()];
-                    if (format) {
+                />
+              ) : (
+                <RichEditor
+                  ref={postEditorRichRef}
+                  className="rich-text post-editor-text"
+                  ariaLabel="Текст публикации"
+                  placeholder="Ваш текст…"
+                  maxLength={10000}
+                  value={draft}
+                  onChange={setDraft}
+                  onPasteFile={(file) => void fileSelected(file)}
+                  onKeyDown={(e) => {
+                    if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
                       e.preventDefault();
-                      applyRichFormat(format);
+                      void (async () => {
+                        if (await send()) setPostEditorOpen(false);
+                      })();
+                      return;
                     }
-                  }
-                }}
-              />
-              <div className="post-editor-preview">
-                <div className="post-editor-preview-label">Предпросмотр</div>
-                {previewMessage &&
-                (draft.trim() || previewMessage.media) ? (
-                  <ChatMessage
-                    message={previewMessage}
-                    person={{
-                      id: data.me.id,
-                      name: chat.name,
-                      avatar: chat.avatar,
-                      bio: "",
-                      online: false,
-                      publicKey: null,
-                      role: "user",
-                    }}
-                    meId={data.me.id}
-                    group={false}
-                    channelPost
-                    channelName={chat.name}
-                    peerKey={null}
-                    actions={previewActions}
-                    richText
-                    callActive
-                    reply={link?.kind === "reply" ? link.m : undefined}
-                    replyAuthor={
-                      link?.kind === "reply"
-                        ? persons.get(link.m.senderId)?.name
-                        : undefined
+                    if (e.metaKey || e.ctrlKey) {
+                      const shortcuts: Record<string, RichFormat> = {
+                        b: "bold",
+                        i: "italic",
+                        u: "underline",
+                        k: "link",
+                      };
+                      const format = shortcuts[e.key.toLowerCase()];
+                      if (format) {
+                        e.preventDefault();
+                        applyRichFormat(format);
+                      }
                     }
-                  />
-                ) : (
-                  <div className="post-editor-preview-empty">
-                    Начните писать — публикация появится здесь так, как её
-                    увидят подписчики.
-                  </div>
-                )}
-              </div>
+                  }}
+                />
+              )}
             </div>
-            <div className="post-editor-signature">
-              <div className="post-editor-signature-copy">
-                <span>Подпись автора</span>
-                <small>
-                  {editorSignatureLabel ||
-                    "Сверху всегда название канала"}
+            {postSignatureOpen && (
+              <div className="post-editor-signature">
+                <div className="post-editor-signature-copy">
+                  <span>Подпись автора</span>
+                  <small>
+                    {editorSignatureLabel ||
+                      "Сверху всегда название канала"}
+                  </small>
+                </div>
+                <div
+                  className="segmented-tabs wrap"
+                  role="group"
+                  aria-label="Подпись автора"
+                >
+                  {(
+                    [
+                      ["none", "Нет"],
+                      ["name", "Имя"],
+                      ["handle", "@ID"],
+                    ] as const
+                  ).map(([mode, label]) => (
+                    <button
+                      type="button"
+                      key={mode}
+                      className={authorSignatureMode === mode ? "selected" : ""}
+                      aria-pressed={authorSignatureMode === mode}
+                      onClick={() => setAuthorSignatureMode(mode)}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+                <small className="post-editor-count">
+                  {draft.length}/{postMode === "article" ? 32768 : 10000}
                 </small>
               </div>
+            )}
+            {postFormatOpen && (
               <div
-                className="segmented-tabs wrap"
-                role="group"
-                aria-label="Подпись автора"
-              >
-                {(
-                  [
-                    ["none", "Нет"],
-                    ["name", "Имя"],
-                    ["handle", "@ID"],
-                  ] as const
-                ).map(([mode, label]) => (
-                  <button
-                    type="button"
-                    key={mode}
-                    className={authorSignatureMode === mode ? "selected" : ""}
-                    aria-pressed={authorSignatureMode === mode}
-                    onClick={() => setAuthorSignatureMode(mode)}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </div>
-              <small className="post-editor-count">
-                {draft.length}/10000
-              </small>
-            </div>
-            <footer className="post-editor-tools">
-              <button
-                type="button"
-                className="post-editor-attach"
-                aria-label="Прикрепить файл"
-                title="Прикрепить файл"
-                onClick={() => uploadRef.current?.click()}
-              >
-                <Paperclip size={20} />
-              </button>
-              <div
-                className="rich-toolbar post-editor-toolbar"
+                className="post-editor-panel"
                 role="toolbar"
                 aria-label="Форматирование публикации"
               >
@@ -3485,9 +3865,168 @@ export default function Messenger({
                     onMouseDown={(event) => event.preventDefault()}
                     onClick={() => applyRichFormat(format)}
                   >
-                    <Icon size={17} />
+                    <Icon size={18} />
+                    <span>{label}</span>
                   </button>
                 ))}
+                {postMode === "article" && (
+                  <>
+                    <button
+                      type="button"
+                      title="Таблица"
+                      aria-label="Таблица"
+                      onMouseDown={(event) => event.preventDefault()}
+                      onClick={() =>
+                        articleEditorRef.current?.applyFormat("table")
+                      }
+                    >
+                      <Table2 size={18} />
+                      <span>Таблица</span>
+                    </button>
+                    <button
+                      type="button"
+                      title="Чеклист"
+                      aria-label="Чеклист"
+                      onMouseDown={(event) => event.preventDefault()}
+                      onClick={() =>
+                        articleEditorRef.current?.applyFormat("taskList")
+                      }
+                    >
+                      <ListChecks size={18} />
+                      <span>Чеклист</span>
+                    </button>
+                    <button
+                      type="button"
+                      title="Разделитель"
+                      aria-label="Разделитель"
+                      onMouseDown={(event) => event.preventDefault()}
+                      onClick={() =>
+                        articleEditorRef.current?.applyFormat(
+                          "horizontalRule",
+                        )
+                      }
+                    >
+                      <Minus size={18} />
+                      <span>Разделитель</span>
+                    </button>
+                    <button
+                      type="button"
+                      title="Изображение в статью"
+                      aria-label="Изображение в статью"
+                      onMouseDown={(event) => event.preventDefault()}
+                      onClick={() => uploadRef.current?.click()}
+                    >
+                      <ImageIcon size={18} />
+                      <span>Изображение</span>
+                    </button>
+                  </>
+                )}
+              </div>
+            )}
+            {postEmojiOpen && (
+              <div
+                className="post-editor-panel post-editor-emoji-panel"
+                aria-label="Эмодзи"
+              >
+                {[
+                  "😊", "❤️", "👍", "😍", "🎉", "🔥", "🙌", "🚀",
+                  "✨", "💯", "👌", "🤍", "😂", "🤔", "🥳", "🫶",
+                  "🏔️", "🌿", "📸", "☕", "🎒", "🌄", "💙", "👋",
+                ].map((e) => (
+                  <button
+                    type="button"
+                    key={e}
+                    aria-label={`Эмодзи ${e}`}
+                    onMouseDown={(event) => event.preventDefault()}
+                    onClick={() =>
+                      postMode === "article"
+                        ? articleEditorRef.current?.insertText(e)
+                        : postEditorRichRef.current?.insertText(e)
+                    }
+                  >
+                    {(() => {
+                      const item = animatedByToken.get(emojiToken(e));
+                      return item ? (
+                        <AnimatedEmoji
+                          src={animatedSrc(item)}
+                          size={30}
+                          fallback={e}
+                        />
+                      ) : (
+                        e
+                      );
+                    })()}
+                  </button>
+                ))}
+              </div>
+            )}
+            <footer className="post-editor-tools">
+              <div className="post-editor-bar">
+                <button
+                  type="button"
+                  aria-label="Инструменты публикации"
+                  aria-expanded={
+                    postTrayOpen &&
+                    !postFormatOpen &&
+                    !postEmojiOpen &&
+                    !postSignatureOpen
+                  }
+                  title="Инструменты публикации"
+                  onClick={() => {
+                    // The auxiliary panels (format / emoji / signature)
+                    // and the tray share one slot under the editor: only
+                    // one row beyond the tools bar is ever visible.
+                    if (
+                      postFormatOpen ||
+                      postEmojiOpen ||
+                      postSignatureOpen
+                    ) {
+                      setPostFormatOpen(false);
+                      setPostEmojiOpen(false);
+                      setPostSignatureOpen(false);
+                      setPostTrayOpen(true);
+                    } else {
+                      setPostTrayOpen((v) => !v);
+                    }
+                  }}
+                >
+                  <Plus size={22} />
+                </button>
+                <button
+                  type="button"
+                  aria-label="Форматирование"
+                  aria-pressed={postFormatOpen}
+                  title="Форматирование"
+                  onClick={() => {
+                    setPostFormatOpen((v) => !v);
+                    setPostEmojiOpen(false);
+                    setPostSignatureOpen(false);
+                  }}
+                >
+                  <Sparkles size={20} />
+                </button>
+                <button
+                  type="button"
+                  aria-label="Прикрепить файл"
+                  title="Прикрепить файл"
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={() => uploadRef.current?.click()}
+                >
+                  <Paperclip size={20} />
+                </button>
+                <button
+                  type="button"
+                  aria-label="Эмодзи"
+                  aria-pressed={postEmojiOpen}
+                  title="Эмодзи"
+                  onClick={() => {
+                    setPostEmojiOpen((v) => !v);
+                    setPostFormatOpen(false);
+                    setPostSignatureOpen(false);
+                  }}
+                >
+                  <Smile size={21} />
+                </button>
               </div>
               <button
                 type="button"
@@ -3508,6 +4047,67 @@ export default function Messenger({
                 )}
               </button>
             </footer>
+            {postTrayOpen &&
+              !postFormatOpen &&
+              !postEmojiOpen &&
+              !postSignatureOpen && (
+              <div
+                className="post-editor-tray"
+                role="toolbar"
+                aria-label="Инструменты статьи"
+              >
+                <button
+                  type="button"
+                  className={postMode === "article" ? "active" : ""}
+                  aria-current={postMode === "article" ? "true" : undefined}
+                  onClick={enterArticleMode}
+                >
+                  <span className="post-editor-tray-icon">
+                    <Newspaper size={21} />
+                  </span>
+                  Статья
+                </button>
+                {postMode === "article" && (
+                  <button
+                    type="button"
+                    aria-label="Обычный текст"
+                    title="Обычный текст"
+                    onClick={exitArticleMode}
+                  >
+                    <span className="post-editor-tray-icon">
+                      <AlignLeft size={21} />
+                    </span>
+                    Текст
+                  </button>
+                )}
+                <button
+                  type="button"
+                  aria-label="Прикрепить файл"
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={() => uploadRef.current?.click()}
+                >
+                  <span className="post-editor-tray-icon">
+                    <Paperclip size={21} />
+                  </span>
+                  Файл
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={postSignatureOpen}
+                  aria-label="Подпись автора"
+                  onClick={() => {
+                    setPostSignatureOpen((v) => !v);
+                    setPostFormatOpen(false);
+                    setPostEmojiOpen(false);
+                  }}
+                >
+                  <span className="post-editor-tray-icon">
+                    <PenLine size={21} />
+                  </span>
+                  Подпись
+                </button>
+              </div>
+            )}
           </div>
         )}
       {modal === "new" || (modal === "edit-chat" && chat) ? (
@@ -3517,7 +4117,7 @@ export default function Messenger({
           onClose={() => setModal(null)}
           action={act}
           onDone={(id) => {
-            setData((current) => mergeSecretStore(current, current.me.id));
+            setData((current) => mergeSecret(current));
             setSection("chats");
             selectChat(id);
           }}
@@ -3737,12 +4337,6 @@ export default function Messenger({
               </button>
             </div>
             <div className="tg-profile-card">
-              {person.phone && (
-                <div className="tg-profile-row">
-                  <small>мобильный</small>
-                  <strong>{person.phone}</strong>
-                </div>
-              )}
               {person.handle && (
                 <div className="tg-profile-row">
                   <small>имя пользователя</small>

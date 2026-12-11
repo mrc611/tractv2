@@ -1,10 +1,11 @@
 "use client";
 
 import { useRef, useState } from "react";
-import { AsYouType } from "libphonenumber-js/min";
 import {
+  AtSign,
   ChevronLeft,
   ChevronRight,
+  Info,
   LockKeyhole,
   MessageCircle,
   Phone,
@@ -65,7 +66,6 @@ export function PersonProfile({
       chat.memberIds.includes(person.id) &&
       chat.memberIds.includes(data.me.id),
   );
-  const phone = person.phone ? new AsYouType().input(person.phone) : "";
   return (
     <section className="tg-settings tg-profile-screen">
       <TGNavigationStack
@@ -131,16 +131,11 @@ export function PersonProfile({
               </button>
             </div>
             <TGSectionGroup className="tg-profile-info">
-              {phone && (
-                <div className="tg-row static">
-                  <span className="tg-row-copy">
-                    мобильный
-                    <small>{phone}</small>
-                  </span>
-                </div>
-              )}
               {person.handle && (
                 <div className="tg-row static">
+                  <span className="tg-icon green">
+                    <AtSign size={17} />
+                  </span>
                   <span className="tg-row-copy">
                     имя пользователя
                     <small>@{person.handle}</small>
@@ -148,6 +143,9 @@ export function PersonProfile({
                 </div>
               )}
               <div className="tg-row static">
+                <span className="tg-icon grey">
+                  <Info size={17} />
+                </span>
                 <span className="tg-row-copy">
                   о себе
                   <small>{person.bio || "Пользователь Tract"}</small>

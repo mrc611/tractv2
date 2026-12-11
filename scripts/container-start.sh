@@ -3,6 +3,8 @@ set -eu
 
 printf '%s\n' 'Dropping legacy secret-chat relay table...'
 node ./scripts/drop-legacy-secret-relay.mjs
+printf '%s\n' 'Dropping legacy schema columns (phone, passcode_hash)...'
+node ./scripts/drop-legacy-schema-columns.mjs
 printf '%s\n' 'Waiting for PostgreSQL schema synchronization...'
 drizzle-kit push
 printf '%s\n' 'Removing legacy demo data and applying first-run administrator settings...'

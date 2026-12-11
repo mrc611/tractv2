@@ -61,6 +61,17 @@ export async function subscribe(userId: string, sub: unknown) {
   )
     throw new ApiError("Некорректные ключи подписки");
   const keys = { auth: s.keys.auth, p256dh: s.keys.p256dh };
+  // Cap devices per user: every message fans out to all stored endpoints,
+  // so an unbounded list turns each notification into thousands of sends.
+  const existing = await db
+    .select({ endpoint: pushSubscriptions.endpoint })
+    .from(pushSubscriptions)
+    .where(eq(pushSubscriptions.userId, userId));
+  if (
+    existing.length >= 10 &&
+    !existing.some((row) => row.endpoint === s.endpoint)
+  )
+    throw new ApiError("Слишком много устройств с push-уведомлениями");
   await db
     .insert(pushSubscriptions)
     .values({ endpoint: s.endpoint, userId, keys })
