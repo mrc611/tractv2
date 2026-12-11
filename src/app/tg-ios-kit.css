@@ -867,6 +867,26 @@ html[data-tract-theme="dark"] { color-scheme: dark; }
 .tg-passcode-lock-icon {
   color: #fff;
 }
+/* Замок: скоба поднимается и откидывается вбок, когда код верный. */
+.tg-passcode-lock-shackle {
+  transform-box: fill-box;
+  transform-origin: 0% 100%;
+  transition: transform 0.44s cubic-bezier(0.34, 1.4, 0.64, 1);
+}
+.tg-passcode-lock-icon.is-open .tg-passcode-lock-shackle {
+  transform: translate(-1px, -3px) rotate(-42deg);
+}
+/* Экран блокировки гаснет после открытия замка. */
+.tg-passcode-lock.is-unlocking {
+  animation: tg-passcode-lock-out 0.32s ease 0.22s forwards;
+  pointer-events: none;
+}
+@keyframes tg-passcode-lock-out {
+  to {
+    opacity: 0;
+    transform: scale(1.04);
+  }
+}
 .tg-passcode-lock-title {
   margin-top: 58px;
   font-size: 20px;
@@ -1135,6 +1155,38 @@ html[data-tract-theme="dark"] { color-scheme: dark; }
 }
 .tg-passcode-round-key:disabled {
   opacity: 0.45;
+}
+/* Нажатие цифры на экране блокировки: клавиша сжимается и мягко отскакивает. */
+.tg-passcode-round-key.tg-key-press {
+  animation: tg-key-press 0.28s cubic-bezier(0.3, 1.2, 0.5, 1);
+}
+@keyframes tg-key-press {
+  0% {
+    transform: scale(1);
+    background-color: rgba(255, 255, 255, 0.09);
+  }
+  35% {
+    transform: scale(0.9);
+    background-color: rgba(255, 255, 255, 0.26);
+  }
+  70% {
+    transform: scale(1.025);
+  }
+  100% {
+    transform: scale(1);
+    background-color: rgba(255, 255, 255, 0.09);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tg-passcode-round-key.tg-key-press {
+    animation: none;
+  }
+  .tg-passcode-lock-shackle {
+    transition: none;
+  }
+  .tg-passcode-lock.is-unlocking {
+    animation: none;
+  }
 }
 .tg-passcode-round-key .tg-passcode-key-digit {
   font-size: 34px;

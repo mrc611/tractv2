@@ -193,6 +193,14 @@ export function PasscodeIntroIcon() {
 
 // Круглая клавиатура лок-скрина: большие круглые клавиши с буквами,
 // ноль по центру; «Удалить» рендерит сам экран под клавиатурой.
+// Анимация нажатия круглой клавиши: класс снимается в конце анимации,
+// поэтому повторный тап по той же цифре проигрывает её заново.
+function playKeyPress(el: HTMLButtonElement) {
+  el.classList.remove("tg-key-press");
+  void el.offsetWidth;
+  el.classList.add("tg-key-press");
+}
+
 export function PasscodeRoundKeypad({
   onDigit,
   disabled = false,
@@ -211,7 +219,13 @@ export function PasscodeRoundKeypad({
               className="tg-passcode-round-key"
               aria-label={digit}
               disabled={disabled}
-              onClick={() => onDigit(digit)}
+              onClick={(e) => {
+                playKeyPress(e.currentTarget);
+                onDigit(digit);
+              }}
+              onAnimationEnd={(e) =>
+                e.currentTarget.classList.remove("tg-key-press")
+              }
             >
               <span className="tg-passcode-key-digit">{digit}</span>
               <span className="tg-passcode-key-letters">{letters}</span>
@@ -226,7 +240,13 @@ export function PasscodeRoundKeypad({
           className="tg-passcode-round-key"
           aria-label="0"
           disabled={disabled}
-          onClick={() => onDigit("0")}
+          onClick={(e) => {
+            playKeyPress(e.currentTarget);
+            onDigit("0");
+          }}
+          onAnimationEnd={(e) =>
+            e.currentTarget.classList.remove("tg-key-press")
+          }
         >
           <span className="tg-passcode-key-digit">0</span>
           <span className="tg-passcode-key-letters" />

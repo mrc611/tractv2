@@ -35,6 +35,8 @@ export function PasscodeLock({
   const [errorText, setErrorText] = useState("");
   const [lockUntilMs, setLockUntilMs] = useState(() => lockRemaining(userId));
   const [busy, setBusy] = useState(false);
+  // Верный код: замок открывается, затем экран блокировки гаснет.
+  const [unlocking, setUnlocking] = useState(false);
   const timer = useRef<ReturnType<typeof setInterval> | null>(null);
 
   const stop = () => {
@@ -72,7 +74,8 @@ export function PasscodeLock({
       const result = await verifyPasscode(userId, code);
       if (result.ok) {
         haptic(10);
-        onUnlock();
+        setUnlocking(true);
+        window.setTimeout(onUnlock, 540);
       } else {
         setWrong(true);
         setErrorText("Неверный код. Попробуйте ещё раз.");
@@ -87,7 +90,12 @@ export function PasscodeLock({
   };
 
   const append = (digit: string) => {
-    if (busy || isLocked || (type !== "alnum" && value.length >= pinLen))
+    if (
+      busy ||
+      unlocking ||
+      isLocked ||
+      (type !== "alnum" && value.length >= pinLen)
+    )
       return;
     tapHaptic();
     setErrorText("");
@@ -124,7 +132,7 @@ export function PasscodeLock({
 
   return (
     <div
-      className="tg-passcode-lock"
+      className={`tg-passcode-lock${unlocking ? " is-unlocking" : ""}`}
       aria-modal="true"
       role="dialog"
       aria-label="Приложение заблокировано"
@@ -138,19 +146,21 @@ export function PasscodeLock({
       >
         <div className="tg-passcode-lock-head">
           <svg
-            className="tg-passcode-lock-icon"
+            className={`tg-passcode-lock-icon${unlocking ? " is-open" : ""}`}
             width="36"
             height="36"
             viewBox="0 0 24 24"
             aria-hidden="true"
           >
-            <path
-              d="M7 11V7a5 5 0 0 1 10 0v4"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2.2"
-              strokeLinecap="round"
-            />
+            <g className="tg-passcode-lock-shackle">
+              <path
+                d="M7 11V7a5 5 0 0 1 10 0v4"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2.2"
+                strokeLinecap="round"
+              />
+            </g>
             <rect x="4.5" y="11" width="15" height="9.5" rx="2.4" fill="currentColor" />
           </svg>
           <div className="tg-passcode-lock-title">Приложение заблокировано</div>
@@ -167,7 +177,7 @@ export function PasscodeLock({
               maxLength={64}
               placeholder="Пароль"
               aria-label="Код-пароль"
-              disabled={isLocked}
+              disabled={unlocking || isLocked}
               onChange={(e) =>
                 setValue(e.target.value.replace(/[^A-Za-z0-9]/g, ""))
               }
@@ -204,7 +214,7 @@ export function PasscodeLock({
               <button
                 type="button"
                 className="tg-passcode-lock-forgot"
-                disabled={busy || isLocked}
+                disabled={busy || unlocking || isLocked}
                 onClick={() => {
                   tapHaptic();
                   onForgot();
@@ -220,14 +230,14 @@ export function PasscodeLock({
             <div className="tg-passcode-lock-keys">
               <PasscodeRoundKeypad
                 onDigit={append}
-                disabled={busy || isLocked}
+                disabled={busy || unlocking || isLocked}
               />
             </div>
             <div className="tg-passcode-lock-bottom">
               <button
                 type="button"
                 className="tg-passcode-lock-forgot"
-                disabled={busy || isLocked}
+                disabled={busy || unlocking || isLocked}
                 onClick={() => {
                   tapHaptic();
                   onForgot();
@@ -239,7 +249,7 @@ export function PasscodeLock({
                 type="button"
                 className="tg-passcode-lock-delete"
                 aria-label="Удалить"
-                disabled={busy || isLocked}
+                disabled={busy || unlocking || isLocked}
                 onClick={back}
               >
                 Удалить
