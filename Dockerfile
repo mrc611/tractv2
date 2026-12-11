@@ -56,6 +56,7 @@ COPY --chown=tract:tract src/lib/password.ts src/lib/server-errors.ts src/lib/ch
 COPY --chown=tract:tract scripts/initialize.ts ./scripts/initialize.ts
 COPY --chown=tract:tract scripts/ensure-tract-channel.ts ./scripts/ensure-tract-channel.ts
 COPY --chown=tract:tract scripts/migrate-logins.ts ./scripts/migrate-logins.ts
+COPY --chown=tract:tract scripts/publish-channel-posts.ts ./scripts/publish-channel-posts.ts
 COPY --chown=tract:tract scripts/migrate-email.ts ./scripts/migrate-email.ts
 COPY --chown=tract:tract scripts/migrate-recovery.ts ./scripts/migrate-recovery.ts
 COPY --chown=tract:tract scripts/drop-legacy-secret-relay.mjs ./scripts/drop-legacy-secret-relay.mjs

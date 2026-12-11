@@ -52,11 +52,6 @@ export function tractChannelPosts(): { seed: string; id: string; text: string }[
 // The channel's creator is the reserved @611 admin when that account exists;
 // otherwise the first administrator owns it so the channel always has a poster.
 export async function ensureTractChannel(): Promise<string | null> {
-  const [existingChannel] = await db
-    .select({ id: chats.id })
-    .from(chats)
-    .where(eq(chats.id, TRACT_CHANNEL_ID))
-    .limit(1);
   const [byHandle] = await db
     .select()
     .from(users)
@@ -128,9 +123,18 @@ export async function ensureTractChannel(): Promise<string | null> {
       .values(subscriberIds.map((userId) => ({ chatId: TRACT_CHANNEL_ID, userId })))
       .onConflictDoNothing();
 
-  // Posts are published once per seed. The ledger remembers them, so a post
-  // the channel creator deleted stays deleted across container restarts, and
-  // only a changelog entry added since the last deploy is published.
+  return TRACT_CHANNEL_ID;
+}
+
+// Publishing the changelog into the channel is a deliberate act: the creator
+// runs `npm run channel:publish` when they want the posts to go out. The
+// container start never posts, so nothing reappears after a deploy.
+// The ledger keeps every seed to one publication, and new entries go out with
+// the real publish time.
+export async function publishTractChannelPosts(): Promise<{
+  published: number;
+  total: number;
+}> {
   const posts = tractChannelPosts();
   const seeded = new Set(
     (await db.select({ seed: seedPosts.seed }).from(seedPosts)).map(
@@ -138,46 +142,30 @@ export async function ensureTractChannel(): Promise<string | null> {
     ),
   );
   const pending = posts.filter((p) => !seeded.has(p.seed));
-  if (pending.length) {
-    // A channel that already exists was seeded by an older build, before the
-    // ledger did: adopt its posts instead of publishing them a second time.
-    if (!existingChannel) {
-      const base = Date.parse("2026-12-10T00:00:00.000Z");
-      await db
-        .insert(messages)
-        .values(
-          pending.map((p, i) => ({
-            id: p.id,
-            chatId: TRACT_CHANNEL_ID,
-            senderId: owner.id,
-            text: p.text,
-            type: "text",
-            createdAt: new Date(base + i * 60000),
-          })),
-        )
-        .onConflictDoNothing();
-    } else if (seeded.size > 0) {
-      // New changelog entries go out with the real publish time.
-      const start = Date.now();
-      await db
-        .insert(messages)
-        .values(
-          pending.map((p, i) => ({
-            id: p.id,
-            chatId: TRACT_CHANNEL_ID,
-            senderId: owner.id,
-            text: p.text,
-            type: "text",
-            createdAt: new Date(start + i * 1000),
-          })),
-        )
-        .onConflictDoNothing();
-    }
-    await db
-      .insert(seedPosts)
-      .values(pending.map((p) => ({ seed: p.seed })))
-      .onConflictDoNothing();
-  }
-
-  return TRACT_CHANNEL_ID;
+  if (!pending.length) return { published: 0, total: posts.length };
+  const [channel] = await db
+    .select({ owner: chats.owner })
+    .from(chats)
+    .where(eq(chats.id, TRACT_CHANNEL_ID))
+    .limit(1);
+  if (!channel) throw new Error("Tract channel does not exist yet");
+  const start = Date.now();
+  await db
+    .insert(messages)
+    .values(
+      pending.map((p, i) => ({
+        id: p.id,
+        chatId: TRACT_CHANNEL_ID,
+        senderId: channel.owner,
+        text: p.text,
+        type: "text",
+        createdAt: new Date(start + i * 1000),
+      })),
+    )
+    .onConflictDoNothing();
+  await db
+    .insert(seedPosts)
+    .values(pending.map((p) => ({ seed: p.seed })))
+    .onConflictDoNothing();
+  return { published: pending.length, total: posts.length };
 }
