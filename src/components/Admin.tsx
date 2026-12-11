@@ -111,14 +111,17 @@ export function Admin({
   action,
   onClose,
   notify,
+  initialTab = "users",
 }: {
   data: Snapshot;
   action: Action;
   onClose: () => void;
   notify: (s: string) => void;
+  // С какой вкладки открыть консоль: список пользователей или мониторинг.
+  initialTab?: "users" | "security";
 }) {
   const [mode, setMode] = useState<"list" | "edit" | "delete">("list"),
-    [tab, setTab] = useState<"users" | "security">("users"),
+    [tab, setTab] = useState<"users" | "security">(initialTab),
     [selected, setSelected] = useState<Person | null>(null),
     [search, setSearch] = useState(""),
     [name, setName] = useState(""),

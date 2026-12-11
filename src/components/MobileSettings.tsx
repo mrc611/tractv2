@@ -132,7 +132,7 @@ export function MobileSettings({
   gestures: boolean;
   onClose: () => void;
   onLogout: () => void;
-  onAdmin: () => void;
+  onAdmin: (tab?: "users" | "security") => void;
   notify: (s: string) => void;
   install: InstallPrompt | null;
   build?: string;
@@ -1452,7 +1452,10 @@ export function MobileSettings({
                   </p>
                 </div>
                 <TGSectionGroup>
-                  <button className="tg-row" onClick={onAdmin}>
+                  <button
+                    className="tg-row"
+                    onClick={() => onAdmin("users")}
+                  >
                     <span className="tg-icon grey">
                       <UsersRound size={17} />
                     </span>
@@ -1463,6 +1466,19 @@ export function MobileSettings({
                           ? "Редактирование и удаление"
                           : "Список по ID"}
                       </small>
+                    </span>
+                    <ChevronRight size={17} className="tg-chevron" />
+                  </button>
+                  <button
+                    className="tg-row"
+                    onClick={() => onAdmin("security")}
+                  >
+                    <span className="tg-icon blue">
+                      <ShieldCheck size={17} />
+                    </span>
+                    <span className="tg-row-copy">
+                      Мониторинг безопасности
+                      <small>Входы, попытки взлома, сессии и журнал</small>
                     </span>
                     <ChevronRight size={17} className="tg-chevron" />
                   </button>

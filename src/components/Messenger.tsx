@@ -291,6 +291,8 @@ export default function Messenger({
     [ready, setReady] = useState(true),
     [connected, setConnected] = useState(true),
     [mobileChat, setMobileChat] = useState(false);
+  // Консоль администратора открывается на выбранной вкладке.
+  const [adminTab, setAdminTab] = useState<"users" | "security">("users");
   const [modal, setModal] = useState<string | null>(null),
     [search, setSearch] = useState(""),
     [chatSearch, setChatSearch] = useState<string | null>(null),
@@ -2748,7 +2750,10 @@ export default function Messenger({
         section={section}
         setSection={navigate}
         onSettings={openSettings}
-        onAdmin={() => setModal("admin")}
+        onAdmin={() => {
+          setAdminTab("users");
+          setModal("admin");
+        }}
       />
       {(mobileViewport ? LIST_TABS : [section]).map((tab) => {
         const inactive = mobileViewport && tab !== activeTab;
@@ -4159,6 +4164,7 @@ export default function Messenger({
           action={act}
           onClose={() => setModal(null)}
           notify={notify}
+          initialTab={adminTab}
         />
       )}
       {(modal === "call-picker" || modal === "new-call") && (
@@ -4529,7 +4535,10 @@ export default function Messenger({
           mobile={mobileViewport}
           gestures={mobileViewport && !overlayOpen}
           onClose={closeSettings}
-          onAdmin={() => setModal("admin")}
+          onAdmin={(tab) => {
+            setAdminTab(tab ?? "users");
+            setModal("admin");
+          }}
           notify={notify}
           install={install}
           build={build}
