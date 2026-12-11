@@ -2753,6 +2753,9 @@ html[data-tract-theme="light"] .photo-content.photo-missing::after {
   margin-top: 13px;
   line-height: 1.6;
 }
+.admin-tabs {
+  margin: 0 0 12px;
+}
 .sec-overview {
   display: grid;
   gap: 10px;

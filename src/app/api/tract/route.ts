@@ -31,6 +31,7 @@ import {
   loginHandoffs,
   recoveryCodes,
   securityEvents,
+  rateLimits,
 } from "@/db/schema";
 import { TRACT_CHANNEL_ID } from "@/lib/channels";
 import {
@@ -44,6 +45,7 @@ import {
   lte,
   isNull,
   desc,
+  gt,
   gte,
 } from "drizzle-orm";
 import {
@@ -237,7 +239,6 @@ const MUTATING = new Set([
   "call-delete",
   "push-subscribe",
   "push-unsubscribe",
-  "admin-create",
   "admin-edit",
   "admin-delete",
 ]);
@@ -629,6 +630,7 @@ async function handlePost(
         role: "user",
         expiresAt,
       });
+      void logSecurity("invite_created", uid, ip, null);
       return json({ token, expiresAt: expiresAt.toISOString() });
     }
     if (action === "change-password") {
@@ -1878,65 +1880,6 @@ async function handlePost(
       }
       return json({ ok: true });
     }
-    if (action === "admin-create") {
-      allowSuperuser();
-      const id = randomUUID(),
-        name = value(b.name, 60, 2),
-        handleRaw =
-          typeof b.handle === "string" ? b.handle : typeof b.login === "string" ? b.login : "";
-      const handle = handleRaw.trim().replace(/^@+/, "").toLowerCase();
-      if (!/^[a-z0-9_]{3,32}$/.test(handle))
-        fail("ID: 3–32 символа, латиница, цифры и подчёркивание");
-      const password = hashPassword(b.password);
-      // Do not let an admin overwrite the reserved @611 identity.
-      if (handle === "611") {
-        const [existing611] = await db
-          .select({ id: users.id })
-          .from(users)
-          .where(eq(users.handle, "611"))
-          .limit(1);
-        if (existing611 && existing611.id !== id) fail("Этот ID зарезервирован", 409);
-      }
-      await db.transaction(async (t) => {
-        const [clash] = await t
-          .select({ id: users.id })
-          .from(users)
-          .where(eq(users.handle, handle))
-          .limit(1);
-        if (clash) fail("Этот ID уже занят", 409);
-        await t.insert(users).values({
-          id,
-          workspace: me.workspace,
-          name,
-          handle,
-          password,
-          role: b.role === "admin" ? "admin" : "user",
-          avatar: "",
-          demo: false,
-          lastSeen: new Date(0),
-        });
-        const saved = randomUUID();
-        await t.insert(chats).values({
-          id: saved,
-          name: "Избранное",
-          kind: "saved",
-          avatar: "group:saved",
-          owner: id,
-        });
-        await t.insert(members).values({ userId: id, chatId: saved });
-        const [tractChannel] = await t
-          .select({ id: chats.id })
-          .from(chats)
-          .where(eq(chats.id, TRACT_CHANNEL_ID))
-          .limit(1);
-        if (tractChannel)
-          await t
-            .insert(members)
-            .values({ chatId: TRACT_CHANNEL_ID, userId: id })
-            .onConflictDoNothing();
-      });
-      return json({ id });
-    }
     if (action === "admin-edit" || action === "admin-delete") {
       allowSuperuser();
       const id = value(b.id, 160);
@@ -1947,6 +1890,7 @@ async function handlePost(
       if (!p || id === uid) fail("Свой профиль изменяйте в настройках", 403);
       if (action === "admin-delete") {
         if (p.handle === "611") fail("Этот аккаунт защищён", 403);
+        void logSecurity("admin_delete", id, ip, p.handle || p.name);
         await db.transaction(async (t) => {
           await t
             .delete(chats)
@@ -1977,14 +1921,19 @@ async function handlePost(
               : {}),
           })
           .where(eq(users.id, id));
+        void logSecurity(
+          "admin_edit",
+          id,
+          ip,
+          `${p.handle || "-"}->${targetHandle || "-"}:${newRole}`,
+        );
       }
       return json({ ok: true });
     }
     if (action === "security-overview") {
-      // Observer console for the @611 superuser only: live counts, active
-      // calls and the security audit trail. Delegated administrators and
-      // regular users never reach this data.
-      allowSuperuser();
+      // Security console for administrators: live counts, active calls and the
+      // audit trail. Regular users never reach this data.
+      allowAdmin();
       const now = Date.now(),
         since24 = new Date(now - 86400000),
         since7 = new Date(now - 7 * 86400000);
@@ -1995,6 +1944,8 @@ async function handlePost(
         recentEvents,
         events7,
         chatRows,
+        sessionRows,
+        lockoutRows,
       ] = await Promise.all([
           db
             .select({
@@ -2030,6 +1981,26 @@ async function handlePost(
             .from(chats)
             .innerJoin(users, eq(users.id, chats.owner))
             .where(eq(users.workspace, me.workspace)),
+          db
+            .select({
+              userId: sessions.userId,
+              createdAt: sessions.createdAt,
+              expires: sessions.expires,
+              agent: sessions.agent,
+            })
+            .from(sessions),
+          // Rate-limit counters that are still inside their window: these are
+          // the addresses and accounts currently throttled.
+          db
+            .select({
+              key: rateLimits.key,
+              count: rateLimits.count,
+              starts: rateLimits.starts,
+            })
+            .from(rateLimits)
+            .where(gt(rateLimits.starts, new Date(now - 30 * 60000)))
+            .orderBy(desc(rateLimits.count))
+            .limit(20),
         ]);
       // Calls carry no workspace column; keep only this workspace's traffic
       // (the @611 console is per-workspace like everything else).
@@ -2044,6 +2015,39 @@ async function handlePost(
         const u = byId.get(id);
         return u ? (u.handle ? "@" + u.handle : u.name) : null;
       };
+      const wsSessions = sessionRows.filter((s) => wsIds.has(s.userId));
+      const liveSessions = wsSessions.filter((s) => s.expires.getTime() > now);
+      const sessions24h = wsSessions.filter(
+        (s) => s.createdAt.getTime() >= since24.getTime(),
+      ).length;
+      const lockouts = lockoutRows.filter(
+        (row) => row.count >= 5 && row.starts.getTime() >= now - 15 * 60000,
+      );
+      // Who is attacked and from where: failed logins grouped by hashed
+      // source and by the account the attacker tried.
+      const failedLogins7 = events7.filter((e) => e.kind === "login_failed");
+      const groupCount = (values: (string | null)[]) => {
+        const map = new Map<string, number>();
+        for (const item of values)
+          if (item) map.set(item, (map.get(item) || 0) + 1);
+        return [...map.entries()]
+          .map(([label, count]) => ({ label, count }))
+          .sort((a, b) => b.count - a.count)
+          .slice(0, 8);
+      };
+      const failureByIp = groupCount(failedLogins7.map((e) => e.ipHash));
+      const failureByTarget = groupCount(
+        failedLogins7.map((e) => personLabel(e.userId) || e.detail || null),
+      );
+      const recentSessions = [...liveSessions]
+        .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
+        .slice(0, 10)
+        .map((s) => ({
+          user: personLabel(s.userId),
+          agent: s.agent,
+          createdAt: s.createdAt.toISOString(),
+          expires: s.expires.toISOString(),
+        }));
       const countKind = (kind: string, rows = events7) =>
         rows.filter((e) => e.kind === kind).length;
       const countKind24 = (kind: string) =>
@@ -2189,6 +2193,18 @@ async function handlePost(
           groups: chatRows.filter((c) => c.kind === "group").length,
           envelopes611_2: Number(env2?.n || 0),
           envelopes611_1legacy: Number(env1?.n || 0),
+          sessionsLive: liveSessions.length,
+          sessions24h,
+          lockouts: lockouts.length,
+          failedLogins24h: failedLogins,
+          failedLogins7d: failedLogins7.length,
+          logins24h: countKind24("login_ok"),
+          events24h: events7.filter(
+            (e) => e.createdAt.getTime() >= since24.getTime(),
+          ).length,
+          events7d: events7.length,
+          inviteFailures24h: badInvites,
+          badEnvelopes24h: badEnvelopes,
         },
         activeCalls: activeCalls.map((c) => ({
           id: c.id,
@@ -2203,6 +2219,18 @@ async function handlePost(
           .map((kind) => ({ kind, count: countKind24(kind) }))
           .filter((x) => x.count > 0)
           .sort((a, b) => b.count - a.count),
+        eventsByKind7d: [...new Set(events7.map((e) => e.kind))]
+          .map((kind) => ({ kind, count: countKind(kind) }))
+          .filter((x) => x.count > 0)
+          .sort((a, b) => b.count - a.count),
+        failureByIp,
+        failureByTarget,
+        recentSessions,
+        lockoutKeys: lockouts.map((row) => ({
+          scope: row.key.split(":")[0],
+          count: row.count,
+          since: row.starts.toISOString(),
+        })),
         events7dTotal: events7.length,
         recentEvents: recentEvents.map((e) => ({
           kind: e.kind,

@@ -169,11 +169,6 @@ export function MobileSettings({
     [confirmLogout, setConfirmLogout] = useState(false),
     [inviteUrl, setInviteUrl] = useState(""),
     [inviteBusy, setInviteBusy] = useState(false),
-    [adminName, setAdminName] = useState(""),
-    [adminHandle, setAdminHandle] = useState(""),
-    [adminPassword, setAdminPassword] = useState(""),
-    [adminRole, setAdminRole] = useState<"user" | "admin">("user"),
-    [adminBusy, setAdminBusy] = useState(false),
     [adminError, setAdminError] = useState(""),
     // @611 is the superuser: account creation/management belongs to it
     // alone. Delegated administrators keep invites and the read-only list.
@@ -534,28 +529,6 @@ export function MobileSettings({
       setAdminError((e as Error).message);
     } finally {
       setInviteBusy(false);
-    }
-  }
-  async function createUser(e: React.FormEvent) {
-    e.preventDefault();
-    setAdminBusy(true);
-    setAdminError("");
-    try {
-      await action("admin-create", {
-        name: adminName,
-        handle: adminHandle,
-        password: adminPassword,
-        role: adminRole,
-      });
-      setAdminName("");
-      setAdminHandle("");
-      setAdminPassword("");
-      setAdminRole("user");
-      notify("Пользователь создан");
-    } catch (e) {
-      setAdminError((e as Error).message);
-    } finally {
-      setAdminBusy(false);
     }
   }
   async function changePassword(e: React.FormEvent) {
@@ -1470,86 +1443,14 @@ export function MobileSettings({
                     </div>
                   )}
                 </TGSectionGroup>
-                {superuser ? (
-                <form className="tg-card tg-form" onSubmit={createUser}>
-                  <div className="form-section-heading">
-                    Зарегистрировать пользователя
-                  </div>
-                  <label className="field">
-                    Имя
-                    <input
-                      value={adminName}
-                      onChange={(e) => setAdminName(e.target.value)}
-                      minLength={2}
-                      maxLength={60}
-                      placeholder="Имя и фамилия"
-                      required
-                    />
-                  </label>
-                  <label className="field">
-                    ID (логин)
-                    <input
-                      value={adminHandle}
-                      onChange={(e) =>
-                        setAdminHandle(
-                          e.target.value.replace(/^@+/, "").toLowerCase(),
-                        )
-                      }
-                      required
-                      minLength={3}
-                      maxLength={32}
-                    />
-                  </label>
-                  <label className="field">
-                    Пароль
-                    <input
-                      type="password"
-                      value={adminPassword}
-                      onChange={(e) => setAdminPassword(e.target.value)}
-                      minLength={8}
-                      maxLength={128}
-                      autoComplete="new-password"
-                      placeholder="Не менее 8 символов"
-                      required
-                    />
-                  </label>
-                  <div className="segmented-tabs">
-                    <button
-                      type="button"
-                      className={adminRole === "user" ? "selected" : ""}
-                      onClick={() => setAdminRole("user")}
-                    >
-                      Пользователь
-                    </button>
-                    <button
-                      type="button"
-                      className={adminRole === "admin" ? "selected" : ""}
-                      onClick={() => setAdminRole("admin")}
-                    >
-                      Администратор
-                    </button>
-                  </div>
-                  <button className="primary-btn" disabled={adminBusy}>
-                    {adminBusy ? (
-                      <LoaderCircle size={16} className="spin" />
-                    ) : (
-                      <Check size={16} />
-                    )}
-                    Создать аккаунт
-                  </button>
-                  <FormError error={adminError} />
-                </form>
-                ) : (
-                  <div className="info-note">
-                    <ShieldCheck />
-                    <p>
-                      Администратор может создавать ссылки-приглашения и
-                      смотреть список пользователей по ID. Создание аккаунтов
-                      и редактирование профилей доступно только суперюзеру{" "}
-                      <strong>@611</strong>.
-                    </p>
-                  </div>
-                )}
+                <div className="info-note">
+                  <ShieldCheck />
+                  <p>
+                    Аккаунты создаются только по ссылке-приглашению. Ссылку
+                    может создать администратор или суперюзер{" "}
+                    <strong>@611</strong>.
+                  </p>
+                </div>
                 <TGSectionGroup>
                   <button className="tg-row" onClick={onAdmin}>
                     <span className="tg-icon grey">
