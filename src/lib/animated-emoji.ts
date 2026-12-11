@@ -72,14 +72,7 @@ export const emojiToken = (emoji: string) =>
     .map((ch) => `U+${ch.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0")}`)
     .join("_");
 
-// Category order/labels for the picker tabs (upstream type keys).
-export const ANIMATED_CATEGORIES: [string, string][] = [
-  ["animated", "Эмодзи"],
-  ["reactions", "Реакции"],
-  ["flags", "Флаги"],
-  ["topic_icons", "Иконки топиков"],
-  ["dice", "Кубики"],
-  ["status", "Статусы"],
-  ["generic_anim", "Анимации"],
-  ["premium_gifts", "Подарки"],
-];
+// The picker has a single emoji list: upstream's flags, topic icons and
+// reaction faces are ordinary emoji characters, not separate tabs. The
+// `type` field stays on each item because chat reactions use those files for
+// the background animation of a reaction.

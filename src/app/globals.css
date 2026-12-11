@@ -1784,6 +1784,15 @@ html[data-tract-theme="light"] .photo-content.photo-missing::after {
   font-size: 12px;
   text-align: center;
 }
+.animated-picker-more {
+  grid-column: 1 / -1;
+  padding: 10px 0;
+  border: 0;
+  background: transparent;
+  color: var(--accent, #3390ec);
+  font-size: 13px;
+  cursor: pointer;
+}
 .animated-picker-note {
   color: var(--muted);
   font-size: 10.5px;

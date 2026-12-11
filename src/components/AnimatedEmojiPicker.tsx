@@ -3,7 +3,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { AnimatedEmoji } from "@/components/AnimatedEmoji";
 import {
-  ANIMATED_CATEGORIES,
   animatedSrc,
   loadAnimatedManifest,
   loadStickerManifest,
@@ -16,6 +15,11 @@ const COMMON_EMOJI = [
   "📸", "🤍", "👌", "🚀", "☕", "😂", "🤔", "💙", "🎒", "🥳", "🌄",
   "🫶", "💯",
 ];
+
+// One flat emoji list: the catalog repeats the same character as several
+// animations (a reaction face, a flag, a topic icon), so the picker keeps one
+// entry per character and shows more as the list scrolls.
+const PAGE_SIZE = 120;
 
 // Emoji/sticker popover for the composer. The catalogs (1181 animated
 // emojis + the sticker pack, parsed from GitHub) load lazily on first open;
@@ -30,14 +34,17 @@ export function AnimatedEmojiPicker({
   onSendSticker: (file: string) => void;
 }) {
   const [tab, setTab] = useState<"emoji" | "stickers">("emoji");
-  const [category, setCategory] = useState("animated");
   const [query, setQuery] = useState("");
   const [animated, setAnimated] = useState<AnimatedManifest | null>(null);
   const [stickers, setStickers] = useState<StickerManifest | null>(null);
   const [failed, setFailed] = useState(false);
+  const [shown, setShown] = useState(PAGE_SIZE);
 
   useEffect(() => {
     let cancelled = false;
+    // Warm the player while the catalogs load, so the first cell appears at
+    // once instead of waiting for the lottie bundle.
+    void import("lottie-web").catch(() => {});
     void (async () => {
       try {
         const [emojiCatalog, stickerCatalog] = await Promise.all([
@@ -57,19 +64,28 @@ export function AnimatedEmojiPicker({
   }, []);
 
   const needle = query.trim().toLowerCase();
+
   const emojiItems = useMemo(() => {
     if (!animated) return [];
-    return animated.items.filter((item) => {
-      if (!needle && item.type !== category) return false;
-      if (!needle) return true;
+    const byEmoji = new Map<string, AnimatedManifest["items"][number]>();
+    for (const item of animated.items) {
+      if (!item.emoji) continue;
+      const existing = byEmoji.get(item.emoji);
+      if (!existing || (existing.type !== "animated" && item.type === "animated")) {
+        byEmoji.set(item.emoji, item);
+      }
+    }
+    const search = query.trim();
+    return [...byEmoji.values()].filter((item) => {
+      if (!search) return true;
       return (
-        item.emoji.includes(query.trim()) ||
+        item.emoji.includes(search) ||
         (item.code || "").toLowerCase().includes(needle) ||
         (item.name || "").toLowerCase().includes(needle) ||
         item.file.toLowerCase().includes(needle)
       );
     });
-  }, [animated, category, needle, query]);
+  }, [animated, needle, query]);
 
   const stickerItems = useMemo(() => {
     if (!stickers) return [];
@@ -80,6 +96,12 @@ export function AnimatedEmojiPicker({
         item.id.toLowerCase().includes(needle),
     );
   }, [stickers, needle]);
+
+  useEffect(() => {
+    setShown(PAGE_SIZE);
+  }, [tab, needle]);
+
+  const visibleEmoji = emojiItems.slice(0, shown);
 
   if (failed) {
     return (
@@ -131,25 +153,8 @@ export function AnimatedEmojiPicker({
       </div>
       {tab === "emoji" ? (
         <>
-          <div className="animated-picker-cats" role="tablist" aria-label="Категории эмодзи">
-            {ANIMATED_CATEGORIES.map(([key, label]) => (
-              <button
-                type="button"
-                role="tab"
-                aria-selected={category === key && !needle}
-                className={category === key && !needle ? "active" : ""}
-                key={key}
-                onClick={() => {
-                  setCategory(key);
-                  setQuery("");
-                }}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
           <div className="animated-picker-grid">
-            {emojiItems.map((item) => (
+            {visibleEmoji.map((item) => (
               <button
                 type="button"
                 key={`${item.file}-${item.emoji}`}
@@ -167,6 +172,15 @@ export function AnimatedEmojiPicker({
             ))}
             {animated && emojiItems.length === 0 && (
               <div className="animated-picker-empty">Ничего не нашлось</div>
+            )}
+            {emojiItems.length > visibleEmoji.length && (
+              <button
+                type="button"
+                className="animated-picker-more"
+                onClick={() => setShown((n) => n + PAGE_SIZE)}
+              >
+                Показать ещё {Math.min(PAGE_SIZE, emojiItems.length - visibleEmoji.length)}
+              </button>
             )}
           </div>
         </>
@@ -192,7 +206,7 @@ export function AnimatedEmojiPicker({
       )}
       <div className="animated-picker-note">
         {animated
-          ? `${animated.items.length} анимированных эмодзи · 60 fps · без повтора-стопов`
+          ? `${emojiItems.length} анимированных эмодзи · 60 fps`
           : "Загрузка анимаций…"}
       </div>
     </div>
