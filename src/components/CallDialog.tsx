@@ -17,6 +17,26 @@ import {
 import { api, type Person } from "@/lib/types";
 import { haptic, stopHaptic, tapHaptic } from "@/lib/haptics";
 import { Avatar, formatDuration } from "./ui";
+
+// One audio context for the whole app: ringtones and the keep-alive share it.
+// A closed context must never be reused, so every caller goes through here.
+function sharedAudio(): AudioContext | null {
+  try {
+    const w = window as Window & {
+      __tractAudio?: AudioContext;
+      webkitAudioContext?: typeof AudioContext;
+    };
+    if (!w.__tractAudio || w.__tractAudio.state === "closed") {
+      const Ctx = window.AudioContext || w.webkitAudioContext;
+      if (!Ctx) return null;
+      w.__tractAudio = new Ctx();
+    }
+    void w.__tractAudio.resume().catch(() => {});
+    return w.__tractAudio;
+  } catch {
+    return null;
+  }
+}
 export type CallTarget = {
   person: Person;
   video: boolean;
@@ -59,7 +79,6 @@ export function CallDialog({
     remoteRef = useRef<HTMLVideoElement>(null),
     localRef = useRef<HTMLVideoElement>(null),
     relayRef = useRef<HTMLAudioElement>(null),
-    relayCtx = useRef<AudioContext | null>(null),
     seen = useRef(new Set<string>()),
     started = useRef(0),
     ended = useRef(false),
@@ -69,19 +88,9 @@ export function CallDialog({
   useEffect(() => {
     const ringing = phase === "ringing" || phase === "incoming";
     if (!ringing) return;
-    let context: AudioContext | null = null;
-    try {
-      const shared = (window as Window & { __tractAudio?: AudioContext })
-        .__tractAudio;
-      context = shared || new AudioContext();
-      (window as Window & { __tractAudio?: AudioContext }).__tractAudio =
-        context;
-      void context.resume().catch(() => {});
-    } catch {
-      context = null;
-    }
+    const context = sharedAudio();
     const tone = (frequency: number, at: number, duration: number) => {
-      if (!context) return;
+      if (!context || context.state === "closed") return;
       const oscillator = context.createOscillator(),
         gain = context.createGain();
       oscillator.type = "sine";
@@ -122,7 +131,8 @@ export function CallDialog({
       window.clearInterval(audioTimer);
       window.clearInterval(vibeTimer);
       stopHaptic();
-      void context?.close().catch(() => {});
+      // The context is shared with later calls; closing it here would leave a
+      // dead context behind and silence every following ringtone.
     };
   }, [phase]);
   useEffect(() => {
@@ -166,16 +176,12 @@ export function CallDialog({
   // Silent audio loop: keeps the audio pipeline alive in the background so the
   // browser does not suspend the tab and drop the microphone.
   useEffect(() => {
-    let context: AudioContext | null = null;
+    const context = sharedAudio();
     let oscillator: OscillatorNode | null = null;
     let gain: GainNode | null = null;
     let stopped = false;
     try {
-      const shared = (window as Window & { __tractAudio?: AudioContext })
-        .__tractAudio;
-      context = shared || new AudioContext();
-      (window as Window & { __tractAudio?: AudioContext }).__tractAudio =
-        context;
+      if (!context) throw new Error("no audio context");
       void context.resume().catch(() => {});
       oscillator = context.createOscillator();
       gain = context.createGain();
@@ -184,11 +190,11 @@ export function CallDialog({
       gain.connect(context.destination);
       oscillator.start();
     } catch {
-      context = null;
+      /* Another tab or the OS may keep audio busy; the call itself still works. */
     }
     const keepAlive = window.setInterval(() => {
       if (stopped) return;
-      void context?.resume().catch(() => {});
+      void sharedAudio()?.resume().catch(() => {});
     }, 5000);
     return () => {
       stopped = true;
@@ -280,12 +286,6 @@ export function CallDialog({
     return () => {
       alive.current = false;
       try {
-        relayCtx.current?.close().catch(() => {});
-        relayCtx.current = null;
-      } catch {
-        /* ignore */
-      }
-      try {
         const nav2 = navigator as Navigator & { audioSession?: { type: string } };
         if (nav2.audioSession && previousType) nav2.audioSession.type = previousType;
       } catch {
@@ -350,33 +350,23 @@ export function CallDialog({
       stream.getTracks().forEach((t) => conn.addTrack(t, stream));
       conn.ontrack = (e) => {
         const stream = e.streams[0] || new MediaStream([e.track]);
+        // The video element only shows the picture and stays muted: its audio
+        // route cannot follow setSinkId. Sound always goes through the audio
+        // element, which plays every remote track directly (no Web Audio step
+        // that can stay suspended and leave the call silent).
         if (remoteRef.current) {
           remoteRef.current.srcObject = stream;
-          // Audio is played through the Web Audio relay so setSinkId works on
-          // iOS (direct WebRTC-track audio ignores setSinkId there).
           remoteRef.current.muted = true;
           void remoteRef.current.play().catch(() => {});
         }
-        try {
-          const AudioCtx =
-            window.AudioContext ||
-            (window as Window & { webkitAudioContext?: typeof AudioContext })
-              .webkitAudioContext;
-          if (!AudioCtx) throw new Error("no audio context");
-          const ctx = new AudioCtx();
-          relayCtx.current = ctx;
-          const source = ctx.createMediaStreamSource(stream);
-          const dest = ctx.createMediaStreamDestination();
-          source.connect(dest);
-          if (relayRef.current) {
-            relayRef.current.srcObject = dest.stream;
-            relayRef.current.volume = speakerRef.current ? 1 : 0.35;
-            void relayRef.current.play().catch(() => {});
-          }
-          void ctx.resume().catch(() => {});
-        } catch {
-          /* Fall back to the video element audio. */
-          if (remoteRef.current) remoteRef.current.muted = false;
+        const audio = relayRef.current;
+        if (audio) {
+          const audioTracks = stream.getAudioTracks();
+          audio.srcObject = audioTracks.length
+            ? new MediaStream(audioTracks)
+            : stream;
+          audio.volume = speakerRef.current ? 1 : 0.35;
+          void audio.play().catch(() => {});
         }
         void applyOutputRoute(speakerRef.current);
       };
@@ -603,11 +593,6 @@ export function CallDialog({
       return;
     }
     try {
-      const stream = el.srcObject as MediaStream | null;
-      if (stream && stream.getAudioTracks().length === 1) {
-        const track = stream.getAudioTracks()[0];
-        el.srcObject = new MediaStream([track, track.clone()]);
-      }
       const devices = await navigator.mediaDevices.enumerateDevices();
       const outputs = devices.filter((d) => d.kind === "audiooutput");
       const label = (d: MediaDeviceInfo) => (d.label || "").toLowerCase();
