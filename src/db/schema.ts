@@ -370,6 +370,16 @@ export const pushSubscriptions = pgTable("tract_push_subscriptions", {
     .references(() => users.id, { onDelete: "cascade" }),
   keys: jsonb("keys").$type<{ auth: string; p256dh: string }>().notNull(),
 });
+// Ledger of seed posts already published to the official Tract channel. The
+// container start re-runs the seeding script on every deploy, and without this
+// record every restart re-created posts the creator had deleted.
+export const seedPosts = pgTable("tract_seed_posts", {
+  seed: text("seed").primaryKey(),
+  createdAt: timestamp("created_at", { withTimezone: true })
+    .notNull()
+    .defaultNow(),
+});
+
 export const appKeys = pgTable("tract_app_keys", {
   id: text("id").primaryKey(),
   publicKey: text("public_key").notNull(),

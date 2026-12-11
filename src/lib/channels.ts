@@ -6,7 +6,14 @@
 import { createHash } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import { db } from "../db";
-import { channelOptOuts, chats, members, messages, users } from "../db/schema";
+import {
+  channelOptOuts,
+  chats,
+  members,
+  messages,
+  seedPosts,
+  users,
+} from "../db/schema";
 import { CHANGELOG } from "./changelog";
 
 export const TRACT_CHANNEL_ID = "61100000-0000-4000-8000-000000000611";
@@ -20,8 +27,8 @@ function postId(seed: string): string {
 }
 
 // Chronological: older changelog entries first, then the welcome post.
-// Fixed ids make seeding idempotent.
-export function tractChannelPosts(): { id: string; text: string }[] {
+// Fixed ids and the seed ledger keep seeding from re-posting anything.
+export function tractChannelPosts(): { seed: string; id: string; text: string }[] {
   const posts: { seed: string; text: string }[] = [];
   for (const entry of [...CHANGELOG].reverse())
     posts.push({
@@ -39,12 +46,17 @@ export function tractChannelPosts(): { id: string; text: string }[] {
         "Подписка оформлена автоматически — от канала можно отписаться в любой момент.",
     },
   );
-  return posts.map((p) => ({ id: postId(p.seed), text: p.text }));
+  return posts.map((p) => ({ seed: p.seed, id: postId(p.seed), text: p.text }));
 }
 
 // The channel's creator is the reserved @611 admin when that account exists;
 // otherwise the first administrator owns it so the channel always has a poster.
 export async function ensureTractChannel(): Promise<string | null> {
+  const [existingChannel] = await db
+    .select({ id: chats.id })
+    .from(chats)
+    .where(eq(chats.id, TRACT_CHANNEL_ID))
+    .limit(1);
   const [byHandle] = await db
     .select()
     .from(users)
@@ -116,22 +128,56 @@ export async function ensureTractChannel(): Promise<string | null> {
       .values(subscriberIds.map((userId) => ({ chatId: TRACT_CHANNEL_ID, userId })))
       .onConflictDoNothing();
 
+  // Posts are published once per seed. The ledger remembers them, so a post
+  // the channel creator deleted stays deleted across container restarts, and
+  // only a changelog entry added since the last deploy is published.
   const posts = tractChannelPosts();
-  const base = Date.parse("2026-12-10T00:00:00.000Z");
-  if (posts.length)
+  const seeded = new Set(
+    (await db.select({ seed: seedPosts.seed }).from(seedPosts)).map(
+      (row) => row.seed,
+    ),
+  );
+  const pending = posts.filter((p) => !seeded.has(p.seed));
+  if (pending.length) {
+    // A channel that already exists was seeded by an older build, before the
+    // ledger did: adopt its posts instead of publishing them a second time.
+    if (!existingChannel) {
+      const base = Date.parse("2026-12-10T00:00:00.000Z");
+      await db
+        .insert(messages)
+        .values(
+          pending.map((p, i) => ({
+            id: p.id,
+            chatId: TRACT_CHANNEL_ID,
+            senderId: owner.id,
+            text: p.text,
+            type: "text",
+            createdAt: new Date(base + i * 60000),
+          })),
+        )
+        .onConflictDoNothing();
+    } else if (seeded.size > 0) {
+      // New changelog entries go out with the real publish time.
+      const start = Date.now();
+      await db
+        .insert(messages)
+        .values(
+          pending.map((p, i) => ({
+            id: p.id,
+            chatId: TRACT_CHANNEL_ID,
+            senderId: owner.id,
+            text: p.text,
+            type: "text",
+            createdAt: new Date(start + i * 1000),
+          })),
+        )
+        .onConflictDoNothing();
+    }
     await db
-      .insert(messages)
-      .values(
-        posts.map((p, i) => ({
-          id: p.id,
-          chatId: TRACT_CHANNEL_ID,
-          senderId: owner.id,
-          text: p.text,
-          type: "text",
-          createdAt: new Date(base + i * 60000),
-        })),
-      )
+      .insert(seedPosts)
+      .values(pending.map((p) => ({ seed: p.seed })))
       .onConflictDoNothing();
+  }
 
   return TRACT_CHANNEL_ID;
 }
