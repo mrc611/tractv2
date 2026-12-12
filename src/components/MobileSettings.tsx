@@ -462,21 +462,6 @@ export function MobileSettings({
       setBusy(false);
     }
   }
-  // Email lives with the access keys (privacy screen), not in the public
-  // profile: it saves on blur and reverts to the server value on error.
-  async function saveEmail() {
-    const next = email.trim().toLowerCase();
-    if (next === (data.me.email || "")) return;
-    setError("");
-    try {
-      await action("profile", { email: next });
-      notify(next ? "Email сохранён" : "Email удалён");
-    } catch (e) {
-      setEmail(data.me.email || "");
-      setError((e as Error).message);
-      notify((e as Error).message);
-    }
-  }
   // Access keys live on their own screen, so the copy button can flash a
   // check mark and generated keys never block scrolling elsewhere.
   async function copyText(value: string, marker: string) {
@@ -1368,29 +1353,19 @@ export function MobileSettings({
             ) : screen === "recovery" ? (
               <div className="tg-sub">
                 <TGSectionGroup>
-                  <label className="tg-edit-row">
-                    <span className="tg-edit-email-label">
-                      <span className="tg-icon purple">
-                        <AtSign size={16} />
-                      </span>
-                      Почта для восстановления
+                  <div className="tg-row static">
+                    <span className="tg-icon purple">
+                      <AtSign size={17} />
                     </span>
-                    <input
-                      value={email}
-                      onChange={(e) => setEmail(e.target.value.trim())}
-                      onBlur={() => void saveEmail()}
-                      maxLength={254}
-                      placeholder="name@example.com"
-                      type="email"
-                      autoCapitalize="none"
-                      autoCorrect="off"
-                      spellCheck={false}
-                    />
-                  </label>
+                    <span className="tg-row-copy">
+                      Почта для восстановления
+                      <small>В разработке</small>
+                    </span>
+                  </div>
                 </TGSectionGroup>
                 <p className="tg-help">
-                  На эту почту приходят проверочные коды для восстановления
-                  доступа.
+                  Привязать почту пока нельзя. Восстановление работает по ключам
+                  ниже.
                 </p>
                 <TGSectionGroup>
                   <button
