@@ -1231,23 +1231,6 @@ export function MobileSettings({
                                 <TGSectionGroup>
                   <button
                     className="tg-row"
-                    onClick={() => setScreen("access-keys")}
-                  >
-                    <span className="tg-icon purple">
-                      <KeyRound size={17} />
-                    </span>
-                    <span className="tg-row-copy">
-                      Ключи доступа
-                      <small>
-                        {recoveryUnused === null
-                          ? "Загружаем…"
-                          : `Неиспользованных: ${recoveryUnused} из ${recoveryTotal}`}
-                      </small>
-                    </span>
-                    <ChevronRight size={17} className="tg-chevron" />
-                  </button>
-                  <button
-                    className="tg-row"
                     onClick={() => setScreen("recovery")}
                   >
                     <span className="tg-icon blue">
@@ -1256,7 +1239,7 @@ export function MobileSettings({
                     <span className="tg-row-copy">
                       Восстановление аккаунта
                       <small>
-                        {email.trim() || "Почта и ключи восстановления"}
+                        {email.trim() || "Почта и ключи доступа"}
                       </small>
                     </span>
                     <ChevronRight size={17} className="tg-chevron" />
