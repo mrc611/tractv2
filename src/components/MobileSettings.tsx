@@ -15,6 +15,7 @@ import {
   Check,
   ChevronLeft,
   ChevronRight,
+  Copy,
   Database,
   Download,
   KeyRound,
@@ -62,6 +63,8 @@ type Screen =
   | "devices"
   | "notifications"
   | "privacy"
+  | "access-keys"
+  | "recovery"
   | "data"
   | "appearance"
   | "admin"
@@ -73,6 +76,8 @@ const TITLES: Record<Exclude<Screen, null>, string> = {
   devices: "Устройства",
   notifications: "Уведомления и звуки",
   privacy: "Конфиденциальность",
+  "access-keys": "Ключи доступа",
+  recovery: "Восстановление аккаунта",
   data: "Данные и память",
   appearance: "Оформление",
   admin: "Администрирование",
@@ -163,6 +168,8 @@ export function MobileSettings({
     [recoveryCodes, setRecoveryCodes] = useState<string[]>([]),
     [recoveryBusy, setRecoveryBusy] = useState(false),
     [confirmRevokeRecovery, setConfirmRevokeRecovery] = useState(false),
+    // Which key (or "all") was just copied, to flash a check mark.
+    [copiedKey, setCopiedKey] = useState<string | null>(null),
     [confirmEnd, setConfirmEnd] = useState(false),
     [usage, setUsage] = useState(0),
     [confirmClear, setConfirmClear] = useState(false),
@@ -313,7 +320,8 @@ export function MobileSettings({
     };
   }, [screen]);
   useEffect(() => {
-    if (screen !== "privacy") return;
+    if (screen !== "privacy" && screen !== "access-keys" && screen !== "recovery")
+      return;
     let alive = true;
     void api("recovery-codes-status")
       .then((result) => {
@@ -467,6 +475,60 @@ export function MobileSettings({
       setEmail(data.me.email || "");
       setError((e as Error).message);
       notify((e as Error).message);
+    }
+  }
+  // Access keys live on their own screen, so the copy button can flash a
+  // check mark and generated keys never block scrolling elsewhere.
+  async function copyText(value: string, marker: string) {
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopiedKey(marker);
+      window.setTimeout(
+        () => setCopiedKey((current) => (current === marker ? null : current)),
+        1600,
+      );
+      notify(marker === "all" ? "Ключи скопированы" : "Ключ скопирован");
+    } catch {
+      notify("Скопируйте ключ вручную");
+    }
+  }
+  async function refreshRecovery() {
+    try {
+      const status = await api("recovery-codes-status");
+      setRecoveryTotal(Number(status.total || 0));
+      setRecoveryUnused(Number(status.unused || 0));
+    } catch {
+      /* keep the counters we already have */
+    }
+  }
+  async function generateKeys() {
+    if (recoveryBusy) return;
+    setRecoveryBusy(true);
+    setError("");
+    try {
+      const result = await api("recovery-codes-generate");
+      setRecoveryCodes((result as { codes?: string[] }).codes || []);
+      await refreshRecovery();
+      notify("Созданы новые ключи доступа");
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setRecoveryBusy(false);
+    }
+  }
+  async function revokeKeys() {
+    setRecoveryBusy(true);
+    setError("");
+    try {
+      await api("recovery-codes-revoke");
+      setRecoveryCodes([]);
+      await refreshRecovery();
+      setConfirmRevokeRecovery(false);
+      notify("Ключи доступа отозваны");
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setRecoveryBusy(false);
     }
   }
   async function endOthers() {
@@ -1166,8 +1228,11 @@ export function MobileSettings({
                     "red",
                   )}
                 </TGSectionGroup>
-                <TGSectionGroup>
-                  <div className="tg-row static">
+                                <TGSectionGroup>
+                  <button
+                    className="tg-row"
+                    onClick={() => setScreen("access-keys")}
+                  >
                     <span className="tg-icon purple">
                       <KeyRound size={17} />
                     </span>
@@ -1179,88 +1244,125 @@ export function MobileSettings({
                           : `Неиспользованных: ${recoveryUnused} из ${recoveryTotal}`}
                       </small>
                     </span>
-                  </div>
-                  {recoveryCodes.length > 0 && (
-                    <div className="tg-sub" style={{ padding: "12px" }}>
-                      <p className="tg-help">
-                        Сохраните эти коды в надёжном месте. Они показываются
-                        один раз.
-                      </p>
-                      <div style={{ display: "grid", gap: 6 }}>
-                        {recoveryCodes.map((code) => (
-                          <code key={code} style={{ userSelect: "all" }}>
-                            {code}
-                          </code>
-                        ))}
-                      </div>
-                      <button
-                        type="button"
-                        className="secondary-btn"
-                        onClick={() => setRecoveryCodes([])}
-                      >
-                        Я сохранил коды
-                      </button>
-                    </div>
-                  )}
+                    <ChevronRight size={17} className="tg-chevron" />
+                  </button>
                   <button
-                    type="button"
                     className="tg-row"
-                    disabled={recoveryBusy}
-                    onClick={async () => {
-                      if (recoveryBusy) return;
-                      setRecoveryBusy(true);
-                      setError("");
-                      try {
-                        const result = await api("recovery-codes-generate");
-                        setRecoveryCodes(
-                          (result as { codes?: string[] }).codes || [],
-                        );
-                        const status = await api("recovery-codes-status");
-                        setRecoveryTotal(Number(status.total || 0));
-                        setRecoveryUnused(Number(status.unused || 0));
-                        notify("Созданы новые коды восстановления");
-                      } catch (e) {
-                        setError((e as Error).message);
-                      } finally {
-                        setRecoveryBusy(false);
-                      }
-                    }}
+                    onClick={() => setScreen("recovery")}
                   >
                     <span className="tg-icon blue">
-                      <KeyRound size={17} />
+                      <AtSign size={17} />
                     </span>
                     <span className="tg-row-copy">
-                      Создать 8 кодов
-                      <small>Старые неиспользованные коды будут отозваны</small>
+                      Восстановление аккаунта
+                      <small>
+                        {email.trim() || "Почта и ключи восстановления"}
+                      </small>
                     </span>
-                    {recoveryBusy && <LoaderCircle size={17} className="spin" />}
+                    <ChevronRight size={17} className="tg-chevron" />
                   </button>
-                  {recoveryUnused ? (
+                </TGSectionGroup>
+                <FormError error={error} />
+              </div>
+            ) : screen === "access-keys" ? (
+              <div className="tg-sub tg-access">
+                <div className="tg-access-hero">
+                  <span className="tg-access-hero-icon">
+                    <KeyRound size={26} />
+                  </span>
+                  <p className="tg-access-hero-title">Ключи доступа</p>
+                  <p className="tg-access-hero-text">
+                    Резервный вход без пароля. Каждый ключ работает один раз.
+                  </p>
+                  <span className="tg-access-hero-badge">
+                    {recoveryUnused === null
+                      ? "Загружаем…"
+                      : `Неиспользованных: ${recoveryUnused} из ${recoveryTotal}`}
+                  </span>
+                </div>
+                {recoveryCodes.length > 0 && (
+                  <TGSectionGroup>
+                    <div className="tg-access-list-head">
+                      <span>Новые ключи · показываются один раз</span>
+                      <button
+                        type="button"
+                        className="tg-access-copyall"
+                        onClick={() =>
+                          void copyText(recoveryCodes.join("\n"), "all")
+                        }
+                      >
+                        {copiedKey === "all" ? (
+                          <>
+                            <Check size={14} /> Скопировано
+                          </>
+                        ) : (
+                          <>
+                            <Copy size={14} /> Скопировать все
+                          </>
+                        )}
+                      </button>
+                    </div>
+                    <ul className="tg-access-list">
+                      {recoveryCodes.map((code, index) => (
+                        <li key={code} className="tg-access-key">
+                          <span className="tg-access-key-index">
+                            {index + 1}
+                          </span>
+                          <code>{code}</code>
+                          <button
+                            type="button"
+                            className={
+                              copiedKey === code
+                                ? "tg-access-key-copy copied"
+                                : "tg-access-key-copy"
+                            }
+                            aria-label="Скопировать ключ"
+                            onClick={() => void copyText(code, code)}
+                          >
+                            {copiedKey === code ? (
+                              <Check size={15} />
+                            ) : (
+                              <Copy size={15} />
+                            )}
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                    <button
+                      type="button"
+                      className="secondary-btn tg-access-done"
+                      onClick={() => {
+                        setRecoveryCodes([]);
+                        notify("Ключи сохранены");
+                      }}
+                    >
+                      Я сохранил ключи
+                    </button>
+                  </TGSectionGroup>
+                )}
+                <button
+                  type="button"
+                  className="primary-btn tg-access-generate"
+                  disabled={recoveryBusy}
+                  onClick={() => void generateKeys()}
+                >
+                  {recoveryBusy ? (
+                    <LoaderCircle size={17} className="spin" />
+                  ) : (
+                    <KeyRound size={17} />
+                  )}{" "}
+                  {recoveryCodes.length ? "Создать новые 8 ключей" : "Создать 8 ключей"}
+                </button>
+                {recoveryUnused ? (
+                  <TGSectionGroup>
                     <button
                       type="button"
                       className="tg-row danger"
                       disabled={recoveryBusy}
                       onClick={() => {
                         tapHaptic();
-                        if (confirmRevokeRecovery) {
-                          void (async () => {
-                            setRecoveryBusy(true);
-                            setError("");
-                            try {
-                              await api("recovery-codes-revoke");
-                              setRecoveryCodes([]);
-                              const status = await api("recovery-codes-status");
-                              setRecoveryTotal(Number(status.total || 0));
-                              setRecoveryUnused(Number(status.unused || 0));
-                              setConfirmRevokeRecovery(false);
-                              notify("Коды восстановления отозваны");
-                            } catch (e) {
-                              setError((e as Error).message);
-                            } finally {
-                              setRecoveryBusy(false);
-                            }
-                          })();
-                        } else setConfirmRevokeRecovery(true);
+                        if (confirmRevokeRecovery) void revokeKeys();
+                        else setConfirmRevokeRecovery(true);
                       }}
                     >
                       <span className="tg-icon red">
@@ -1269,18 +1371,26 @@ export function MobileSettings({
                       <span className="tg-row-copy">
                         {confirmRevokeRecovery
                           ? "Нажмите ещё раз, чтобы отозвать"
-                          : "Отозвать все коды"}
+                          : "Отозвать все ключи"}
                       </span>
                     </button>
-                  ) : null}
-                </TGSectionGroup>
+                  </TGSectionGroup>
+                ) : null}
+                <p className="tg-help">
+                  Новые ключи отзывают все старые неиспользованные. Храните их
+                  вне этого устройства.
+                </p>
+                <FormError error={error} />
+              </div>
+            ) : screen === "recovery" ? (
+              <div className="tg-sub">
                 <TGSectionGroup>
                   <label className="tg-edit-row">
                     <span className="tg-edit-email-label">
                       <span className="tg-icon purple">
                         <AtSign size={16} />
                       </span>
-                      Почта для входа
+                      Почта для восстановления
                     </span>
                     <input
                       value={email}
@@ -1296,8 +1406,31 @@ export function MobileSettings({
                   </label>
                 </TGSectionGroup>
                 <p className="tg-help">
-                  Укажите адрес электронной почты для отправки проверочных
-                  кодов для восстановления доступа.
+                  На эту почту приходят проверочные коды для восстановления
+                  доступа.
+                </p>
+                <TGSectionGroup>
+                  <button
+                    className="tg-row"
+                    onClick={() => setScreen("access-keys")}
+                  >
+                    <span className="tg-icon purple">
+                      <KeyRound size={17} />
+                    </span>
+                    <span className="tg-row-copy">
+                      Ключи восстановления
+                      <small>
+                        {recoveryUnused === null
+                          ? "Загружаем…"
+                          : `Неиспользованных: ${recoveryUnused} из ${recoveryTotal}`}
+                      </small>
+                    </span>
+                    <ChevronRight size={17} className="tg-chevron" />
+                  </button>
+                </TGSectionGroup>
+                <p className="tg-help">
+                  Ключи восстановления — резервный вход, если нет доступа к
+                  почте. Создать и скопировать их можно на отдельном экране.
                 </p>
                 <FormError error={error} />
               </div>
