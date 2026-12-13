@@ -56,6 +56,8 @@ services:
       TURN_USERNAME: ${TURN_USERNAME:-}
       TURN_CREDENTIAL: ${TURN_CREDENTIAL:-}
       TURN_AUTH_SECRET: ${TURN_AUTH_SECRET:-}
+      TELEGRAM_BOT_SECRET: ${TELEGRAM_BOT_SECRET:-}
+      TRACT_PUBLIC_URL: ${TRACT_PUBLIC_URL:-}
     ports:
       - "${APP_BIND_ADDRESS:-0.0.0.0}:${APP_PORT:-3000}:3000"
     healthcheck:
@@ -122,6 +124,28 @@ services:
         $${TURN_EXTERNAL_IP:+--external-ip=$$TURN_EXTERNAL_IP}
     security_opt:
       - no-new-privileges:true
+
+  # Telegram bot: hands out one-time registration links. It runs on the
+  # internal network only and asks app for a link with a shared secret.
+  telegram-bot:
+    image: node:22-alpine
+    restart: unless-stopped
+    depends_on:
+      app:
+        condition: service_healthy
+    environment:
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      TELEGRAM_BOT_ADMINS: ${TELEGRAM_BOT_ADMINS:-}
+      TELEGRAM_BOT_SECRET: ${TELEGRAM_BOT_SECRET:-}
+      TRACT_BOT_API: http://app:3000
+      TRACT_BASE_PATH: ${TRACT_BASE_PATH:-}
+    volumes:
+      - ./scripts/telegram-bot.mjs:/app/bot.mjs:ro
+    command: ["node", "/app/bot.mjs"]
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    networks: [tract-internal]
 
 volumes:
   tract-postgres:
