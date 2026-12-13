@@ -73,6 +73,10 @@ export const invites = pgTable(
     token: text("token").primaryKey(),
     workspace: text("workspace").notNull(),
     createdBy: text("created_by").notNull(),
+    // Set when the Telegram bot hands out the link: who asked for it.
+    telegramId: text("telegram_id"),
+    telegramUsername: text("telegram_username"),
+    telegramName: text("telegram_name"),
     role: text("role").notNull().default("user"),
     expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
     usedAt: timestamp("used_at", { withTimezone: true }),
@@ -81,7 +85,10 @@ export const invites = pgTable(
       .notNull()
       .defaultNow(),
   },
-  (t) => [index("tract_invites_workspace").on(t.workspace)],
+  (t) => [
+    index("tract_invites_workspace").on(t.workspace),
+    index("tract_invites_telegram").on(t.telegramId),
+  ],
 );
 export const recoveryCodes = pgTable(
   "tract_recovery_codes",
