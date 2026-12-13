@@ -153,7 +153,7 @@
   .mobile-conversation .tg-thread-content { padding-inline: 15px; }
 }
 
-/* Profile header: the name block opens Edit Profile, like Telegram iOS. */
+/* Profile header: the name block opens Edit Profile, like iOS. */
 .tg-hero-edit {
   width: 100%;
   display: flex;
@@ -382,7 +382,7 @@
   transition: none;
 }
 
-/* Telegram-style avatar crop screen */
+/* Messenger-style avatar crop screen */
 html.tg-cropping,
 html.tg-cropping body {
   overflow: hidden;
@@ -1408,7 +1408,7 @@ html[data-tract-theme="dark"] { color-scheme: dark; }
   to { opacity: 1; transform: none; }
 }
 
-/* Telegram's new-chat surface is a low, scrollable selection sheet on mobile. */
+/* The new-chat surface is a low, scrollable selection sheet on mobile. */
 .check-circle.radio {
   width: 24px;
   height: 24px;
@@ -1582,7 +1582,7 @@ html[data-tract-theme="light"] .tg-profile-screen .tg-circle { color: #222; back
 html[data-tract-theme="light"] .dialog,
 html[data-tract-theme="light"] .tg-new-chat-dialog { background: #f2f2f7; color: #111114; }
 
-/* ---------- Mobile: Telegram iOS 26 floating sheets ---------- */
+/* ---------- Mobile: iOS 26 floating sheets ---------- */
 
 /* Every list panel (chats, contacts, calls): compact centered title +
    glass compose button, no large title. */
@@ -1841,7 +1841,7 @@ html[data-tract-theme="light"] .tg-new-chat-dialog { background: #f2f2f7; color:
     box-shadow: none;
   }
 
-  /* Telegram-style bubbles: solid fills, no borders, 17pt text, plain date. */
+  /* Messenger-style bubbles: solid fills, no borders, 17pt text, plain date. */
   .tg-thread-content .bubble {
     background: #182533;
     border: 0;
@@ -1936,7 +1936,7 @@ html[data-tract-theme="light"] .tg-header.conversation-header > .header-avatar {
   background: transparent;
 }
 
-/* Chat list header — Telegram iOS parity: Edit on the left, avatar + title in
+/* Chat list header — iOS parity: Edit on the left, avatar + title in
    the middle, compose on the right. */
 @media (max-width: 760px) {
   .tg-header .heading-leading {
@@ -1987,7 +1987,7 @@ html[data-tract-theme="light"] .tg-header.conversation-header > .header-avatar {
   .tg-tab { font-size: 10.5px; }
 }
 
-/* Compose + folder chips, Telegram iOS 26 look */
+/* Compose + folder chips, iOS 26 look */
 @media (max-width: 760px) {
   .heading-actions .compose-new,
   .sidebar .heading-actions .compose-new {
@@ -2042,7 +2042,7 @@ html[data-tract-theme="light"] .tg-header.conversation-header > .header-avatar {
   .sidebar[data-tab-panel="chats"] .chat-row { min-height: 72px; }
 }
 
-/* Telegram list polish: single sliding lens, hairline row separators, quiet
+/* List polish: single sliding lens, hairline row separators, quiet
    pinned label, instant row press feedback. */
 @media (max-width: 760px) {
   .tg-tab.active { background: transparent; }
@@ -2171,7 +2171,7 @@ html[data-tract-theme="light"] .tg-tab-indicator {
   }
 }
 
-/* Telegram-style delete confirmation: centered card, avatar, red action. */
+/* Messenger-style delete confirmation: centered card, avatar, red action. */
 .tg-confirm-backdrop {
   position: fixed;
   inset: 0;
@@ -2235,7 +2235,7 @@ html[data-tract-theme="light"] .tg-confirm-cancel { background: #ffffff; color: 
 html[data-tract-theme="light"] .tg-confirm-danger { color: #ff3b30; }
 html[data-tract-theme="light"] .sidebar[data-tab-panel="chats"] .pinned-card { background: #ffffff; }
 
-/* Edit mode, swipe actions and long-press preview (Telegram iOS). */
+/* Edit mode, swipe actions and long-press preview (iOS). */
 @media (max-width: 760px) {
   .tg-check {
     flex: 0 0 auto;
@@ -2456,7 +2456,7 @@ html[data-tract-theme="light"] .tg-edit-toggle.active { background: #e5e5ea; }
 }
 
 /* Channel posts — final word (this sheet is imported last).
-   Telegram iOS sizing: channels may use the full available width, and
+   iOS sizing: channels may use the full available width, and
    the bubble hugs the widest piece of content — a media frame fitted
    into a bounded box at its natural aspect ratio, the longest text
    line, or the footer status row. Short posts stay narrow, long text
@@ -2579,7 +2579,7 @@ html[data-tract-theme="light"]
   color: #0a6cff;
 }
 
-/* Telegram iOS neutral palette for the list screens and contact profile:
+/* iOS neutral palette for the list screens and contact profile:
    near-black background, #2c2c2e cards and search, #8e8e93 secondary
    text, white names. Dark theme only — the light theme keeps its own
    rules above. Final section of the last-imported sheet, so it wins

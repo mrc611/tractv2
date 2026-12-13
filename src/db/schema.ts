@@ -23,7 +23,7 @@ export const users = pgTable(
     discoverable: boolean("discoverable").notNull().default(true),
     password: text("password"),
     // Код-пароль блокировки приложения — чисто локальный для устройства,
-    // как локальный passcode в Telegram: хеш живёт только на устройстве
+    // как локальный passcode в iOS: хеш живёт только на устройстве
     // (localStorage), сервер о нём не знает и не хранит. Колонку
     // passcode_hash здесь больше нет — при деплое её нужно дропнуть.
     avatar: text("avatar").notNull().default(""),
@@ -99,7 +99,7 @@ export const invites = pgTable(
     token: text("token").primaryKey(),
     workspace: text("workspace").notNull(),
     createdBy: text("created_by").notNull(),
-    // Set when the Telegram bot hands out the link: who asked for it.
+    // Set when the External bot hands out the link: who asked for it.
     telegramId: text("telegram_id"),
     telegramUsername: text("telegram_username"),
     telegramName: text("telegram_name"),

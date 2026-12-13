@@ -1660,7 +1660,7 @@ html[data-tract-theme="light"] .photo-content.photo-missing::after {
 .emoji-picker button:hover {
   background: #354353;
 }
-/* Parsed Telegram animated emoji/stickers (.tgs Lottie, 60 fps looped).
+/* Parsed Animated emoji/stickers (.tgs Lottie, 60 fps looped).
    The popover widens for the catalog grid; cells fetch/play their
    animation only when scrolled into view (see AnimatedEmoji). */
 .animated-emoji {
@@ -2446,7 +2446,7 @@ html[data-tract-theme="light"] .photo-content.photo-missing::after {
   padding: 12px 2px;
   font-size: 11px;
 }
-/* iOS-style toggle switch (Telegram iOS settings rows). */
+/* iOS-style toggle switch (iOS settings rows). */
 .toggle {
   position: relative;
   width: 51px;
@@ -4122,7 +4122,7 @@ html[data-tract-theme="light"] .photo-content.photo-missing::after {
   }
 }
 
-/* Shared Telegram-style list pieces. */
+/* Shared Messenger-style list pieces. */
 .invite-row {
   display: flex;
   align-items: center;
@@ -4165,7 +4165,7 @@ html[data-tract-theme="light"] .photo-content.photo-missing::after {
   color: #7f8b98;
 }
 
-/* ---------- Telegram-style mobile shell ---------- */
+/* ---------- Messenger-style mobile shell ---------- */
 .tg-tabs {
   display: none;
 }
@@ -4818,7 +4818,7 @@ html[data-tract-theme="light"] .photo-content.photo-missing::after {
   }
 }
 
-/* Telegram-like contact profile screen. */
+/* Messenger-style contact profile screen. */
 .tg-profile {
   padding-top: 6px;
 }
@@ -7539,7 +7539,7 @@ html[data-keyboard="open"] .message-menu {
   pointer-events: none !important;
 }
 
-/* Call screen: Telegram style — blurred photo, big avatar, labelled round
+/* Call screen: Messenger style — blurred photo, big avatar, labelled round
    keys, full-screen video and the minimized call bar. */
 .call-screen {
   position: fixed;
@@ -8100,7 +8100,7 @@ html[data-keyboard="open"] .message-menu {
   line-height: 1.48;
 }
 
-/* Telegram-style channel posts: the channel name is always the heading;
+/* Messenger-style channel posts: the channel name is always the heading;
    the optional signature at the bottom names the individual author. */
 .bubble.channel-post {
   width: fit-content;
@@ -8228,10 +8228,10 @@ html[data-keyboard="open"] .message-menu {
   transform: scale(0.92);
 }
 
-/* Full-screen channel post editor (Telegram's “Текст” sheet): a rounded
+/* Full-screen channel post editor (The “Текст” sheet): a rounded
    sheet floating over the dimmed app, grabber handle, circular close,
    centered title, undo/redo pill, and floating pill toolbars at the
-   bottom — «Статья» layout from Telegram iOS. */
+   bottom — «Статья» layout from iOS. */
 .post-editor {
   position: fixed;
   top: calc(var(--sat, 0px) + 12px);
@@ -9067,7 +9067,7 @@ html[data-keyboard="open"] .post-editor {
   background: var(--accent-wash);
 }
 
-/* Telegram-style incoming-message banners while the app is open. */
+/* Messenger-style incoming-message banners while the app is open. */
 @keyframes tract-toast-in {
   from {
     opacity: 0;
@@ -9140,5 +9140,22 @@ html[data-keyboard="open"] .post-editor {
 .inbox-toast > button:hover {
   background: rgba(255, 255, 255, 0.08);
   color: #fff;
+}
+
+/* Live discovery sections at the top of the search results. */
+.search-discover-title {
+  padding: 14px 20px 5px;
+  font-size: 12.5px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: #7e93a8;
+}
+.channel-join-hint {
+  margin-left: auto;
+  flex: none;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--accent);
 }
 

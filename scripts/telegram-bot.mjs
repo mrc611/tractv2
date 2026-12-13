@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Telegram bot for Tract. It hands out one-time registration links.
+// External bot for Tract. It hands out one-time registration links.
 //
 // The bot is open: anyone who writes to it gets a link. One link opens one
 // account, so the bot works as a simple invite gate.
@@ -31,11 +31,11 @@ const admins = new Set(
 );
 
 if (!token) {
-  console.error("telegram-bot: TELEGRAM_BOT_TOKEN is not set");
+  console.error("tract-bot: TELEGRAM_BOT_TOKEN is not set");
   process.exit(1);
 }
 if (!secret) {
-  console.error("telegram-bot: TELEGRAM_BOT_SECRET is not set");
+  console.error("tract-bot: TELEGRAM_BOT_SECRET is not set");
   process.exit(1);
 }
 
@@ -87,7 +87,7 @@ async function tg(method, payload) {
     signal: AbortSignal.timeout(20000),
   });
   const data = await res.json().catch(() => ({}));
-  if (!data.ok) console.error(`telegram-bot: ${method} failed`, data.description || res.status);
+  if (!data.ok) console.error(`tract-bot: ${method} failed`, data.description || res.status);
   return data;
 }
 
@@ -168,7 +168,7 @@ async function handle(message) {
   if (message.from?.is_bot) return;
   const sender = message.from;
   console.log(
-    `telegram-bot: message from id=${sender?.id ?? "-"} username=${sender?.username ? "@" + sender.username : "-"} name=${[sender?.first_name, sender?.last_name].filter(Boolean).join(" ") || "-"}`,
+    `tract-bot: message from id=${sender?.id ?? "-"} username=${sender?.username ? "@" + sender.username : "-"} name=${[sender?.first_name, sender?.last_name].filter(Boolean).join(" ") || "-"}`,
   );
 
   const text = (message.text || "").trim().toLowerCase();
@@ -204,7 +204,7 @@ async function handle(message) {
         text: formatStats(await fetchStats()),
       });
     } catch (e) {
-      console.error("telegram-bot: stats failed", e.message);
+      console.error("tract-bot: stats failed", e.message);
       await tg("sendMessage", {
         chat_id: chatId,
         text: "Не удалось получить статистику.",
@@ -240,7 +240,7 @@ async function handle(message) {
       reply_markup: INVITE_KEYBOARD,
     });
   } catch (e) {
-    console.error("telegram-bot: invite failed", e.message);
+    console.error("tract-bot: invite failed", e.message);
     await tg("sendMessage", {
       chat_id: chatId,
       text: `Не удалось создать ссылку: ${e.message}`,
@@ -255,7 +255,7 @@ for (const signal of ["SIGINT", "SIGTERM"])
     stopping = true;
   });
 
-console.log("telegram-bot: polling started");
+console.log("tract-bot: polling started");
 while (!stopping) {
   try {
     const res = await fetch(
@@ -264,7 +264,7 @@ while (!stopping) {
     );
     const data = await res.json().catch(() => ({}));
     if (!data.ok) {
-      console.error("telegram-bot: getUpdates failed", data.description || res.status);
+      console.error("tract-bot: getUpdates failed", data.description || res.status);
       await new Promise((r) => setTimeout(r, 5000));
       continue;
     }
@@ -276,8 +276,8 @@ while (!stopping) {
     }
   } catch (e) {
     if (e.name === "AbortError" || e.name === "TimeoutError") continue;
-    console.error("telegram-bot: network error", e.message);
+    console.error("tract-bot: network error", e.message);
     await new Promise((r) => setTimeout(r, 5000));
   }
 }
-console.log("telegram-bot: stopped");
+console.log("tract-bot: stopped");

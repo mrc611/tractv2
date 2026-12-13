@@ -18,7 +18,7 @@ import { PasscodeDots, PasscodeRoundKeypad } from "./PasscodeEntry";
 // клавиатурой. Messenger при блокировке не рендерится вообще, а sync,
 // секрет-релей, пуш-события и очередь отправки стоят на паузе (см. гейты
 // в Messenger.tsx по passcodeLocked), так что контент недоступен, пока
-// код не введён. onForgot — сброс через выход из аккаунта (как в Telegram:
+// код не введён. onForgot — сброс через выход из аккаунта (как в iOS:
 // нет кода — нет доступа).
 export function PasscodeLock({
   userId,

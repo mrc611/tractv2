@@ -111,7 +111,7 @@ export function dayLabel(value: string) {
 export function formatCount(value: number) {
   return Math.max(0, Math.round(value || 0)).toLocaleString("ru-RU");
 }
-// Telegram-style compact counter for post views: 1 240 -> "1,2K", 1.9M -> "1,9M".
+// Messenger-style compact counter for post views: 1 240 -> "1,2K", 1.9M -> "1,9M".
 export function formatViews(value: number) {
   const n = Math.max(0, Math.round(value || 0));
   if (n < 1000) return String(n);

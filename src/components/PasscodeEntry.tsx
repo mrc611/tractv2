@@ -6,7 +6,7 @@ import { tapHaptic } from "@/lib/haptics";
 import { withBase } from "@/lib/base";
 import { PASSCODE_LENGTHS, type PasscodeType } from "@/lib/passcode";
 
-// Общие кусочки экрана код-пароля в стиле Telegram iOS: точки ввода,
+// Общие кусочки экрана код-пароля в стиле iOS: точки ввода,
 // фирменная прямоугольная клавиатура с буквами под цифрами и шит выбора
 // вида кода («6-значный / 4-значный / Пароль из чисел и букв»).
 
@@ -182,7 +182,7 @@ export function PasscodeIntroIcon() {
   return (
     <img
       className="passcode-art"
-      src={withBase("/icon-192-v3.png")}
+      src={withBase("/icon-192-v4.png")}
       alt="Tract"
       width={192}
       height={192}

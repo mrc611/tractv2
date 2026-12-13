@@ -34,7 +34,7 @@ import {
 } from "@/lib/rich-blocks";
 import type { RichFormat } from "./RichEditor";
 
-// Block editor for channel «Статья» posts (Telegram's Article mechanics):
+// Block editor for channel «Статья» posts (The Article mechanics):
 // TipTap/ProseMirror document — paragraphs, headings, lists, checklists,
 // quotes, code blocks, tables and inline images — serialized to the
 // allowlisted JSON model in src/lib/rich-blocks.ts on every change.
@@ -284,7 +284,7 @@ export const ArticleEditor = forwardRef<
             strategy: "fixed",
             // Below the selection: in the full-height sheet the first
             // lines sit right under the header, where a bubble above
-            // would cover it (the same choice Telegram makes there).
+            // would cover it (the same choice established messengers make there).
             // Flip still takes it above near the viewport bottom.
             placement: "bottom",
             offset: 8,

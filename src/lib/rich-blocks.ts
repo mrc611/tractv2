@@ -1,4 +1,4 @@
-// Block document model for channel «Статья» posts (Telegram's Article /
+// Block document model for channel «Статья» posts (The Article /
 // Rich Text Editor mechanics): a post is a sequence of blocks — paragraphs,
 // headings, quotes, lists, checklists, code blocks, tables and inline
 // media — instead of one blob of text. The editor (TipTap) produces and

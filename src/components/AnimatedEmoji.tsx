@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { withBase } from "@/lib/base";
 
-// Plays a Telegram .tgs animation (gzipped Lottie JSON): the source files
+// Plays a .tgs animation (gzipped Lottie JSON): the source files
 // are authored at 60 fps and played with loop:true, so they cycle
 // endlessly at their native frame rate. The animation data is fetched only
 // once the element scrolls into view (pickers hold ~1200 items) and paused

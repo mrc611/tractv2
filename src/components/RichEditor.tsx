@@ -459,7 +459,7 @@ export const RichEditor = forwardRef<
       );
       // Near the top of the viewport (e.g. the first line of the post
       // sheet, under its header) the bubble goes below the selection
-      // instead of covering the sheet header — same choice Telegram makes.
+      // instead of covering the sheet header — same choice established messengers make.
       const top = rect.top > 130 ? rect.top - 54 : rect.bottom + 10;
       setBubble({ left, top });
     };

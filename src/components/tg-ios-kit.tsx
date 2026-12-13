@@ -772,7 +772,7 @@ export function TGExpandableProfileHeader({
     if (!scroll || !element || !container || !gestures) return;
     // The finger morphs the 104 px circle into a full-width rectangle over the
     // first 120 px of travel. Releasing past EXPAND_AT keeps the expanded
-    // header; past OPEN_AT the photo opens instead, as in Telegram.
+    // header; past OPEN_AT the photo opens instead, as in established messengers.
     const EXPAND_AT = 92;
     const OPEN_AT = 200;
     let start: Touch | undefined;
@@ -892,7 +892,7 @@ export function TGSectionGroup({
   return <div className={"tg-card tg-section-group " + className}>{children}</div>;
 }
 
-// A Telegram-style photo viewer: the picture sits on a blurred copy of
+// A Messenger-style photo viewer: the picture sits on a blurred copy of
 // itself, double tap zooms, two fingers pinch, and dragging it down closes.
 const VIEWER_DOUBLE_SCALE = 2.4;
 const VIEWER_MAX_SCALE = 4;

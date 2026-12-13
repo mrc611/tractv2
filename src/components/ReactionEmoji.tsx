@@ -3,7 +3,7 @@
 import { AnimatedEmoji } from "@/components/AnimatedEmoji";
 import type { Reaction } from "@/lib/reactions";
 
-// Reactions are the Telegram animated emoji files (60 fps .tgs from the
+// Reactions are the Animated emoji files (60 fps .tgs from the
 // parsed Telemoji catalog) played looped endlessly while on screen. The
 // unicode char stays as the fallback until the animation data arrives.
 export function ReactionEmoji({

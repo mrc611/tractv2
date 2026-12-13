@@ -223,7 +223,7 @@ export default function ChatMessage({
 }) {
   const own = m.senderId === meId,
     // Natural photo size, measured on load: channel media frames follow
-    // Telegram's rule — fit the aspect ratio into a bounded box, never
+    // The rule — fit the aspect ratio into a bounded box, never
     // crop or stretch, and never upscale past the intrinsic size.
     [photoSize, setPhotoSize] = useState<{
       w: number;

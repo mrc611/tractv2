@@ -59,7 +59,7 @@ export function PersonProfile({
   const [viewer, setViewer] = useState(false);
   const [expanded, setExpanded] = useState(false);
   useScreenHistory(true, onClose);
-  // Telegram shows "Groups in common": the same room must contain both people.
+  // Established messengers show "Groups in common": the same room must contain both people.
   const shared = data.chats.filter(
     (chat) =>
       chat.kind === "group" &&

@@ -45,7 +45,7 @@ import {
 import type { Snapshot, Chat, Person, Call } from "@/lib/types";
 import { isDraftChatId } from "@/lib/secret-store";
 import { stripRichText } from "@/lib/rich-text";
-import { api, preview, time } from "@/lib/types";
+import { api, preview, subscriberLabel, time } from "@/lib/types";
 import { TGHeader, TGPillTabs, TGSwipeableRow } from "./tg-ios-kit";
 import { tapHaptic } from "@/lib/haptics";
 export type Section = "chats" | "calls" | "contacts" | "saved";
@@ -122,6 +122,14 @@ export function Rail({
     </nav>
   );
 }
+type RemoteChannel = {
+  id: string;
+  name: string;
+  avatar: string;
+  description: string;
+  memberCount: number;
+  joined: boolean;
+};
 export function Sidebar({
   data,
   section,
@@ -130,6 +138,7 @@ export function Sidebar({
   onNew,
   onPerson,
   onContact,
+  onDataChanged,
   onCall,
   onPinChat,
   onDeleteChat,
@@ -152,6 +161,7 @@ export function Sidebar({
   onNew: () => void;
   onPerson: (p: Person) => void;
   onContact: (p: Person) => void;
+  onDataChanged?: () => void;
   onCall: (c: Call) => void;
   onPinChat: (id: string) => void;
   onDeleteChat: (id: string) => void;
@@ -225,42 +235,87 @@ export function Sidebar({
     [data.people],
   );
   const q = search.toLowerCase().trim();
-  // Telegram-style discovery: a full @ID typed into the search box finds an
-  // account that is not in the contact list yet. The server answers only for
-  // people who left «Можно найти по ID» on.
-  const idQuery = /^@?[a-z0-9_]{3,32}$/i.test(search.trim())
-    ? search.trim().replace(/^@+/, "").toLowerCase()
-    : "";
-  const [idFound, setIdFound] = useState<{
+  // Live discovery on nearly every keystroke: people matched by handle or
+  // name and channels matched by name are fetched from the server (briefly
+  // debounced, stale answers dropped) on top of the instant local filtering
+  // of chats and contacts below. Results are bound to the exact query that
+  // produced them, so a stale answer can never show for text that is no
+  // longer in the box.
+  const remoteQuery = q.replace(/^@+/, "");
+  const [remoteFound, setRemoteFound] = useState<{
     query: string;
-    person: Person;
+    people: Person[];
+    channels: RemoteChannel[];
   } | null>(null);
   useEffect(() => {
-    if (!idQuery || inactive) return;
+    if (!remoteQuery || inactive || mode === "calls") return;
     let cancelled = false;
     const timer = window.setTimeout(() => {
-      api<{ person: Person }>("lookup", { query: idQuery })
+      api<{ people: Person[]; channels: RemoteChannel[] }>("search", {
+        query: remoteQuery,
+      })
         .then((r) => {
-          if (!cancelled) setIdFound({ query: idQuery, person: r.person });
+          if (!cancelled)
+            setRemoteFound({
+              query: remoteQuery,
+              people: r.people,
+              channels: r.channels,
+            });
         })
         .catch(() => {
-          if (!cancelled) setIdFound(null);
+          if (!cancelled) setRemoteFound(null);
         });
-    }, 350);
+    }, 120);
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [idQuery, inactive]);
-  // The result is bound to the query that produced it, so a stale answer can
-  // never show a person the user is not searching for any more.
-  const idPerson = idFound && idFound.query === idQuery ? idFound.person : null;
-  const foundPerson =
-    idPerson &&
-    idPerson.id !== data.me.id &&
-    !data.people.some((p) => p.id === idPerson.id)
-      ? idPerson
-      : null;
+  }, [remoteQuery, inactive, mode]);
+  const remote =
+    remoteFound && remoteFound.query === remoteQuery ? remoteFound : null;
+  // People already known on this device resolve instantly, no round-trip.
+  const knownPeople = useMemo(() => {
+    if (!q) return [];
+    const needle = q.replace(/^@/, "");
+    return data.people
+      .filter(
+        (p) =>
+          p.id !== data.me.id &&
+          (p.name.toLowerCase().includes(q) ||
+            (p.handle || "").toLowerCase().includes(needle)),
+      )
+      .slice(0, 8);
+  }, [data.people, data.me.id, q]);
+  const peopleResults = useMemo(() => {
+    const knownIds = new Set(knownPeople.map((p) => p.id));
+    return [
+      ...knownPeople,
+      ...(remote?.people || []).filter((p) => !knownIds.has(p.id)),
+    ].slice(0, 8);
+  }, [knownPeople, remote]);
+  // Joined channels already appear as chat rows in the chats tab; the
+  // discovery section is for finding new ones (and for the other tabs).
+  const channelResults = (remote?.channels || []).filter(
+    (ch) => !(ch.joined && mode === "chats"),
+  );
+  const [joiningChannel, setJoiningChannel] = useState<string | null>(null);
+  const openChannelResult = (ch: RemoteChannel) => {
+    if (ch.joined) {
+      onSelect(ch.id);
+      setSearch("");
+      return;
+    }
+    if (joiningChannel) return;
+    setJoiningChannel(ch.id);
+    api("channel-join", { chatId: ch.id })
+      .then(() => {
+        onDataChanged?.();
+        onSelect(ch.id);
+        setSearch("");
+      })
+      .catch(() => {})
+      .finally(() => setJoiningChannel(null));
+  };
   const { contactGroups, contactLetters } = useMemo(() => {
     const contactGroups = new Map<string, Person[]>();
     if (mode === "contacts") {
@@ -296,7 +351,7 @@ export function Sidebar({
       .filter(
         (c) =>
           c.kind !== "saved" &&
-          // Telegram-style invisibility for never-written conversations:
+          // Messenger-style invisibility for never-written conversations:
           // device-local drafts, empty direct rooms (opened and left
           // without sending, incl. legacy ones) and untouched local secret
           // chats do not clutter the chat list.
@@ -589,11 +644,7 @@ export function Sidebar({
           value={search}
           onChange={setSearch}
           placeholder={
-            mode === "chats"
-              ? "Поиск"
-              : mode === "contacts"
-                ? "Поиск"
-                : "Поиск"
+            mode === "chats" ? "Поиск людей и каналов" : "Поиск"
           }
           shortcut
           inputRef={searchRef}
@@ -684,27 +735,71 @@ export function Sidebar({
         )}
       </TGHeader>
       <div className="sidebar-scroll" ref={listRef}>
-        {foundPerson && (
-          <button
-            className="person-row contact found-by-id"
-            onClick={() => onPerson(foundPerson)}
-          >
-            <Avatar
-              name={foundPerson.name}
-              src={foundPerson.avatar}
-              online={foundPerson.online}
-              size={54}
-            />
-            <span className="row-copy">
-              <strong>{foundPerson.name}</strong>
-              <small>
-                {foundPerson.handle ? "@" + foundPerson.handle : "Пользователь Tract"}
-                {" · найден по ID"}
-              </small>
-            </span>
-            <MessageCircle size={18} />
-          </button>
-        )}
+        {q &&
+          mode !== "calls" &&
+          (peopleResults.length > 0 || channelResults.length > 0) && (
+            <div className="search-discover">
+              {peopleResults.length > 0 && (
+                <>
+                  <div className="search-discover-title">Люди</div>
+                  {peopleResults.map((p) => (
+                    <button
+                      key={p.id}
+                      className="person-row contact found-by-id"
+                      onClick={() => onPerson(p)}
+                    >
+                      <Avatar
+                        name={p.name}
+                        src={p.avatar}
+                        online={p.online}
+                        size={54}
+                      />
+                      <span className="row-copy">
+                        <strong>{p.name}</strong>
+                        <small>
+                          {p.handle
+                            ? "@" + p.handle
+                            : "Пользователь Tract"}
+                          {!data.people.some((x) => x.id === p.id)
+                            ? " · найден по ID"
+                            : ""}
+                        </small>
+                      </span>
+                      <MessageCircle size={18} />
+                    </button>
+                  ))}
+                </>
+              )}
+              {channelResults.length > 0 && (
+                <>
+                  <div className="search-discover-title">Каналы</div>
+                  {channelResults.map((ch) => (
+                    <button
+                      key={ch.id}
+                      className="person-row contact found-by-id"
+                      onClick={() => openChannelResult(ch)}
+                    >
+                      <Avatar name={ch.name} src={ch.avatar} size={54} />
+                      <span className="row-copy">
+                        <strong>{ch.name}</strong>
+                        <small>
+                          {subscriberLabel(ch.memberCount)} · Канал
+                          {ch.description ? " · " + ch.description : ""}
+                        </small>
+                      </span>
+                      <span className="channel-join-hint">
+                        {ch.joined
+                          ? "Открыть"
+                          : joiningChannel === ch.id
+                            ? "…"
+                            : "Подписаться"}
+                      </span>
+                    </button>
+                  ))}
+                </>
+              )}
+            </div>
+          )}
         {mode === "chats" ? (
           <>
             {filtered.some((c) => c.pinned) && (

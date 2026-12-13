@@ -134,7 +134,7 @@ function InstallHeader() {
   return (
     <header className="install-head">
       {/* eslint-disable-next-line @next/next/no-img-element */}
-      <img src={withBase("/icon-192-v3.png")} alt="" width={56} height={56} />
+      <img src={withBase("/icon-192-v4.png")} alt="" width={56} height={56} />
       <div>
         <h2>Установите Tract</h2>
         <p>Уведомления, полный экран и быстрый запуск с экрана «Домой».</p>

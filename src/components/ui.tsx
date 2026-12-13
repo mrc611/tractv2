@@ -18,7 +18,7 @@ import {
 export function Brand({ small = false }: { small?: boolean }) {
   return (
     <div className={"brand " + (small ? "small" : "")} aria-label="Tract">
-      <img src={withBase("/icon-192-v3.png")} alt="" width={48} height={48} draggable={false} />
+      <img src={withBase("/icon-192-v4.png")} alt="" width={48} height={48} draggable={false} />
     </div>
   );
 }

@@ -238,7 +238,7 @@ const readQueue = (uid: string): Record<string, unknown>[] => {
   }
 };
 const LIST_TABS = MOBILE_TABS.filter((tab) => tab !== "settings");
-// A secret chat opened but never messaged exists only in memory (Telegram's
+// A secret chat opened but never messaged exists only in memory (The
 // lazy secret-chat mechanic): nothing is persisted and no invite is sent
 // until the first message. While it is open, it is re-injected into every
 // merged snapshot so polls cannot make the open composer vanish.
@@ -307,7 +307,7 @@ export default function Messenger({
     [chatSearch, setChatSearch] = useState<string | null>(null),
     [menu, setMenu] = useState(false),
     [toast, setToast] = useState(""),
-    // In-app incoming-message banners (Telegram-style), shown only while
+    // In-app incoming-message banners (Messenger-style), shown only while
     // the app is open and looking at a different chat. The OS push for the
     // same message is suppressed by the service worker in that case.
     [inboxToasts, setInboxToasts] = useState<
@@ -373,7 +373,7 @@ export default function Messenger({
     [recording, setRecording] = useState(false),
     [recordSecs, setRecordSecs] = useState(0);
   const [hiddenPins, setHiddenPins] = useState<string[]>([]);
-  // Блокировка приложения кодом (как «Пасс-код» в Telegram iOS). Код —
+  // Блокировка приложения кодом (как «Пасс-код» в iOS). Код —
   // локальный для устройства (localStorage), поэтому решение о блокировке
   // принимаем по хранилищу этого устройства, а не по серверному флагу.
   const [passcodeLocked, setPasscodeLockedState] = useState(
@@ -410,7 +410,7 @@ export default function Messenger({
     draftBeforeEditRef = useRef<string | null>(null),
     // A secret chat opened but never messaged lives only in memory: no store
     // row, no contact and no invite reach the peer before the first message
-    // (Telegram's lazy secret-chat mechanic). It is re-injected into merged
+    // (The lazy secret-chat mechanic). It is re-injected into merged
     // snapshots while open and dropped the moment it is left or sent.
     pendingSecret = useRef<{ chat: Chat; person: Person } | null>(null),
     viewedChannelPosts = useRef(new Set<string>()),
@@ -744,7 +744,7 @@ export default function Messenger({
     const s: Snapshot = await r.json();
     if (ticket !== syncSeq.current || pending.current) return s;
     // Fresh incoming messages since the previous snapshot. While the app
-    // is open and looking at another chat they become Telegram-style
+    // is open and looking at another chat they become Messenger-style
     // in-app banners; a banner is never duplicated into an OS push (the
     // service worker already suppresses pushes for visible clients, and
     // the page must not showNotification on top of that). OS pushes cover
@@ -1678,7 +1678,7 @@ export default function Messenger({
       window.removeEventListener("online", resume);
     };
   }, [ready, sync]);
-  // Автоблокировка кодом, как в Telegram iOS: по бездействию и по возврату
+  // Автоблокировка кодом, как в iOS: по бездействию и по возврату
   // из фона. Во время звонка и при свёрнутом приложении во время звонка
   // отсчёт не идёт — приложение не блокируется.
   useEffect(() => {
@@ -1726,7 +1726,7 @@ export default function Messenger({
       window.clearInterval(timer);
     };
   }, [data.me.id, callTarget]);
-  // Telegram-style drafts: a direct chat opened with a new person exists
+  // Messenger-style drafts: a direct chat opened with a new person exists
   // only on this device until an explicit action materialises it on the
   // server (first message, call, pin/mute). Creating the room alone still
   // creates no contact — that happens with the first sent message.
@@ -1879,7 +1879,7 @@ export default function Messenger({
         createdAt = new Date().toISOString();
       // In-memory only until the first message: no store row, no contact and
       // no invite envelope yet, so backing out leaves nothing on either
-      // device — exactly like Telegram, where a secret chat is established
+      // device — exactly like established messengers, where a secret chat is established
       // only by the first sent message. Reopening the same peer within the
       // session returns to the same pending room (keeps its state).
       const pending = pendingSecret.current;
@@ -1911,7 +1911,7 @@ export default function Messenger({
       (c) => c.kind === "direct" && c.memberIds.includes(p.id),
     );
     if (existing) return existing.id;
-    // Telegram-style draft: opening the conversation creates nothing on the
+    // Messenger-style draft: opening the conversation creates nothing on the
     // server and no contact. The room materialises on the first message
     // (and the peer becomes a contact only then, server-side).
     const createdAt = new Date().toISOString();
@@ -2021,7 +2021,7 @@ export default function Messenger({
         behavior: "smooth",
       });
     });
-  // Channel-post formatting (Telegram-style rich text). The composer stays a
+  // Channel-post formatting (Messenger-style rich text). The composer stays a
   // plain textarea; toolbar buttons wrap/unwrap the current selection (or
   // prefix the touched lines) using the safe markup dialect from
   // src/lib/rich-text.ts, then restore a useful selection.
@@ -2967,6 +2967,7 @@ export default function Messenger({
             }}
             onPerson={setPerson}
             onContact={direct}
+            onDataChanged={() => void sync().catch(() => {})}
             onCall={callFromLog}
             onPinChat={(chatId) => void doAct("chat-pin", { chatId })}
             onDeleteChat={(chatId) => void doAct("chat-delete", { chatId })}

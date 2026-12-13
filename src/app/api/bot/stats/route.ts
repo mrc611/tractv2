@@ -6,7 +6,7 @@ import { BOT_CREATED_BY, botAllowed } from "@/lib/bot";
 
 export const dynamic = "force-dynamic";
 
-// Admin view of the Telegram bot: how many links were handed out, how many
+// Admin view of the External bot: how many links were handed out, how many
 // turned into accounts, and who asked for the latest ones. Only the bot can
 // call this endpoint; it proves itself with the shared secret.
 export async function POST(request: NextRequest) {

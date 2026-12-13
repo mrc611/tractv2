@@ -1,7 +1,7 @@
 import { timingSafeEqual } from "node:crypto";
 import { digest } from "@/lib/server";
 
-// The Telegram bot is not a Tract session: it proves itself with a shared
+// The External bot is not a Tract session: it proves itself with a shared
 // secret header instead. The secret never reaches the browser.
 const MIN_SECRET = 24;
 export const BOT_CREATED_BY = "telegram-bot";

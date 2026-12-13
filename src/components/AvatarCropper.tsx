@@ -13,12 +13,12 @@ import { tapHaptic } from "@/lib/haptics";
 
 type View = { x: number; y: number; zoom: number };
 
-// Zoom range of the Telegram crop screen: 1 fits the circle, 4 is a close-up.
+// Zoom range of the crop screen: 1 fits the circle, 4 is a close-up.
 const MIN_ZOOM = 1;
 const MAX_ZOOM = 4;
 
 /**
- * Full-screen square crop with a circular preview, like Telegram's profile
+ * Full-screen square crop with a circular preview, like The profile
  * photo editor: drag the picture, pinch or move the slider to zoom, then
  * confirm. The visible part is re-drawn as a 512 px JPEG, so metadata is
  * stripped even though the original was never re-encoded before.

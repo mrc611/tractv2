@@ -1,8 +1,8 @@
-// Import Telegram animated emoji/sticker assets from GitHub repositories
+// Import Animated emoji/sticker assets from GitHub repositories
 // into public/ so the app serves them itself (no runtime dependency on the
 // upstream CDN). Everything parsed from the source repositories is copied:
 //
-//   * saeedtahmtan/telemoji — the full Telegram animated emoji catalog:
+//   * saeedtahmtan/telemoji — the full Animated emoji catalog:
 //     599 `animated`, 121 `reactions`, 251 `flags`, 112 `topic_icons`,
 //     78 `dice`, 11 `default_status`, 6 `generic_anim`, 3 `premium_gifts`
 //     (1181 .tgs files; a .tgs is a gzipped Lottie JSON animation).
@@ -10,13 +10,13 @@
 //     pack (48 .tgs files) used as the built-in sticker set.
 //
 // Every source animation is parsed (gunzipped) and its frame rate recorded
-// in the generated manifest; upstream Telegram animations are all authored
+// in the generated manifest; upstream animations are all authored
 // at 60 fps, and the player loops them endlessly at that frame rate.
 //
 // Usage:
 //   node scripts/import-animated-assets.mjs [--telemoji DIR] [--claude DIR]
 // Without DIR arguments the repositories are shallow-cloned into
-// `.cache/telegram-assets/`.
+// `.cache/animated-assets/`.
 import { execFileSync } from "node:child_process";
 import {
   cpSync,
@@ -74,12 +74,12 @@ const summary = (label, fpsCounts, total) => {
   console.log(`${label}: ${total} files (${fps || "none"})`);
 };
 
-// --- Telemoji (all Telegram animated emojis) -------------------------------
+// --- Telemoji (all Animated emojis) -------------------------------
 const telemojiDir =
   argValue("--telemoji") ||
   cloneInto(
     "https://github.com/saeedtahmtan/telemoji.git",
-    join(root, ".cache/telegram-assets/telemoji"),
+    join(root, ".cache/animated-assets/telemoji"),
   );
 const telemojiOut = join(root, "public/animated-emoji/v1");
 rmSync(telemojiOut, { recursive: true, force: true });
@@ -136,7 +136,7 @@ const claudeDir =
   argValue("--claude") ||
   cloneInto(
     "https://github.com/klimofey/claude-code-emoji.git",
-    join(root, ".cache/telegram-assets/claude-code-emoji"),
+    join(root, ".cache/animated-assets/claude-code-emoji"),
   );
 const claudeOut = join(root, "public/stickers/claude-code/v1");
 rmSync(claudeOut, { recursive: true, force: true });
@@ -180,7 +180,7 @@ writeFileSync(
   join(telemojiOut, "ATTRIBUTION.md"),
   `# Animated emoji artwork attribution
 
-The .tgs files in this directory are the Telegram animated emoji catalog
+The .tgs files in this directory are the Animated emoji catalog
 parsed from [Saeed Tahmtan's Telemoji](https://github.com/saeedtahmtan/telemoji)
 at commit \`${commitOf(telemojiDir)}\` by \`scripts/import-animated-assets.mjs\`.
 Categories: ${[...byType.entries()]
@@ -193,9 +193,9 @@ and probed during import — all are authored at 60 fps (512×512) and are
 played looped endlessly. \`manifest.json\` records the per-file fps/frames.
 
 The artwork rights remain with their respective holders. As the upstream
-README notes, Telegram's artwork is distinct from Telemoji's repository
+README notes, The artwork is distinct from Telemoji's repository
 and website license. This notice grants no license to the artwork; use
-is subject to [Telegram's applicable terms](https://telegram.org/tos).
+is subject to [The applicable terms](https://telegram.org/tos).
 `,
 );
 console.log("Done. Manifests written to public/animated-emoji/v1 and public/stickers/claude-code/v1");

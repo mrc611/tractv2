@@ -25,5 +25,5 @@ export function checkPassword(password: unknown, hash: string | null) {
 }
 
 // Код-пароль блокировки приложения сервер не хранит: как локальный
-// passcode в Telegram, его хеш живёт только на устройстве
+// passcode — его хеш живёт только на устройстве
 // (см. src/lib/passcode.ts). Серверного hashPasscode больше нет.

@@ -954,6 +954,124 @@ async function handlePost(
       person.avatar = visibleAvatar(p, me.id, new Set(viewerContacts.map((r) => r.contactId)));
       return json({ person });
     }
+    if (action === "search") {
+      // Instant discovery: the client debounces keystrokes and asks on
+      // nearly every letter. People are matched by handle or name and
+      // channels by name; only users who opted into being found appear.
+      await limit("search:" + uid, 600);
+      const q = String(typeof b.query === "string" ? b.query : "")
+        .trim()
+        .replace(/^@+/, "")
+        .toLowerCase()
+        .slice(0, 64);
+      if (!q) return json({ people: [], channels: [] });
+      const esc = q.replace(/[%_\\]/g, "\\$&");
+      const contains = `%${esc}%`;
+      const startsWith = `${esc}%`;
+      const userRows = await db
+        .select()
+        .from(users)
+        .where(
+          and(
+            eq(users.discoverable, true),
+            ne(users.id, uid),
+            or(
+              sql`lower(${users.handle}) like ${contains}`,
+              sql`lower(${users.name}) like ${contains}`,
+            ),
+          ),
+        )
+        .orderBy(
+          sql`case
+            when lower(${users.handle}) = ${q} then 0
+            when lower(${users.handle}) like ${startsWith} then 1
+            when lower(${users.handle}) like ${contains} then 2
+            when lower(${users.name}) like ${startsWith} then 3
+            else 4
+          end`,
+          sql`lower(${users.name})`,
+        )
+        .limit(8);
+      const viewerContacts = await db
+        .select({ contactId: contacts.contactId })
+        .from(contacts)
+        .where(eq(contacts.ownerId, me.id));
+      const contactSet = new Set(viewerContacts.map((r) => r.contactId));
+      const people = await publicUsersWithDevices(userRows);
+      const byId = new Map(userRows.map((u) => [u.id, u]));
+      for (const person of people) {
+        const row = byId.get(person.id);
+        if (row) person.avatar = visibleAvatar(row, me.id, contactSet);
+      }
+      const workspaceIds = (
+        await db
+          .select({ id: users.id })
+          .from(users)
+          .where(eq(users.workspace, me.workspace))
+      ).map((r) => r.id);
+      const chanRows = await db
+        .select({
+          id: chats.id,
+          name: chats.name,
+          avatar: chats.avatar,
+          description: chats.description,
+        })
+        .from(chats)
+        .where(
+          and(
+            eq(chats.kind, "channel"),
+            or(
+              eq(chats.id, TRACT_CHANNEL_ID),
+              workspaceIds.length
+                ? inArray(chats.owner, workspaceIds)
+                : eq(chats.id, ""),
+            ),
+            sql`lower(${chats.name}) like ${contains}`,
+          ),
+        )
+        .orderBy(sql`lower(${chats.name})`)
+        .limit(8);
+      let channels: {
+        id: string;
+        name: string;
+        avatar: string;
+        description: string;
+        memberCount: number;
+        joined: boolean;
+      }[] = [];
+      if (chanRows.length) {
+        const ids = chanRows.map((c) => c.id);
+        const optOuts = await db
+          .select({ chatId: channelOptOuts.chatId })
+          .from(channelOptOuts)
+          .where(eq(channelOptOuts.userId, uid));
+        const optSet = new Set(optOuts.map((o) => o.chatId));
+        const counts = await db
+          .select({
+            chatId: members.chatId,
+            n: sql<number>`count(*)::int`,
+          })
+          .from(members)
+          .where(inArray(members.chatId, ids))
+          .groupBy(members.chatId);
+        const countMap = new Map(counts.map((c) => [c.chatId, c.n]));
+        const mine = await db
+          .select({ chatId: members.chatId })
+          .from(members)
+          .where(
+            and(inArray(members.chatId, ids), eq(members.userId, uid)),
+          );
+        const joinedSet = new Set(mine.map((m) => m.chatId));
+        channels = chanRows
+          .filter((c) => !optSet.has(c.id))
+          .map((c) => ({
+            ...c,
+            memberCount: countMap.get(c.id) || 0,
+            joined: joinedSet.has(c.id),
+          }));
+      }
+      return json({ people, channels });
+    }
     if (action === "secret-send") {
       // One logical message fans out to one envelope copy per recipient
       // device (plus sync copies for the sender's own other devices), so the
@@ -1134,7 +1252,7 @@ async function handlePost(
           ),
         );
       if (participants.length !== ids.length) fail("Участник не найден");
-      // Telegram-style: creating/opening the room alone makes nobody a
+      // Messenger-style: creating/opening the room alone makes nobody a
       // contact. The peer becomes the sender's contact only with the first
       // message in the direct chat (see "send" below). Clients open new
       // direct chats as device-local drafts and create the room lazily;

@@ -3,15 +3,15 @@
 // is that path, so derive it here instead of hard-coding "/".
 const BASE = new URL(self.registration.scope).pathname.replace(/\/$/, "");
 const p = (path) => BASE + path;
-const CACHE = "tract-shell-v13";
+const CACHE = "tract-shell-v14";
 const PUBLIC_ASSETS = [
   p("/offline.html"),
-  p("/icon-v3.svg"),
-  p("/icon-192-v3.png"),
-  p("/icon-192-v2.png"),
-  p("/icon-512-v2.png"),
-  p("/icon-maskable-v2.png"),
-  p("/apple-touch-icon-v2.png"),
+  p("/icon-v4.svg"),
+  p("/icon-192-v4.png"),
+  p("/icon-badge-v4.png"),
+  p("/icon-512-v4.png"),
+  p("/icon-maskable-v4.png"),
+  p("/apple-touch-icon-v4.png"),
 ];
 
 self.addEventListener("install", (event) => {
@@ -228,7 +228,7 @@ self.addEventListener("push", (event) => {
           body: message.body,
           tag: tag,
           silent: true,
-          icon: p("/icon-192-v3.png"),
+          icon: p("/icon-192-v4.png"),
         });
         const shown = await self.registration.getNotifications({ tag: tag });
         shown.forEach((n) => n.close());
@@ -236,8 +236,8 @@ self.addEventListener("push", (event) => {
       }
       const options = {
         body: message.body,
-        icon: p("/icon-192-v3.png"),
-        badge: p("/icon-192-v2.png"),
+        icon: p("/icon-192-v4.png"),
+        badge: p("/icon-badge-v4.png"),
         tag: isCall ? "tract-call" : message.chatId || "tract",
         renotify: true,
         data: {

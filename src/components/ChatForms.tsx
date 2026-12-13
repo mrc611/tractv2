@@ -131,7 +131,7 @@ export function ChatForm({
       setBusy(false);
     }
   };
-  // Telegram-style: tapping a person in the personal tab only opens a
+  // Messenger-style: tapping a person in the personal tab only opens a
   // device-local draft conversation. No server chat and no contact exist
   // until the first message is sent from that screen.
   const openDirect = (person: Person) => {

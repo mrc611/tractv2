@@ -1,7 +1,7 @@
 import { withBase } from "@/lib/base";
 
 // Catalogs parsed from GitHub by scripts/import-animated-assets.mjs:
-// every Telegram animated emoji (.tgs = gzipped Lottie JSON, authored at
+// every Animated emoji (.tgs = gzipped Lottie JSON, authored at
 // 60 fps) plus the built-in sticker pack. Manifests are fetched lazily the
 // first time a picker opens, never on the initial app load.
 export type AnimatedEmojiItem = {

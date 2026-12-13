@@ -11,7 +11,7 @@ export const metadata: Metadata = {
   description:
     "Ваши люди. Ваши разговоры. Чаты, приватные сообщения и звонки в Tract.",
   applicationName: "Tract Messenger",
-  manifest: withBase("/manifest.webmanifest?v=4"),
+  manifest: withBase("/manifest.webmanifest?v=5"),
   appleWebApp: {
     capable: true,
     title: "Tract",
@@ -20,14 +20,14 @@ export const metadata: Metadata = {
   },
   icons: {
     icon: [
-      { url: withBase("/icon-v3.svg"), type: "image/svg+xml" },
+      { url: withBase("/icon-v4.svg"), type: "image/svg+xml" },
       {
-        url: withBase("/icon-192-v3.png"),
+        url: withBase("/icon-192-v4.png"),
         sizes: "192x192",
         type: "image/png",
       },
     ],
-    apple: withBase("/apple-touch-icon-v2.png"),
+    apple: withBase("/apple-touch-icon-v4.png"),
   },
 };
 export const viewport: Viewport = {

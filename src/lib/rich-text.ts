@@ -1,4 +1,4 @@
-// A small, safe rich-text dialect for channel posts (Telegram-style).
+// A small, safe rich-text dialect for channel posts (Messenger-style).
 //
 // The stored message text stays plain text — no HTML ever reaches the
 // database — and the renderer turns this markup into React elements:

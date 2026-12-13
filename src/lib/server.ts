@@ -431,7 +431,7 @@ export async function snapshot(u: DbUser): Promise<Snapshot> {
       if (row.viewed) viewedByMe.add(row.messageId);
     }
   }
-  // Which of my chats actually contain messages. Telegram-style: an opened
+  // Which of my chats actually contain messages. Messenger-style: an opened
   // but never-written direct chat must not appear in the chat list, so the
   // client hides direct chats with hasMessages=false. (A single distinct
   // scan, independent of the 600-message window below.)

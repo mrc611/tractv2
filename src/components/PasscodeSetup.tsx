@@ -26,9 +26,8 @@ import {
 } from "./PasscodeEntry";
 import { FormError } from "./ui";
 
-// Настройка код-пароля: включение, смена и выключение — в дизайне Telegram
-// iOS (экран с фирменной иконкой Tract, виды кода, своя клавиатура).
-// Код чисто локальный, как Local Passcode в Telegram: хеш живёт только в
+// Настройка код-пароля: включение, смена и выключение — в дизайне iOS (экран с фирменной иконкой Tract, виды кода, своя клавиатура).
+// Код чисто локальный, как Local Passcode: хеш живёт только в
 // localStorage этого устройства, сервер о нём не знает, экран блокировки
 // работает офлайн, а на новом устройстве код включают заново отдельно.
 export function PasscodeSetup({
@@ -65,7 +64,7 @@ export function PasscodeSetup({
     tapHaptic();
     const next = value + digit;
     setValue(next);
-    // Как в Telegram iOS: шаг продолжается сразу после ввода последней цифры.
+    // Как в iOS: шаг продолжается сразу после ввода последней цифры.
     if (type !== "alnum" && next.length === pinLen) void submit(next);
   };
 
@@ -95,7 +94,7 @@ export function PasscodeSetup({
     setError("");
     try {
       if (step === "current") {
-        // Проверка только локальная: сервер код не знает (как в Telegram).
+        // Проверка только локальная: сервер код не знает (как в iOS).
         const result = await verifyPasscode(userId, code);
         if (!result.ok) {
           setError(

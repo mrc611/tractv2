@@ -3,7 +3,7 @@ import type { Chat, Message, Person, Snapshot } from "./types";
 // Secret chats and messages are device-only. Nothing here is ever written to
 // the server: the relay only carries encrypted envelopes between the two
 // participating devices and deletes them after acknowledgement. The same
-// device-local store also holds unsent direct-chat drafts (Telegram-style:
+// device-local store also holds unsent direct-chat drafts (Messenger-style:
 // opening a chat with a new person creates nothing on the server until the
 // first message is sent) and the last known public profile of such a peer,
 // so the draft/secret header keeps its name, avatar and public key across

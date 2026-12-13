@@ -32,7 +32,7 @@ export async function POST(request: NextRequest) {
 
   // The bot records who asked for the link, so the admin can see the
   // recipients later. Values are untrusted and only stored when they look
-  // like real Telegram fields.
+  // like real bot-API fields.
   const telegramId =
     typeof body.telegramId === "string" && /^\d{1,32}$/.test(body.telegramId)
       ? body.telegramId
