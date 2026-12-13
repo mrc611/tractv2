@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useId, useLayoutEffect, useRef, useState, type PointerEvent } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from "react";
 import { createPortal } from "react-dom";
 import { motion, useTransform } from "framer-motion";
 import {
@@ -23,8 +23,9 @@ import {
   SmilePlus,
   X,
   Eye,
+  Link2,
 } from "lucide-react";
-import type { Message, Person } from "@/lib/types";
+import type { Chat, Message, Person } from "@/lib/types";
 import { formatViews, time } from "@/lib/types";
 import { getReaction, MORE_REACTIONS, QUICK_REACTIONS, type Reaction } from "@/lib/reactions";
 import { ReactionEmoji } from "./ReactionEmoji";
@@ -32,6 +33,7 @@ import { Avatar, formatDuration } from "./ui";
 import { decrypt } from "@/lib/secret";
 import { stripRichText } from "@/lib/rich-text";
 import { RichText } from "./RichText";
+import { MessageText, type InternalLinks } from "./MessageText";
 import { RichBlocks } from "./RichBlocks";
 import { haptic } from "@/lib/haptics";
 import { trackTouchHold } from "@/lib/hold";
@@ -161,6 +163,8 @@ export type MessageActions = {
   react: (m: Message, emoji: string) => void;
   photo: (m: Message) => void;
   notice: (s: string) => void;
+  // Optional: insert an internal tract:message link into the composer.
+  linkMessage?: (m: Message) => void;
 };
 export default function ChatMessage({
   message: m,
@@ -183,6 +187,11 @@ export default function ChatMessage({
   channelPost = false,
   channelName,
   onSelect,
+  chatsById,
+  onOpenPerson,
+  onOpenChat,
+  onOpenMessage,
+  highlight = false,
 }: {
   message: Message;
   person?: Person;
@@ -205,6 +214,12 @@ export default function ChatMessage({
   channelPost?: boolean;
   channelName?: string;
   onSelect?: () => void;
+  // Internal-link resolution: @mentions and tract: tokens in the text.
+  chatsById?: Map<string, Chat>;
+  onOpenPerson?: (p: Person) => void;
+  onOpenChat?: (chatId: string) => void;
+  onOpenMessage?: (chatId: string, messageId: string) => void;
+  highlight?: boolean;
 }) {
   const own = m.senderId === meId,
     // Natural photo size, measured on load: channel media frames follow
@@ -335,6 +350,21 @@ export default function ChatMessage({
   const rx = Object.entries(m.reactions).filter(([, ids]) => ids.length);
   const author =
     person?.name || (group ? "Участник чата" : "Собеседник");
+  const peopleByHandle = useMemo(() => {
+    const byHandle = new Map<string, Person>();
+    people.forEach((p) => {
+      if (p.handle) byHandle.set(p.handle.toLowerCase(), p);
+    });
+    return byHandle;
+  }, [people]);
+  const linksCtx: InternalLinks = {
+    peopleByHandle,
+    peopleById: people,
+    chatsById,
+    onOpenPerson,
+    onOpenChat,
+    onOpenMessage,
+  };
   return (
     <motion.div
       id={"msg-" + m.id}
@@ -343,7 +373,7 @@ export default function ChatMessage({
       initial={arrive ? { opacity: 0, y: 16, scale: 0.97 } : false}
       animate={{ opacity: 1, y: 0, scale: 1 }}
       transition={TG_SPRING}
-      className={`message-row ${own ? "outgoing" : "incoming"} ${channelPost ? "channel-post-row" : ""} ${m.type === "photo" ? "with-photo" : ""} ${m.type === "voice" ? "with-voice" : ""} ${selecting ? "selecting" : ""} ${selected ? "selected" : ""}`}
+      className={`message-row ${own ? "outgoing" : "incoming"} ${channelPost ? "channel-post-row" : ""} ${m.type === "photo" ? "with-photo" : ""} ${m.type === "voice" ? "with-voice" : ""} ${selecting ? "selecting" : ""} ${selected ? "selected" : ""} ${highlight ? "message-highlighted" : ""}`}
     >
       {selecting && (
         <>
@@ -523,11 +553,11 @@ export default function ChatMessage({
         {m.type !== "voice" && text && (
           <div className="message-text">
             {richText && !m.encrypted && channelPost && m.richJson ? (
-              <RichBlocks json={m.richJson} fallbackText={text} />
+              <RichBlocks json={m.richJson} fallbackText={text} links={linksCtx} />
             ) : richText && !m.encrypted ? (
-              <RichText text={text} />
+              <RichText text={text} links={linksCtx} />
             ) : (
-              text
+              <MessageText text={text} ctx={linksCtx} />
             )}
           </div>
         )}
@@ -694,6 +724,16 @@ export default function ChatMessage({
                     >
                       <Copy />
                       Копировать
+                    </button>
+                  )}
+                  {actions.linkMessage && (
+                    <button
+                      onClick={() =>
+                        select(() => actions.linkMessage!(m))
+                      }
+                    >
+                      <Link2 />
+                      Ссылка на сообщение
                     </button>
                   )}
                   {!m.encrypted && !m.local && (

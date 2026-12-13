@@ -307,6 +307,27 @@ export default function Messenger({
     [chatSearch, setChatSearch] = useState<string | null>(null),
     [menu, setMenu] = useState(false),
     [toast, setToast] = useState(""),
+    // In-app incoming-message banners (Telegram-style), shown only while
+    // the app is open and looking at a different chat. The OS push for the
+    // same message is suppressed by the service worker in that case.
+    [inboxToasts, setInboxToasts] = useState<
+      {
+        key: string;
+        chatId: string;
+        title: string;
+        body: string;
+        avatar?: string;
+      }[]
+    >([]),
+    [highlightId, setHighlightId] = useState<{ id: string; nonce: number } | null>(
+      null,
+    ),
+    // Active @-mention being typed in the composer: caret range + query.
+    [mention, setMention] = useState<{ start: number; end: number; query: string } | null>(
+      null,
+    ),
+    [mentionIx, setMentionIx] = useState(0),
+    [mentionDismissed, setMentionDismissed] = useState(""),
     [draft, setDraft] = useState(""),
     // Which chat the current draft text belongs to. The save effect only
     // writes while this matches the active chat, so a chat switch can
@@ -401,7 +422,16 @@ export default function Messenger({
     syncSeq = useRef(0),
     deliveredIds = useRef(new Set<string>()),
     dismissedCalls = useRef(new Set<string>()),
-    pendingCall = useRef("");
+    pendingCall = useRef(""),
+    activeIdRef = useRef(activeId);
+  useEffect(() => {
+    activeIdRef.current = activeId;
+  }, [activeId]);
+  useEffect(() => {
+    if (!highlightId) return;
+    const timer = window.setTimeout(() => setHighlightId(null), 2400);
+    return () => window.clearTimeout(timer);
+  }, [highlightId]);
   // Device-store merge that survives snapshot syncs: the not-yet-messaged
   // secret chat (and its peer) is held in memory only and re-injected after
   // every merge so the open composer does not vanish on the next poll. It is
@@ -637,6 +667,69 @@ export default function Messenger({
     setConnected(true);
     setReady(true);
   }, [mergeSecret]);
+  const pushInboxToast = useCallback(
+    (t: { chatId: string; title: string; body: string; avatar?: string }) => {
+      if (dataRef.current.me.preferences.notifications === false) return;
+      const key = t.chatId + ":" + Date.now();
+      setInboxToasts((list) =>
+        [{ ...t, key }, ...list.filter((x) => x.chatId !== t.chatId)].slice(0, 3),
+      );
+      window.setTimeout(() => {
+        setInboxToasts((list) => list.filter((x) => x.key !== key));
+      }, 6500);
+    },
+    [],
+  );
+  const dismissInboxToast = useCallback((chatId: string) => {
+    setInboxToasts((list) => list.filter((x) => x.chatId !== chatId));
+  }, []);
+  const playBeep = useCallback(() => {
+    try {
+      const a = new AudioContext(),
+        osc = a.createOscillator(),
+        g = a.createGain();
+      osc.frequency.value = 740;
+      g.gain.setValueAtTime(0.06, a.currentTime);
+      g.gain.exponentialRampToValueAtTime(0.001, a.currentTime + 0.15);
+      osc.connect(g);
+      g.connect(a.destination);
+      osc.start();
+      osc.stop(a.currentTime + 0.15);
+      osc.onended = () => {
+        void a.close();
+      };
+    } catch {}
+  }, []);
+  const openChatById = useCallback(
+    (chatId: string) => {
+      if (!dataRef.current.chats.some((c) => c.id === chatId)) return;
+      if (pendingSecret.current?.chat.id !== chatId) discardPendingSecret();
+      setActiveId(chatId);
+      setMobileChat(true);
+      setSection("chats");
+      setModal(null);
+      setPerson(null);
+      dismissInboxToast(chatId);
+    },
+    [discardPendingSecret, dismissInboxToast],
+  );
+  const openMessageById = useCallback(
+    (chatId: string, messageId: string) => {
+      if (!dataRef.current.chats.some((c) => c.id === chatId)) {
+        notify("Чат недоступен на этом устройстве");
+        return;
+      }
+      openChatById(chatId);
+      setChatSearch(null);
+      setHighlightId({ id: messageId, nonce: Date.now() });
+      window.setTimeout(() => {
+        document
+          .getElementById("msg-" + messageId)
+          ?.scrollIntoView({ behavior: "smooth", block: "center" });
+      }, 90);
+    },
+    [notify, openChatById],
+  );
   const sync = useCallback(async () => {
     // Пока приложение заблокировано код-паролем, контент не запрашивается:
     // возвращаем последний снапшот, на сеть не ходим.
@@ -650,63 +743,47 @@ export default function Messenger({
     if (!r.ok) throw new Error("Сервер временно недоступен");
     const s: Snapshot = await r.json();
     if (ticket !== syncSeq.current || pending.current) return s;
-    const last = s.messages.at(-1);
-    if (
-      last &&
-      !deliveredIds.current.has(last.id) &&
-      deliveredIds.current.size &&
-      last.senderId !== s.me.id &&
-      !s.chats.find((c) => c.id === last.chatId)?.muted &&
-      Date.now() - new Date(last.createdAt).getTime() < 20000
-    ) {
-      if (
-        s.me.preferences.notifications &&
-        document.hidden &&
-        "Notification" in window &&
-        Notification.permission === "granted"
-      ) {
-        const changedChat = s.chats.find((c) => c.id === last.chatId);
-        const title = changedChat?.name || "Tract";
-        navigator.serviceWorker?.ready
-          .then((reg) =>
-            reg.showNotification(title, {
-              body: last.encrypted
-                ? "Новое секретное сообщение"
-                : preview(
-                    last,
-                    changedChat?.kind === "channel" ||
-                      changedChat?.kind === "saved",
-                  ).slice(0, 100),
-              icon: withBase("/icon-192-v3.png"),
-              tag: last.chatId,
-              data: { chatId: last.chatId },
-            }),
-          )
-          .catch(() => {});
-      }
-      if (s.me.preferences.sounds) {
+    // Fresh incoming messages since the previous snapshot. While the app
+    // is open and looking at another chat they become Telegram-style
+    // in-app banners; a banner is never duplicated into an OS push (the
+    // service worker already suppresses pushes for visible clients, and
+    // the page must not showNotification on top of that). OS pushes cover
+    // the case when no visible client exists.
+    const fresh = deliveredIds.current.size
+      ? s.messages.filter(
+          (m) =>
+            !deliveredIds.current.has(m.id) &&
+            m.senderId !== s.me.id &&
+            Date.now() - new Date(m.createdAt).getTime() < 20000,
+        )
+      : [];
+    if (fresh.length && !document.hidden) {
+      const latestByChat = new Map<string, Message>();
+      fresh.forEach((m) => latestByChat.set(m.chatId, m));
+      let beep = false;
+      latestByChat.forEach((m, chatId) => {
+        const changedChat = s.chats.find((c) => c.id === chatId);
+        if (!changedChat || changedChat.muted || changedChat.kind === "saved")
+          return;
+        if (chatId === activeIdRef.current) return;
+        beep = true;
+        if (s.me.preferences.notifications !== false)
+          pushInboxToast({
+            chatId,
+            title: changedChat.name || "Tract",
+            body: preview(m, changedChat.kind === "channel").slice(0, 120),
+            avatar: changedChat.avatar || undefined,
+          });
+      });
+      if (beep && s.me.preferences.sounds) {
         haptic(70);
-        try {
-          const a = new AudioContext(),
-            osc = a.createOscillator(),
-            g = a.createGain();
-          osc.frequency.value = 740;
-          g.gain.setValueAtTime(0.06, a.currentTime);
-          g.gain.exponentialRampToValueAtTime(0.001, a.currentTime + 0.15);
-          osc.connect(g);
-          g.connect(a.destination);
-          osc.start();
-          osc.stop(a.currentTime + 0.15);
-          osc.onended = () => {
-            void a.close();
-          };
-        } catch {}
+        playBeep();
       }
     }
     s.messages.forEach((m) => deliveredIds.current.add(m.id));
     receive(s);
     return s;
-  }, [receive]);
+  }, [receive, pushInboxToast, playBeep]);
   useEffect(() => {
     // Chats are server-rendered, so the first frame is already usable.
     requestAnimationFrame(() => markAppReady());
@@ -842,6 +919,8 @@ export default function Messenger({
           .map((entry) => entry.id),
       );
       const ack: string[] = [];
+      const freshSecret: { chatId: string; title: string; avatar?: string }[] =
+        [];
       for (const item of items) {
         const person = people.get(item.from);
         // 611/1 fetch is one-shot: the server has already dropped the envelope
@@ -957,7 +1036,14 @@ export default function Messenger({
               local: true,
             });
             // A sync copy of my own message from another device is not unread.
-            if (item.from !== me.id) chat.unread = 1;
+            if (item.from !== me.id) {
+              chat.unread = 1;
+              freshSecret.push({
+                chatId: item.chatId,
+                title: person.name,
+                avatar: person.avatar || undefined,
+              });
+            }
           }
           ack.push(item.id);
         } else if (item.kind === "edit" && item.messageId) {
@@ -986,6 +1072,23 @@ export default function Messenger({
           ack.push(item.id);
         }
       }
+      if (freshSecret.length && !document.hidden) {
+        const seen = new Set<string>();
+        let beep = false;
+        for (const fresh of freshSecret) {
+          if (seen.has(fresh.chatId) || fresh.chatId === activeIdRef.current)
+            continue;
+          seen.add(fresh.chatId);
+          beep = true;
+          pushInboxToast({
+            chatId: fresh.chatId,
+            title: fresh.title,
+            body: "Новое секретное сообщение",
+            avatar: fresh.avatar,
+          });
+        }
+        if (beep && me.preferences.sounds) playBeep();
+      }
       writeSecretStore(me.id, store);
       if (ack.length) await api("secret-ack", { ids: ack }).catch(() => {});
       setData((current) => {
@@ -1010,7 +1113,7 @@ export default function Messenger({
     } catch {
       /* The next poll retries. */
     }
-  }, [secretPrimary, ready]);
+  }, [secretPrimary, ready, pushInboxToast, playBeep]);
   useEffect(() => {
     // Пока приложение заблокировано код-паролем, контент не тянется вообще:
     // ни снапшот, ни релей секретных чатов.
@@ -1223,6 +1326,66 @@ export default function Messenger({
     () => new Map(data.people.map((p) => [p.id, p])),
     [data.people],
   );
+  const chatsById = useMemo(
+    () => new Map(data.chats.map((c) => [c.id, c])),
+    [data.chats],
+  );
+  // Inserts text into the plain-text composer at the caret (or replaces an
+  // explicit range, used by @-mention completion), then restores focus and
+  // caret behind the inserted text.
+  const insertIntoComposer = useCallback(
+    (insert: string, range?: { start: number; end: number }) => {
+      const el = inputRef.current;
+      const start = range?.start ?? el?.selectionStart ?? draft.length;
+      const end = range?.end ?? el?.selectionEnd ?? start;
+      const next = draft.slice(0, start) + insert + draft.slice(end);
+      setDraft(next);
+      setMention(null);
+      requestAnimationFrame(() => {
+        const node = inputRef.current;
+        if (!node) return;
+        node.focus();
+        const pos = start + insert.length;
+        node.setSelectionRange(pos, pos);
+        resizeComposer(node);
+      });
+    },
+    [draft],
+  );
+  const detectMention = useCallback((value: string, caret: number) => {
+    const before = value.slice(0, caret);
+    const match = before.match(/(?:^|\s)@([A-Za-z0-9_]*)$/);
+    if (!match) {
+      setMention(null);
+      return;
+    }
+    const at = before.lastIndexOf("@");
+    setMention({ start: at, end: caret, query: match[1] });
+    setMentionIx(0);
+  }, []);
+  const mentionCandidates = useMemo<Person[]>(() => {
+    if (!mention) return [];
+    if (mentionDismissed === `${mention.start}:${mention.query}`) return [];
+    const q = mention.query.toLowerCase();
+    return data.people
+      .filter(
+        (p) =>
+          p.id !== data.me.id &&
+          Boolean(p.handle) &&
+          p.handle!.toLowerCase().includes(q),
+      )
+      .slice(0, 6);
+  }, [mention, mentionDismissed, data.people, data.me.id]);
+  const pickMention = useCallback(
+    (person: Person) => {
+      if (!mention || !person.handle) return;
+      insertIntoComposer("@" + person.handle + " ", {
+        start: mention.start,
+        end: mention.end,
+      });
+    },
+    [insertIntoComposer, mention],
+  );
   const peer = chat?.memberIds
     .map((id) => persons.get(id))
     .find((p) => p && p.id !== data.me.id);
@@ -1352,6 +1515,9 @@ export default function Messenger({
     setShowDown(false);
     setSelecting(false);
     setSelected(new Set());
+    setMention(null);
+    setMentionDismissed("");
+    setMentionIx(0);
   }
   useEffect(() => {
     if (!activeChatId || !ready) return;
@@ -1487,6 +1653,7 @@ export default function Messenger({
       ) {
         if (pendingSecret.current?.chat.id !== e.data.chatId)
           discardPendingSecret();
+        dismissInboxToast(e.data.chatId);
         setActiveId(e.data.chatId);
         setMobileChat(true);
         setSection("chats");
@@ -1496,7 +1663,7 @@ export default function Messenger({
     navigator.serviceWorker.addEventListener("message", handler);
     return () =>
       navigator.serviceWorker.removeEventListener("message", handler);
-  }, [sync, discardPendingSecret]);
+  }, [sync, discardPendingSecret, dismissInboxToast]);
   // A suspended tab stops its poll; coming back must ring at once, not after
   // the next tick. Same for a phone that just regained a network.
   useEffect(() => {
@@ -1669,6 +1836,7 @@ export default function Messenger({
     // nothing was persisted, so it simply stops being re-injected by merges.
     if (pendingSecret.current && pendingSecret.current.chat.id !== id)
       pendingSecret.current = null;
+    dismissInboxToast(id);
     setActiveId(id);
     const target = data.chats.find((item) => item.id === id);
     if (target?.kind === "secret" && target.unread) {
@@ -2492,6 +2660,26 @@ export default function Messenger({
   const actions: MessageActions = {
     forward: setForward,
     notice: notify,
+    linkMessage: (m) => {
+      const raw = m.encrypted
+        ? "Секретное сообщение"
+        : preview(m, chat?.kind === "channel")
+            .replace(/\s+/g, " ")
+            .trim()
+            .slice(0, 40);
+      const label = (raw || "Сообщение").replace(/[\[\]]/g, "");
+      const token = `[${label}](tract:message/${m.chatId}/${m.id})`;
+      if (inputRef.current) {
+        insertIntoComposer(
+          (draft && !/\s$/.test(draft) ? " " : "") + token + " ",
+        );
+      } else {
+        // Rich post editor has no plain caret to insert into; hand the
+        // token over via the clipboard instead of silently doing nothing.
+        void navigator.clipboard?.writeText(token).catch(() => {});
+        notify("Ссылка на сообщение скопирована");
+      }
+    },
     reply: (m, text) => {
       setLink({ kind: "reply", m, text });
       if (chat?.kind === "channel" && chat.owner === data.me.id) {
@@ -3189,6 +3377,11 @@ export default function Messenger({
                                 new Date(chat.readAt).getTime()
                             }
                             actions={actions}
+                            chatsById={chatsById}
+                            onOpenPerson={setPerson}
+                            onOpenChat={openChatById}
+                            onOpenMessage={openMessageById}
+                            highlight={highlightId?.id === m.id}
                             richText={
                               chat.kind === "channel" || chat.kind === "saved"
                             }
@@ -3281,6 +3474,39 @@ export default function Messenger({
                 </div>
               )}
               <div className="composer-area">
+                {mentionCandidates.length > 0 && (
+                  <div
+                    className="mention-picker"
+                    role="listbox"
+                    aria-label="Упоминание пользователя"
+                  >
+                    {mentionCandidates.map((p, i) => {
+                      const active =
+                        i ===
+                        Math.min(mentionIx, mentionCandidates.length - 1);
+                      return (
+                        <button
+                          type="button"
+                          key={p.id}
+                          role="option"
+                          aria-selected={active}
+                          className={`mention-option ${active ? "active" : ""}`}
+                          onMouseDown={(e) => {
+                            e.preventDefault();
+                            pickMention(p);
+                          }}
+                          onMouseEnter={() => setMentionIx(i)}
+                        >
+                          <Avatar src={p.avatar} name={p.name} size={34} />
+                          <span>
+                            <strong>{p.name}</strong>
+                            <small>@{p.handle}</small>
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
                 {(link || attachment) && (
                   <div className="composition-preview">
                     {attachment ? (
@@ -3467,6 +3693,10 @@ export default function Messenger({
                         onChange={(e) => {
                           setDraft(e.target.value);
                           resizeComposer(e.currentTarget);
+                          detectMention(
+                            e.target.value,
+                            e.target.selectionStart ?? e.target.value.length,
+                          );
                           if (
                             ready &&
                             connected &&
@@ -3484,6 +3714,10 @@ export default function Messenger({
                             start: e.currentTarget.selectionStart ?? 0,
                             end: e.currentTarget.selectionEnd ?? 0,
                           };
+                          detectMention(
+                            e.currentTarget.value,
+                            e.currentTarget.selectionStart ?? 0,
+                          );
                         }}
                         onPaste={(e) => {
                           const file = e.clipboardData.files[0];
@@ -3493,6 +3727,45 @@ export default function Messenger({
                           }
                         }}
                         onKeyDown={(e) => {
+                          if (
+                            mentionCandidates.length &&
+                            !e.nativeEvent.isComposing
+                          ) {
+                            const activeIx = Math.min(
+                              mentionIx,
+                              mentionCandidates.length - 1,
+                            );
+                            if (e.key === "ArrowDown") {
+                              e.preventDefault();
+                              setMentionIx(
+                                (activeIx + 1) % mentionCandidates.length,
+                              );
+                              return;
+                            }
+                            if (e.key === "ArrowUp") {
+                              e.preventDefault();
+                              setMentionIx(
+                                (activeIx - 1 + mentionCandidates.length) %
+                                  mentionCandidates.length,
+                              );
+                              return;
+                            }
+                            if (
+                              e.key === "Tab" ||
+                              (e.key === "Enter" && !e.shiftKey)
+                            ) {
+                              e.preventDefault();
+                              pickMention(mentionCandidates[activeIx]);
+                              return;
+                            }
+                            if (e.key === "Escape" && mention) {
+                              e.preventDefault();
+                              setMentionDismissed(
+                                `${mention.start}:${mention.query}`,
+                              );
+                              return;
+                            }
+                          }
                           if (
                             chat.kind === "channel" &&
                             chat.owner === data.me.id &&
@@ -4516,6 +4789,33 @@ export default function Messenger({
           unread={unreadTotal}
           onSelect={switchTab}
         />
+      )}
+      {inboxToasts.length > 0 && (
+        <div className="inbox-toasts" aria-live="polite">
+          {inboxToasts.map((t) => (
+            <div
+              key={t.key}
+              className="inbox-toast"
+              onClick={() => openChatById(t.chatId)}
+            >
+              <Avatar src={t.avatar || ""} name={t.title} size={40} />
+              <span className="inbox-toast-text">
+                <strong>{t.title}</strong>
+                <small>{t.body}</small>
+              </span>
+              <button
+                type="button"
+                aria-label="Скрыть уведомление"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  dismissInboxToast(t.chatId);
+                }}
+              >
+                <X size={14} />
+              </button>
+            </div>
+          ))}
+        </div>
       )}
       {toast && (
         <div className="toast" role="status">

@@ -8972,3 +8972,173 @@ html[data-keyboard="open"] .post-editor {
   transform: none;
 }
 
+/* Internal @mentions and tract: links inside message text. They render as
+   buttons styled as inline links; clicks open the profile/chat/message
+   instead of navigating away. Unresolved targets stay visible but dead. */
+.mention-link,
+.text-link {
+  color: var(--accent);
+  background: none;
+  border: 0;
+  padding: 0;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+.mention-link:hover,
+.text-link:hover {
+  text-decoration: underline;
+}
+.mention-link.is-dead {
+  cursor: default;
+  opacity: 0.75;
+}
+.mention-link.is-dead:hover {
+  text-decoration: none;
+}
+
+/* A message jumped to via an internal link pulses briefly. */
+@keyframes tract-message-highlight {
+  0%,
+  55% {
+    box-shadow:
+      0 0 0 2px var(--accent),
+      0 0 26px var(--accent-wash);
+  }
+  100% {
+    box-shadow: none;
+  }
+}
+.message-highlighted .bubble {
+  animation: tract-message-highlight 2.3s ease-out;
+}
+
+/* @-mention autocomplete above the composer. */
+.mention-picker {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: calc(100% + 6px);
+  width: min(440px, calc(100% - 32px));
+  max-height: 300px;
+  overflow-y: auto;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  background: #232e3a;
+  border: 1px solid #3b4755;
+  border-radius: 14px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+  z-index: 30;
+}
+.mention-option {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 7px 9px;
+  background: none;
+  border: 0;
+  border-radius: 10px;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.mention-option span {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.mention-option strong {
+  font-size: 15px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.mention-option small {
+  font-size: 13px;
+  color: var(--accent);
+}
+.mention-option.active {
+  background: var(--accent-wash);
+}
+
+/* Telegram-style incoming-message banners while the app is open. */
+@keyframes tract-toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(-10px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.inbox-toasts {
+  position: fixed;
+  top: calc(env(safe-area-inset-top, 0px) + 12px);
+  right: 12px;
+  z-index: 1400;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: min(360px, calc(100vw - 24px));
+  pointer-events: none;
+}
+.inbox-toast {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 8px 10px 12px;
+  background: rgba(35, 46, 58, 0.96);
+  border: 1px solid #3b4755;
+  border-radius: 16px;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.5);
+  cursor: pointer;
+  animation: tract-toast-in 0.22s ease-out;
+  backdrop-filter: blur(10px);
+}
+.inbox-toast-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+}
+.inbox-toast-text strong {
+  font-size: 15px;
+  line-height: 1.3;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.inbox-toast-text small {
+  font-size: 13.5px;
+  line-height: 1.35;
+  color: #a9bac9;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.inbox-toast > button {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  border: 0;
+  background: none;
+  color: #8ea3b5;
+  cursor: pointer;
+}
+.inbox-toast > button:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: #fff;
+}
+

@@ -1,10 +1,13 @@
 "use client";
 
 import { useState, type ReactNode } from "react";
+import { segmentText, type InternalLinks } from "./MessageText";
 
 // Renderer for the safe rich-text dialect in src/lib/rich-text.ts. It only
 // ever builds React elements — author text is never interpreted as HTML —
-// and links are restricted to http(s)/mailto.
+// and links are restricted to http(s)/mailto. Internal @mentions and
+// tract: links are segmented into buttons when the caller supplies the
+// resolution context (people/chats maps + open handlers).
 
 const INLINE_SOURCE =
   "(`[^`\\n]+`)|(\\|\\|[\\s\\S]+?\\|\\|)|(\\*\\*[\\s\\S]+?\\*\\*)|(~~[\\s\\S]+?~~)|(<u>[\\s\\S]+?<\\/u>)|(\\*[^*\\n]+?\\*)|(\\[([^\\]]+)]\\((https?:\\/\\/[^\\s)]+|mailto:[^\\s)]+)\\))";
@@ -48,7 +51,11 @@ export function Spoiler({ children }: { children: ReactNode }) {
   );
 }
 
-function parseInline(text: string, prefix: string): ReactNode[] {
+function parseInline(
+  text: string,
+  prefix: string,
+  links?: InternalLinks,
+): ReactNode[] {
   const nodes: ReactNode[] = [];
   const re = new RegExp(INLINE_SOURCE, "gi");
   let last = 0;
@@ -64,31 +71,31 @@ function parseInline(text: string, prefix: string): ReactNode[] {
     } else if (spoiler) {
       nodes.push(
         <Spoiler key={key()}>
-          {parseInline(spoiler.slice(2, -2), `${prefix}-s${counter}`)}
+          {parseInline(spoiler.slice(2, -2), `${prefix}-s${counter}`, links)}
         </Spoiler>,
       );
     } else if (bold) {
       nodes.push(
         <strong key={key()}>
-          {parseInline(bold.slice(2, -2), `${prefix}-b${counter}`)}
+          {parseInline(bold.slice(2, -2), `${prefix}-b${counter}`, links)}
         </strong>,
       );
     } else if (strike) {
       nodes.push(
         <s key={key()}>
-          {parseInline(strike.slice(2, -2), `${prefix}-t${counter}`)}
+          {parseInline(strike.slice(2, -2), `${prefix}-t${counter}`, links)}
         </s>,
       );
     } else if (underline) {
       nodes.push(
         <u key={key()}>
-          {parseInline(underline.slice(3, -4), `${prefix}-u${counter}`)}
+          {parseInline(underline.slice(3, -4), `${prefix}-u${counter}`, links)}
         </u>,
       );
     } else if (italic) {
       nodes.push(
         <em key={key()}>
-          {parseInline(italic.slice(1, -1), `${prefix}-i${counter}`)}
+          {parseInline(italic.slice(1, -1), `${prefix}-i${counter}`, links)}
         </em>,
       );
     } else if (label && url) {
@@ -103,10 +110,10 @@ function parseInline(text: string, prefix: string): ReactNode[] {
             data-tg-swipe-ignore=""
             onClick={(event) => event.stopPropagation()}
           >
-            {parseInline(label, `${prefix}-l${counter}`)}
+            {parseInline(label, `${prefix}-l${counter}`, links)}
           </a>
         ) : (
-          parseInline(label, `${prefix}-l${counter}`)
+          parseInline(label, `${prefix}-l${counter}`, links)
         ),
       );
     } else {
@@ -115,7 +122,14 @@ function parseInline(text: string, prefix: string): ReactNode[] {
     last = index + whole.length;
   }
   if (last < text.length) nodes.push(text.slice(last));
-  return nodes;
+  if (!links) return nodes;
+  // Plain string fragments still carry @mentions, tract: links and bare
+  // URLs; segment them last so code spans and link targets stay untouched.
+  return nodes.flatMap((node, i) =>
+    typeof node === "string"
+      ? segmentText(node, links, `${prefix}-seg${i}`)
+      : node,
+  );
 }
 
 const HEADING = /^\s{0,3}(#{1,3})\s+(.+)$/;
@@ -136,14 +150,14 @@ function startsSpecial(line: string) {
   );
 }
 
-function inlineLines(lines: string[], prefix: string) {
+function inlineLines(lines: string[], prefix: string, links?: InternalLinks) {
   return lines.flatMap((line, index) => [
     ...(index ? [<br key={`${prefix}-br${index}`} />] : []),
-    ...parseInline(line, `${prefix}-${index}`),
+    ...parseInline(line, `${prefix}-${index}`, links),
   ]);
 }
 
-export function RichText({ text }: { text: string }) {
+export function RichText({ text, links }: { text: string; links?: InternalLinks }) {
   const lines = text.replace(/\r\n?/g, "\n").split("\n");
   const blocks: ReactNode[] = [];
   let i = 0;
@@ -172,7 +186,7 @@ export function RichText({ text }: { text: string }) {
     if (heading) {
       const [, marks, content] = heading;
       const key = nextKey();
-      const children = parseInline(content, key);
+      const children = parseInline(content, key, links);
       blocks.push(
         marks.length === 1 ? (
           <h3 key={key}>{children}</h3>
@@ -200,7 +214,7 @@ export function RichText({ text }: { text: string }) {
       }
       const key = nextKey();
       blocks.push(
-        <blockquote key={key}>{inlineLines(quoted, key)}</blockquote>,
+        <blockquote key={key}>{inlineLines(quoted, key, links)}</blockquote>,
       );
       continue;
     }
@@ -216,7 +230,7 @@ export function RichText({ text }: { text: string }) {
       blocks.push(
         <ul key={key}>
           {items.map((item, index) => (
-            <li key={`${key}-${index}`}>{parseInline(item, `${key}-${index}`)}</li>
+            <li key={`${key}-${index}`}>{parseInline(item, `${key}-${index}`, links)}</li>
           ))}
         </ul>,
       );
@@ -234,7 +248,7 @@ export function RichText({ text }: { text: string }) {
       blocks.push(
         <ol key={key}>
           {items.map((item, index) => (
-            <li key={`${key}-${index}`}>{parseInline(item, `${key}-${index}`)}</li>
+            <li key={`${key}-${index}`}>{parseInline(item, `${key}-${index}`, links)}</li>
           ))}
         </ol>,
       );
@@ -246,7 +260,7 @@ export function RichText({ text }: { text: string }) {
       i++;
     }
     const key = nextKey();
-    blocks.push(<p key={key}>{inlineLines(paragraph, key)}</p>);
+    blocks.push(<p key={key}>{inlineLines(paragraph, key, links)}</p>);
   }
 
   return <div className="rich-text">{blocks}</div>;

@@ -7,6 +7,7 @@ import {
   type RichNode,
 } from "@/lib/rich-blocks";
 import { RichText, Spoiler } from "./RichText";
+import { segmentText, type InternalLinks } from "./MessageText";
 
 // Renderer for channel «Статья» documents (src/lib/rich-blocks.ts). Like
 // RichText it only ever builds React elements from the sanitized block
@@ -36,7 +37,7 @@ function safeImage(raw: unknown): string | null {
   }
 }
 
-function applyMarks(text: string, marks: RichMark[] | undefined, prefix: string): ReactNode {
+function applyMarks(text: ReactNode, marks: RichMark[] | undefined, prefix: string): ReactNode {
   let node: ReactNode = text;
   const list = marks || [];
   for (let i = 0; i < list.length; i++) {
@@ -100,26 +101,36 @@ function renderImage(node: RichNode, key: string) {
   );
 }
 
-function renderChildren(node: RichNode, prefix: string) {
+function renderChildren(node: RichNode, prefix: string, links?: InternalLinks) {
   return (node.content || []).map((child, i) =>
-    renderNode(child, `${prefix}-${i}`),
+    renderNode(child, `${prefix}-${i}`, links),
   );
 }
 
-function renderInline(node: RichNode, prefix: string): ReactNode[] {
+function renderInline(node: RichNode, prefix: string, links?: InternalLinks): ReactNode[] {
   return (node.content || []).map((child, i) => {
     const key = `${prefix}-${i}`;
-    if (child.type === "text")
+    if (child.type === "text") {
+      const marks = child.marks || [];
+      const raw = child.text || "";
+      // Code spans and explicit links stay literal; other text gets
+      // @mentions / tract: segmentation like plain messages.
+      const content =
+        links &&
+        !marks.some((m) => m.type === "code" || m.type === "link")
+          ? segmentText(raw, links, key)
+          : raw;
       return (
         <span key={key} style={{ display: "contents" }}>
-          {applyMarks(child.text || "", child.marks, key)}
+          {applyMarks(content, child.marks, key)}
         </span>
       );
+    }
     if (child.type === "hardBreak") return <br key={key} />;
     if (child.type === "image") return renderImage(child, key);
     return (
       <span key={key} style={{ display: "contents" }}>
-        {renderInline(child, key)}
+        {renderInline(child, key, links)}
       </span>
     );
   });
@@ -130,12 +141,18 @@ function spanAttr(node: RichNode, name: "colspan" | "rowspan") {
   return Number.isInteger(n) && n >= 1 && n <= 10 ? n : undefined;
 }
 
-function renderNode(node: RichNode, key: string): ReactNode {
+function renderNode(node: RichNode, key: string, links?: InternalLinks): ReactNode {
   switch (node.type) {
     case "text":
+      const marks = node.marks || [];
+      const raw = node.text || "";
+      const content =
+        links && !marks.some((m) => m.type === "code" || m.type === "link")
+          ? segmentText(raw, links, key)
+          : raw;
       return (
         <span key={key} style={{ display: "contents" }}>
-          {applyMarks(node.text || "", node.marks, key)}
+          {applyMarks(content, node.marks, key)}
         </span>
       );
     case "hardBreak":
@@ -143,32 +160,32 @@ function renderNode(node: RichNode, key: string): ReactNode {
     case "image":
       return renderImage(node, key);
     case "paragraph":
-      return <p key={key}>{renderInline(node, key)}</p>;
+      return <p key={key}>{renderInline(node, key, links)}</p>;
     case "heading": {
       const level = Math.min(3, Math.max(1, Number(node.attrs?.level) || 1));
-      const inner = renderInline(node, key);
+      const inner = renderInline(node, key, links);
       if (level === 1) return <h1 key={key}>{inner}</h1>;
       if (level === 2) return <h2 key={key}>{inner}</h2>;
       return <h3 key={key}>{inner}</h3>;
     }
     case "blockquote":
-      return <blockquote key={key}>{renderChildren(node, key)}</blockquote>;
+      return <blockquote key={key}>{renderChildren(node, key, links)}</blockquote>;
     case "bulletList":
-      return <ul key={key}>{renderChildren(node, key)}</ul>;
+      return <ul key={key}>{renderChildren(node, key, links)}</ul>;
     case "orderedList": {
       const start = Number(node.attrs?.start);
       return (
         <ol key={key} start={Number.isInteger(start) && start > 1 ? start : undefined}>
-          {renderChildren(node, key)}
+          {renderChildren(node, key, links)}
         </ol>
       );
     }
     case "listItem":
-      return <li key={key}>{renderChildren(node, key)}</li>;
+      return <li key={key}>{renderChildren(node, key, links)}</li>;
     case "taskList":
       return (
         <ul className="rich-task-list" key={key}>
-          {renderChildren(node, key)}
+          {renderChildren(node, key, links)}
         </ul>
       );
     case "taskItem": {
@@ -182,7 +199,7 @@ function renderNode(node: RichNode, key: string): ReactNode {
             disabled
             aria-label={checked ? "Выполнено" : "Не выполнено"}
           />
-          <div>{renderChildren(node, key)}</div>
+          <div>{renderChildren(node, key, links)}</div>
         </li>
       );
     }
@@ -198,28 +215,28 @@ function renderNode(node: RichNode, key: string): ReactNode {
       return (
         <div className="rich-table-wrap" key={key}>
           <table>
-            <tbody>{renderChildren(node, key)}</tbody>
+            <tbody>{renderChildren(node, key, links)}</tbody>
           </table>
         </div>
       );
     case "tableRow":
-      return <tr key={key}>{renderChildren(node, key)}</tr>;
+      return <tr key={key}>{renderChildren(node, key, links)}</tr>;
     case "tableHeader":
       return (
         <th key={key} colSpan={spanAttr(node, "colspan")} rowSpan={spanAttr(node, "rowspan")}>
-          {renderChildren(node, key)}
+          {renderChildren(node, key, links)}
         </th>
       );
     case "tableCell":
       return (
         <td key={key} colSpan={spanAttr(node, "colspan")} rowSpan={spanAttr(node, "rowspan")}>
-          {renderChildren(node, key)}
+          {renderChildren(node, key, links)}
         </td>
       );
     default:
       return (
         <div key={key} style={{ display: "contents" }}>
-          {renderChildren(node, key)}
+          {renderChildren(node, key, links)}
         </div>
       );
   }
@@ -228,16 +245,20 @@ function renderNode(node: RichNode, key: string): ReactNode {
 export function RichBlocks({
   json,
   fallbackText,
+  links,
 }: {
   json?: string | null;
   fallbackText?: string;
+  links?: InternalLinks;
 }) {
   const doc = parseRichJson(json);
   if (!doc)
-    return fallbackText ? <RichText text={fallbackText} /> : null;
+    return fallbackText ? (
+      <RichText text={fallbackText} links={links} />
+    ) : null;
   return (
     <div className="rich-text rich-blocks">
-      {doc.content.map((node, i) => renderNode(node, `b${i}`))}
+      {doc.content.map((node, i) => renderNode(node, `b${i}`, links))}
     </div>
   );
 }
