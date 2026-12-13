@@ -1,5 +1,5 @@
 "use client";
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   MessagesSquare,
   Phone,
@@ -45,7 +45,7 @@ import {
 import type { Snapshot, Chat, Person, Call } from "@/lib/types";
 import { isDraftChatId } from "@/lib/secret-store";
 import { stripRichText } from "@/lib/rich-text";
-import { preview, time } from "@/lib/types";
+import { api, preview, time } from "@/lib/types";
 import { TGHeader, TGPillTabs, TGSwipeableRow } from "./tg-ios-kit";
 import { tapHaptic } from "@/lib/haptics";
 export type Section = "chats" | "calls" | "contacts" | "saved";
@@ -225,6 +225,42 @@ export function Sidebar({
     [data.people],
   );
   const q = search.toLowerCase().trim();
+  // Telegram-style discovery: a full @ID typed into the search box finds an
+  // account that is not in the contact list yet. The server answers only for
+  // people who left «Можно найти по ID» on.
+  const idQuery = /^@?[a-z0-9_]{3,32}$/i.test(search.trim())
+    ? search.trim().replace(/^@+/, "").toLowerCase()
+    : "";
+  const [idFound, setIdFound] = useState<{
+    query: string;
+    person: Person;
+  } | null>(null);
+  useEffect(() => {
+    if (!idQuery || inactive) return;
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      api<{ person: Person }>("lookup", { query: idQuery })
+        .then((r) => {
+          if (!cancelled) setIdFound({ query: idQuery, person: r.person });
+        })
+        .catch(() => {
+          if (!cancelled) setIdFound(null);
+        });
+    }, 350);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [idQuery, inactive]);
+  // The result is bound to the query that produced it, so a stale answer can
+  // never show a person the user is not searching for any more.
+  const idPerson = idFound && idFound.query === idQuery ? idFound.person : null;
+  const foundPerson =
+    idPerson &&
+    idPerson.id !== data.me.id &&
+    !data.people.some((p) => p.id === idPerson.id)
+      ? idPerson
+      : null;
   const { contactGroups, contactLetters } = useMemo(() => {
     const contactGroups = new Map<string, Person[]>();
     if (mode === "contacts") {
@@ -648,6 +684,27 @@ export function Sidebar({
         )}
       </TGHeader>
       <div className="sidebar-scroll" ref={listRef}>
+        {foundPerson && (
+          <button
+            className="person-row contact found-by-id"
+            onClick={() => onPerson(foundPerson)}
+          >
+            <Avatar
+              name={foundPerson.name}
+              src={foundPerson.avatar}
+              online={foundPerson.online}
+              size={54}
+            />
+            <span className="row-copy">
+              <strong>{foundPerson.name}</strong>
+              <small>
+                {foundPerson.handle ? "@" + foundPerson.handle : "Пользователь Tract"}
+                {" · найден по ID"}
+              </small>
+            </span>
+            <MessageCircle size={18} />
+          </button>
+        )}
         {mode === "chats" ? (
           <>
             {filtered.some((c) => c.pinned) && (

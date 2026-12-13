@@ -856,7 +856,6 @@ async function handlePost(
         .where(
           and(
             eq(users.handle, handle),
-            eq(users.workspace, me.workspace),
             eq(users.discoverable, true),
           ),
         )
@@ -904,9 +903,7 @@ async function handlePost(
       const [target] = await db
         .select({ id: users.id, role: users.role })
         .from(users)
-        .where(
-          and(eq(users.id, toUser), eq(users.workspace, me.workspace)),
-        )
+        .where(eq(users.id, toUser))
         .limit(1);
       if (!target || target.id === uid) fail("Получатель не найден", 404);
       if (me.role !== "admin" && target.role === "admin")
@@ -939,12 +936,7 @@ async function handlePost(
         ? await db
             .select()
             .from(users)
-            .where(
-              and(
-                inArray(users.id, senderIds),
-                eq(users.workspace, me.workspace),
-              ),
-            )
+            .where(inArray(users.id, senderIds))
         : [];
       return json({ items, senders: senders.map((s) => publicUser(s)) });
     }
@@ -981,7 +973,6 @@ async function handlePost(
         .where(
           and(
             inArray(users.id, ids),
-            eq(users.workspace, me.workspace),
             ...(me.role === "admin" ? [] : [ne(users.role, "admin")]),
           ),
         );
@@ -1060,7 +1051,6 @@ async function handlePost(
             .where(
               and(
                 inArray(users.id, ids),
-                eq(users.workspace, me.workspace),
                 ...(me.role === "admin" ? [] : [ne(users.role, "admin")]),
               ),
             )
@@ -1143,7 +1133,7 @@ async function handlePost(
       const [target] = await db
         .select({ id: users.id, role: users.role })
         .from(users)
-        .where(and(eq(users.id, userId), eq(users.workspace, me.workspace)))
+        .where(eq(users.id, userId))
         .limit(1);
       if (!target || target.id === uid) fail("Пользователь не найден", 404);
       if (me.role !== "admin" && target.role === "admin")
@@ -1264,7 +1254,6 @@ async function handlePost(
             .where(
               and(
                 inArray(users.id, ids),
-                eq(users.workspace, me.workspace),
                 ...(me.role === "admin" ? [] : [ne(users.role, "admin")]),
               ),
             );
