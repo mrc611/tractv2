@@ -127,7 +127,10 @@ services:
 
   # Telegram bot: hands out one-time registration links. It runs on the
   # internal network only and asks app for a link with a shared secret.
+  # Off by default: start it with `docker compose --profile bot up -d
+  # telegram-bot` on a host that can reach api.telegram.org.
   telegram-bot:
+    profiles: ["bot"]
     image: node:22-alpine
     restart: unless-stopped
     depends_on:
