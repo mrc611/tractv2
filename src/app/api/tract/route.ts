@@ -866,8 +866,6 @@ async function handlePost(
           404,
         );
       if (p.id === uid) throw new ApiError("Это ваш собственный ID", 400);
-      if (me.role !== "admin" && p.role === "admin")
-        throw new ApiError("Пользователь не найден", 404);
       const viewerContacts = await db
         .select({ contactId: contacts.contactId })
         .from(contacts)
@@ -906,8 +904,6 @@ async function handlePost(
         .where(eq(users.id, toUser))
         .limit(1);
       if (!target || target.id === uid) fail("Получатель не найден", 404);
-      if (me.role !== "admin" && target.role === "admin")
-        fail("Получатель не найден", 404);
       // 611/1 envelopes are RAM-only and are removed by the recipient's
       // fetch. Nothing about a secret chat is written to PostgreSQL.
       putSecret({
@@ -973,7 +969,6 @@ async function handlePost(
         .where(
           and(
             inArray(users.id, ids),
-            ...(me.role === "admin" ? [] : [ne(users.role, "admin")]),
           ),
         );
       if (participants.length !== ids.length) fail("Участник не найден");
@@ -1051,7 +1046,6 @@ async function handlePost(
             .where(
               and(
                 inArray(users.id, ids),
-                ...(me.role === "admin" ? [] : [ne(users.role, "admin")]),
               ),
             )
         : [];
@@ -1136,8 +1130,6 @@ async function handlePost(
         .where(eq(users.id, userId))
         .limit(1);
       if (!target || target.id === uid) fail("Пользователь не найден", 404);
-      if (me.role !== "admin" && target.role === "admin")
-        fail("Пользователь не найден", 404);
       await db
         .insert(contacts)
         .values({ ownerId: uid, contactId: userId })
@@ -1254,7 +1246,6 @@ async function handlePost(
             .where(
               and(
                 inArray(users.id, ids),
-                ...(me.role === "admin" ? [] : [ne(users.role, "admin")]),
               ),
             );
           if (found.length !== ids.length) fail("Участник не найден");
