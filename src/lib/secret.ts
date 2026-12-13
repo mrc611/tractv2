@@ -9,6 +9,31 @@ import {
 const b64 = (a: ArrayBuffer) => btoa(String.fromCharCode(...new Uint8Array(a)));
 const bytes = (s: string) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
 const ids = new Map<string, Promise<CryptoKeyPair>>();
+// A device id is derived from this device's own public key (first 16 bytes
+// of its SHA-256, hex). The same browser identity therefore always maps to
+// the same device slot even if localStorage is cleared, while a fresh
+// browser/device gets a different identity and hence a different slot. No
+// server-side slot ever has to be overwritten or hijacked to log in here.
+export async function deviceIdFromPublicKey(publicKey: string): Promise<string> {
+  const hash = await crypto.subtle.digest("SHA-256", bytes(publicKey));
+  return Array.from(new Uint8Array(hash))
+    .slice(0, 16)
+    .map((x) => x.toString(16).padStart(2, "0"))
+    .join("");
+}
+export async function currentDeviceId(id: string): Promise<string | null> {
+  try {
+    const cached = localStorage.getItem("tract-device-id:" + id);
+    if (cached && /^[a-z0-9-]{1,80}$/i.test(cached)) return cached;
+  } catch {}
+  const pub = await localPublicKey(id);
+  if (!pub) return null;
+  const deviceId = await deviceIdFromPublicKey(pub);
+  try {
+    localStorage.setItem("tract-device-id:" + id, deviceId);
+  } catch {}
+  return deviceId;
+}
 function identity(id: string): Promise<CryptoKeyPair> {
   if (!ids.has(id))
     ids.set(
@@ -135,14 +160,25 @@ export async function hasDeviceIdentity(id: string) {
     request.onerror = () => resolve(false);
   });
 }
-export async function publishKey(id: string, existing: string | null) {
+// Registers this device's public key as an additional device identity for
+// the account. Any number of devices may be registered; registering a new
+// one never replaces or invalidates the keys of the devices already there.
+// `existing` is accepted only for call-site compatibility and ignored.
+const publishedDevices = new Set<string>();
+export async function publishKey(id: string, _existing?: string | null) {
   const pair = await identity(id),
     key = b64(await crypto.subtle.exportKey("raw", pair.publicKey));
-  if (existing && existing !== key)
-    throw new Error(
-      "Ключ этого профиля хранится на другом устройстве. Откройте секретный чат там.",
-    );
-  if (!existing) await api("device-key", { publicKey: key });
+  const deviceId = await deviceIdFromPublicKey(key);
+  try {
+    localStorage.setItem("tract-device-id:" + id, deviceId);
+  } catch {}
+  // Registration is idempotent, so once it succeeded in this page load a
+  // repeat call (e.g. before every secret send) is a no-op. A fresh load
+  // re-registers, which also revives a slot evicted server-side.
+  const cacheKey = id + ":" + deviceId;
+  if (publishedDevices.has(cacheKey)) return key;
+  await api("device-key", { deviceId, publicKey: key });
+  publishedDevices.add(cacheKey);
   return key;
 }
 // 611/1 is the wire protocol for secret chats: X25519 identity keys,
@@ -152,17 +188,63 @@ export async function publishKey(id: string, existing: string | null) {
 const protocolAad = (protocol: string, chat: string) =>
   new TextEncoder().encode(protocol + "|" + chat);
 
+// Trust-on-first-use pins are kept per peer device id: a chat can learn the
+// keys of several of the peer's devices over time, and each device slot is
+// only ever allowed its first-seen key. Older clients stored a single raw
+// key string; that is read back as the "legacy" slot.
+function readPinned(id: string, chat: string): Record<string, string> {
+  try {
+    const raw = localStorage.getItem("tract-trust:" + id + ":" + chat);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed))
+      return parsed as Record<string, string>;
+    return {};
+  } catch {
+    try {
+      const raw = localStorage.getItem("tract-trust:" + id + ":" + chat);
+      return raw ? { legacy: raw } : {};
+    } catch {
+      return {};
+    }
+  }
+}
+function pinPeerKey(
+  id: string,
+  chat: string,
+  peerDeviceId: string | null | undefined,
+  peer: string | null,
+) {
+  if (!peer) return;
+  const slot = peerDeviceId || "legacy";
+  const pinned = readPinned(id, chat);
+  if (pinned[slot] && pinned[slot] !== peer)
+    throw new Error(
+      "Ключ устройства собеседника изменился. Создайте новый секретный чат после проверки.",
+    );
+  pinned[slot] = peer;
+  try {
+    localStorage.setItem(
+      "tract-trust:" + id + ":" + chat,
+      JSON.stringify(pinned),
+    );
+  } catch {}
+}
+
+export type SecretDeviceTarget = { id: string; publicKey: string };
+
 // Legacy 611/1: static X25519 shared secret, kept only to decrypt old envelopes.
-async function sharedLegacy(id: string, peer: string | null, chat: string) {
+async function sharedLegacy(
+  id: string,
+  peer: string | null,
+  chat: string,
+  peerDeviceId?: string | null,
+) {
   if (!peer)
     throw new Error(
       "Подождите, пока собеседник войдёт в Tract: для шифрования нужен ключ его устройства.",
     );
-  const pinned = localStorage.getItem("tract-trust:" + id + ":" + chat);
-  if (pinned && pinned !== peer)
-    throw new Error(
-      "Ключ собеседника изменился. Создайте новый секретный чат после проверки.",
-    );
+  pinPeerKey(id, chat, peerDeviceId, peer);
   const pair = await identity(id),
     pub = await crypto.subtle.importKey(
       "raw",
@@ -191,7 +273,6 @@ async function sharedLegacy(id: string, peer: string | null, chat: string) {
     false,
     ["encrypt", "decrypt"],
   );
-  localStorage.setItem("tract-trust:" + id + ":" + chat, peer);
   return derived;
 }
 
@@ -204,16 +285,13 @@ export async function encrypt(
   peer: string | null,
   chat: string,
   text: string,
+  peerDeviceId?: string | null,
 ) {
   if (!peer)
     throw new Error(
       "Подождите, пока собеседник войдёт в Tract: для шифрования нужен ключ его устройства.",
     );
-  const pinned = localStorage.getItem("tract-trust:" + id + ":" + chat);
-  if (pinned && pinned !== peer)
-    throw new Error(
-      "Ключ собеседника изменился. Создайте новый секретный чат после проверки.",
-    );
+  pinPeerKey(id, chat, peerDeviceId, peer);
   const eph = (await crypto.subtle.generateKey(
     { name: "X25519" },
     true,
@@ -271,8 +349,26 @@ export async function encrypt(
           encoder.encode(padded),
     );
   // Pad to a fixed block size to hide message length (metadata).
-  localStorage.setItem("tract-trust:" + id + ":" + chat, peer);
   return `${ENVELOPE_PREFIX}${ephPubB64}.${b64(iv.buffer)}.${b64(sealed)}`;
+}
+
+// Encrypts one independent envelope copy for every target device. A
+// recipient device can only open the copy sealed to its own key; the copies
+// for the peer's other devices (and for the sender's own other devices, used
+// as sync copies) are opaque to it.
+export async function encryptForDevices(
+  id: string,
+  devices: SecretDeviceTarget[],
+  chat: string,
+  text: string,
+): Promise<{ deviceId: string; text: string }[]> {
+  const out: { deviceId: string; text: string }[] = [];
+  for (const device of devices)
+    out.push({
+      deviceId: device.id,
+      text: await encrypt(id, device.publicKey, chat, text, device.id),
+    });
+  return out;
 }
 
 export async function decrypt(
@@ -280,6 +376,7 @@ export async function decrypt(
   peer: string | null,
   chat: string,
   cipher: string,
+  peerDeviceId?: string | null,
 ) {
   if (cipher.startsWith(LEGACY_ENVELOPE_PREFIX)) {
     const match = /^611\.1\.([A-Za-z0-9+/=]+)\.([A-Za-z0-9+/=]+)$/.exec(
@@ -287,7 +384,7 @@ export async function decrypt(
     );
     if (!match) throw new Error("Некорректный формат 611/1");
     const [, iv, body] = match;
-    const key = await sharedLegacy(id, peer, chat);
+    const key = await sharedLegacy(id, peer, chat, peerDeviceId);
     return new TextDecoder().decode(
       await crypto.subtle.decrypt(
         {
@@ -305,11 +402,11 @@ export async function decrypt(
   const parts = cipher.slice(ENVELOPE_PREFIX.length).split(".");
   if (parts.length !== 3) throw new Error("Некорректный формат 611/2");
   const [ephPubB64, ivB64, bodyB64] = parts;
-  const pinned = localStorage.getItem("tract-trust:" + id + ":" + chat);
-  if (peer && pinned && pinned !== peer)
-    throw new Error(
-      "Ключ собеседника изменился. Создайте новый секретный чат после проверки.",
-    );
+  // 611/2 does not use the sender's long-term key at all; the pin only
+  // records which of the peer's devices sent, when the caller knows it.
+  // Callers without a device id (render-time fallback) skip pinning rather
+  // than rejecting a message that came from a non-primary device.
+  if (peer && peerDeviceId) pinPeerKey(id, chat, peerDeviceId, peer);
   const pair = await identity(id);
   const ephPub = await crypto.subtle.importKey(
     "raw",
@@ -338,7 +435,6 @@ export async function decrypt(
     false,
     ["decrypt"],
   );
-  if (peer) localStorage.setItem("tract-trust:" + id + ":" + chat, peer);
   const raw = new TextDecoder().decode(
     await crypto.subtle.decrypt(
       {

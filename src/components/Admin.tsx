@@ -255,14 +255,14 @@ export function Admin({
             ) : (
               <>
                 <label className="field">
-                  Имя и фамилия
+                  Отображаемое имя
                   <input
                     required
                     minLength={2}
                     maxLength={60}
                     value={name}
                     onChange={(e) => setName(e.target.value)}
-                    placeholder="Александр Петров"
+                    placeholder="Например, Александр"
                   />
                 </label>
                 <label className="field">

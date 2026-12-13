@@ -1,5 +1,10 @@
 import { withBase } from "@/lib/base";
 import { stripRichText } from "@/lib/rich-text";
+export type SecretDevice = {
+  id: string;
+  publicKey: string;
+  name?: string;
+};
 export type Person = {
   id: string;
   name: string;
@@ -7,7 +12,12 @@ export type Person = {
   avatar: string;
   bio: string;
   online: boolean;
+  // Legacy primary device key (first registered identity), kept for older
+  // clients. New multi-device code uses `devices`/`publicKeys` instead and
+  // encrypts one envelope copy per recipient device.
   publicKey: string | null;
+  publicKeys?: string[];
+  devices?: SecretDevice[];
   role: string;
   workspaceMember?: boolean;
   email?: string | null;

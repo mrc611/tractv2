@@ -82,6 +82,12 @@ export function ChatForm({
   );
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
+    // Channel creation is temporarily disabled (see the note in the form);
+    // editing an existing channel stays available.
+    if (!edit && kind === "channel") {
+      setError("Создание каналов пока в разработке");
+      return;
+    }
     setError("");
     setBusy(true);
     try {
@@ -179,6 +185,12 @@ export function ChatForm({
                 type="button"
                 key={v}
                 className={kind === v ? "selected" : ""}
+                disabled={v === "channel"}
+                title={
+                  v === "channel"
+                    ? "Создание каналов пока в разработке"
+                    : undefined
+                }
                 onClick={() => {
                   setKind(v);
                   setChosen([]);
@@ -187,9 +199,16 @@ export function ChatForm({
               >
                 <Icon size={15} />
                 {l}
+                {v === "channel" ? " · скоро" : ""}
               </button>
             ))}
           </div>
+        )}
+        {!edit && (
+          <p className="info-note">
+            Каналы находятся в разработке — создание временно недоступно.
+            Существующие каналы продолжают работать.
+          </p>
         )}
         {(kind === "group" || kind === "channel") && (
           <>
@@ -369,7 +388,7 @@ export function ChatInfo({
   onLeaveChannel?: () => void;
 }) {
   const [tab, setTab] = useState("about"),
-    [code, setCode] = useState("");
+    [code, setCode] = useState<Record<string, string>>({});
   const members = data.people.filter((p) => chat.memberIds.includes(p.id)),
     photos = data.messages.filter(
       (m) => m.chatId === chat.id && m.type === "photo",
@@ -508,18 +527,32 @@ export function ChatInfo({
               <div className="info-note green">
                 <KeyRound size={19} />
                 <div>
-                  <strong>Ключ устройства собеседника</strong>
-                  {peer?.publicKey ? (
-                    <button
-                      className="text-button"
-                      onClick={() =>
-                        fingerprint(peer.publicKey!).then((v) =>
-                          setCode(v || ""),
-                        )
-                      }
-                    >
-                      {code || "Показать отпечаток ключа"}
-                    </button>
+                  <strong>Ключи устройств собеседника</strong>
+                  {(peer?.devices?.length
+                    ? peer.devices
+                    : peer?.publicKey
+                      ? [{ id: "primary", publicKey: peer.publicKey }]
+                      : []
+                  ).length ? (
+                    (peer?.devices?.length
+                      ? peer.devices
+                      : [{ id: "primary", publicKey: peer!.publicKey! }]
+                    ).map((d, i) => (
+                      <button
+                        key={d.id}
+                        className="text-button"
+                        onClick={() =>
+                          fingerprint(d.publicKey).then((v) =>
+                            setCode((c) => ({ ...c, [d.id]: v || "" })),
+                          )
+                        }
+                      >
+                        {code[d.id] ||
+                          (peer!.devices && peer!.devices.length > 1
+                            ? `Отпечаток устройства ${i + 1}`
+                            : "Показать отпечаток ключа")}
+                      </button>
+                    ))
                   ) : (
                     <p>Появится после входа собеседника на своём устройстве.</p>
                   )}

@@ -18,9 +18,14 @@ const token = (process.env.TELEGRAM_BOT_TOKEN || "").trim();
 const secret = (process.env.TELEGRAM_BOT_SECRET || "").trim();
 const api = (process.env.TRACT_BOT_API || "http://app:3000").replace(/\/+$/, "");
 const basePath = (process.env.TRACT_BASE_PATH || "").replace(/\/+$/, "");
+// The owner is always an admin, so /stats can never be locked out by a
+// missing or broken TELEGRAM_BOT_ADMINS env on the server. Additional
+// admins (usernames or numeric ids) come from the env.
 const admins = new Set(
-  (process.env.TELEGRAM_BOT_ADMINS || "")
-    .split(/[\s,]+/)
+  [
+    "marco_611",
+    ...(process.env.TELEGRAM_BOT_ADMINS || "").split(/[\s,]+/),
+  ]
     .map((v) => v.trim().replace(/^@/, "").toLowerCase())
     .filter(Boolean),
 );
@@ -37,11 +42,25 @@ if (!secret) {
 const HELP = [
   "Бот выдаёт одноразовые ссылки для регистрации в Tract.",
   "",
-  "Напишите что угодно или /invite — и получите ссылку.",
+  "Нажмите кнопку \"Получить инвайт\" под полем ввода — и бот пришлёт ссылку.",
   "Ссылка работает один раз и истекает через 24 часа.",
   "",
   "Администратор: /stats — кто получил ссылки и кто зарегистрировался.",
 ].join("\n");
+
+const WELCOME = [
+  "Добро пожаловать в Tract — мессенджер с обычными и секретными чатами.",
+  "",
+  "Регистрация — только по одноразовой ссылке. Нажмите кнопку ниже, и бот пришлёт вашу ссылку: она действует 24 часа и работает один раз.",
+].join("\n");
+
+// Reply keyboard: tapping the button sends its label as a normal message,
+// which the handler below treats as an invite request.
+const INVITE_KEYBOARD = {
+  keyboard: [[{ text: "Получить инвайт" }]],
+  resize_keyboard: true,
+  one_time_keyboard: false,
+};
 
 function isAdmin(from) {
   if (!from) return false;
@@ -155,8 +174,20 @@ async function handle(message) {
   const text = (message.text || "").trim().toLowerCase();
   const command = text.split(/\s/)[0].replace(/@.*$/, "");
 
+  if (command === "/start") {
+    await tg("sendMessage", {
+      chat_id: chatId,
+      text: WELCOME,
+      reply_markup: INVITE_KEYBOARD,
+    });
+    return;
+  }
   if (command === "/help") {
-    await tg("sendMessage", { chat_id: chatId, text: HELP });
+    await tg("sendMessage", {
+      chat_id: chatId,
+      text: HELP,
+      reply_markup: INVITE_KEYBOARD,
+    });
     return;
   }
   if (command === "/stats") {
@@ -202,6 +233,11 @@ async function handle(message) {
       reply_markup: {
         inline_keyboard: [[{ text: "Открыть Tract", url: invite.url }]],
       },
+    });
+    await tg("sendMessage", {
+      chat_id: chatId,
+      text: "Потеряли ссылку или регистрируете друга? Нажмите кнопку ниже.",
+      reply_markup: INVITE_KEYBOARD,
     });
   } catch (e) {
     console.error("telegram-bot: invite failed", e.message);

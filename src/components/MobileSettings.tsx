@@ -41,6 +41,7 @@ import { forcePwaUpdate } from "@/lib/pwa";
 import { hasPasscode } from "@/lib/passcode";
 import { AvatarCropper } from "./AvatarCropper";
 import { PasscodeSetup } from "./PasscodeSetup";
+import { currentDeviceId } from "@/lib/secret";
 import { useScreenHistory } from "@/lib/nav";
 import { tapHaptic } from "@/lib/haptics";
 type AvatarVisibility = "none" | "contacts" | "everyone";
@@ -163,11 +164,14 @@ export function MobileSettings({
     [expanded, setExpanded] = useState(false),
     [full, setFull] = useState(false),
     [sessions, setSessions] = useState<DeviceSession[] | null>(null),
+    [revokedDevices, setRevokedDevices] = useState<string[]>([]),
+    [myDeviceId, setMyDeviceId] = useState<string | null>(null),
     [recoveryTotal, setRecoveryTotal] = useState(0),
     [recoveryUnused, setRecoveryUnused] = useState<number | null>(null),
     [recoveryCodes, setRecoveryCodes] = useState<string[]>([]),
     [recoveryBusy, setRecoveryBusy] = useState(false),
-    [confirmRevokeRecovery, setConfirmRevokeRecovery] = useState(false),
+         [confirmRevokeRecovery, setConfirmRevokeRecovery] = useState(false),
+     [confirmGenerateRecovery, setConfirmGenerateRecovery] = useState(false),
     // Which key (or "all") was just copied, to flash a check mark.
     [copiedKey, setCopiedKey] = useState<string | null>(null),
     [confirmEnd, setConfirmEnd] = useState(false),
@@ -306,6 +310,7 @@ export function MobileSettings({
   }, [screen]);
   useEffect(() => {
     if (screen !== "devices") return;
+    void currentDeviceId(data.me.id).then(setMyDeviceId).catch(() => {});
     let alive = true;
     void api("sessions-list")
       .then((result) => {
@@ -318,7 +323,7 @@ export function MobileSettings({
     return () => {
       alive = false;
     };
-  }, [screen]);
+  }, [screen, data.me.id]);
   useEffect(() => {
     if (screen !== "privacy" && screen !== "access-keys" && screen !== "recovery")
       return;
@@ -487,6 +492,7 @@ export function MobileSettings({
     }
   }
   async function generateKeys() {
+    setConfirmGenerateRecovery(false);
     if (recoveryBusy) return;
     setRecoveryBusy(true);
     setError("");
@@ -526,6 +532,19 @@ export function MobileSettings({
       );
       setConfirmEnd(false);
       notify("Другие сеансы завершены");
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function revokeSecretDevice(deviceId: string) {
+    setBusy(true);
+    setError("");
+    try {
+      await api("device-revoke", { deviceId });
+      setRevokedDevices((list) => [...list, deviceId]);
+      notify("Устройство исключено из секретных чатов");
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -654,6 +673,9 @@ export function MobileSettings({
     );
   };
   const others = sessions?.filter((session) => !session.current).length || 0;
+  const secretDevices = (data.me.devices || []).filter(
+    (d) => !revokedDevices.includes(d.id),
+  );
   return (
     <section
       className="tg-settings"
@@ -1056,6 +1078,49 @@ export function MobileSettings({
                     ))
                   )}
                 </TGSectionGroup>
+                {secretDevices.length > 0 && (
+                  <>
+                    <div className="tg-row static">
+                      <span className="tg-row-copy">
+                        Секретные чаты на устройствах
+                        <small>
+                          Каждому устройству — свой ключ; сообщения доставят на все
+                        </small>
+                      </span>
+                    </div>
+                    <TGSectionGroup>
+                      {secretDevices.map((d, i) => (
+                        <div className="tg-row static" key={d.id}>
+                          <span className="tg-icon orange">
+                            <KeyRound size={17} />
+                          </span>
+                          <span className="tg-row-copy">
+                            {d.name || `Устройство ${i + 1}`}
+                            <small>
+                              {d.id === myDeviceId
+                                ? "Это устройство"
+                                : "Ключ зарегистрирован"}
+                            </small>
+                          </span>
+                          {d.id !== myDeviceId && (
+                            <button
+                              type="button"
+                              className="text-button"
+                              style={{ color: "var(--red, #e5484d)" }}
+                              disabled={busy}
+                              onClick={() => void revokeSecretDevice(d.id)}
+                            >
+                              Отозвать
+                            </button>
+                          )}
+                          {d.id === myDeviceId && (
+                            <Check size={17} className="tg-chevron" />
+                          )}
+                        </div>
+                      ))}
+                    </TGSectionGroup>
+                  </>
+                )}
                 {others > 0 && (
                   <TGSectionGroup>
                     <button
@@ -1312,14 +1377,22 @@ export function MobileSettings({
                   type="button"
                   className="primary-btn tg-access-generate"
                   disabled={recoveryBusy}
-                  onClick={() => void generateKeys()}
+                  onClick={() => {
+                    tapHaptic();
+                    if (confirmGenerateRecovery || !recoveryUnused) void generateKeys();
+                    else setConfirmGenerateRecovery(true);
+                  }}
                 >
                   {recoveryBusy ? (
                     <LoaderCircle size={17} className="spin" />
                   ) : (
                     <KeyRound size={17} />
                   )}{" "}
-                  {recoveryCodes.length ? "Создать новые 8 ключей" : "Создать 8 ключей"}
+                  {confirmGenerateRecovery
+                    ? "Нажмите ещё раз, чтобы создать"
+                    : recoveryCodes.length
+                      ? "Создать новые 8 ключей"
+                      : "Создать 8 ключей"}
                 </button>
                 {recoveryUnused ? (
                   <TGSectionGroup>

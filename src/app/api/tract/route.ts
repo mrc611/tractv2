@@ -32,6 +32,7 @@ import {
   recoveryCodes,
   securityEvents,
   rateLimits,
+  userDevices,
 } from "@/db/schema";
 import { TRACT_CHANNEL_ID } from "@/lib/channels";
 import {
@@ -62,6 +63,7 @@ import {
   logout,
   messageAccess,
   publicUser,
+  publicUsersWithDevices,
   session,
   sessionCookiePolicy,
   snapshot,
@@ -211,6 +213,7 @@ const MUTATING = new Set([
   "profile",
   "preferences",
   "device-key",
+  "device-revoke",
   "create-chat",
   "create-channel",
   "channel-join",
@@ -817,25 +820,102 @@ async function handlePost(
       return json({ ok: true });
     }
     if (action === "device-key") {
+      // Multi-device secret identities: every device registers its own
+      // X25519 public key under a device id derived from that key.
+      // Registering a device never replaces another device's key.
       const publicKey = value(b.publicKey, 100);
       if (!/^[A-Za-z0-9+/]{43}=$/.test(publicKey)) fail("Некорректный ключ");
-      if (me.publicKey && me.publicKey !== publicKey)
-        fail("Секретные чаты привязаны к первому устройству", 409);
-      // The update itself is conditional, so two concurrent first publishes
-      // cannot both win: the loser gets a 409 instead of silently orphaning
-      // the private key matching the published public key.
-      const claimed = await db
-        .update(users)
-        .set({ publicKey })
+      const deviceId =
+        typeof b.deviceId === "string" && b.deviceId.trim()
+          ? value(b.deviceId.trim(), 80)
+          : "primary";
+      if (!/^[A-Za-z0-9_-]{1,80}$/.test(deviceId))
+        fail("Некорректный идентификатор устройства");
+      const deviceName =
+        typeof b.name === "string" ? value(b.name, 80, 0) : "";
+      const [saved] = await db
+        .select({ id: users.id, publicKey: users.publicKey })
+        .from(users)
+        .where(eq(users.id, uid))
+        .limit(1);
+      const isNew = await db.transaction(async (tx) => {
+        const [sameDevice] = await tx
+          .select({
+            deviceId: userDevices.deviceId,
+            publicKey: userDevices.publicKey,
+          })
+          .from(userDevices)
+          .where(
+            and(
+              eq(userDevices.userId, uid),
+              eq(userDevices.deviceId, deviceId),
+            ),
+          )
+          .limit(1);
+        // A device slot is bound to the key it first registered with; a
+        // different key under the same id must not silently orphan the
+        // private key matching the published one.
+        if (sameDevice && sameDevice.publicKey !== publicKey)
+          fail("Устройство уже зарегистрировано с другим ключом", 409);
+        if (!sameDevice) {
+          // Keep the device list bounded; evict the stalest non-primary
+          // registration instead of refusing a genuinely new device.
+          const rows = await tx
+            .select()
+            .from(userDevices)
+            .where(eq(userDevices.userId, uid))
+            .orderBy(userDevices.lastSeenAt);
+          if (rows.length >= 20) {
+            const victim =
+              rows.find((r) => r.publicKey !== saved?.publicKey) || rows[0];
+            if (victim)
+              await tx
+                .delete(userDevices)
+                .where(
+                  and(
+                    eq(userDevices.userId, uid),
+                    eq(userDevices.deviceId, victim.deviceId),
+                  ),
+                );
+          }
+        }
+        await tx
+          .insert(userDevices)
+          .values({
+            userId: uid,
+            deviceId,
+            publicKey,
+            name: deviceName,
+            lastSeenAt: new Date(),
+          })
+          .onConflictDoUpdate({
+            target: [userDevices.userId, userDevices.deviceId],
+            set: {
+              publicKey,
+              lastSeenAt: new Date(),
+              ...(deviceName ? { name: deviceName } : {}),
+            },
+          });
+        // Legacy primary key: set once, never overwritten by other devices.
+        await tx
+          .update(users)
+          .set({ publicKey })
+          .where(and(eq(users.id, uid), isNull(users.publicKey)));
+        return !sameDevice;
+      });
+      if (isNew) void logSecurity("device_key", uid, ip, deviceId.slice(0, 64));
+      return json({ ok: true, deviceId });
+    }
+    if (action === "device-revoke") {
+      const deviceId = value(b.deviceId, 80);
+      if (!/^[A-Za-z0-9_-]{1,80}$/.test(deviceId))
+        fail("Некорректный идентификатор устройства");
+      await db
+        .delete(userDevices)
         .where(
-          and(
-            eq(users.id, uid),
-            or(isNull(users.publicKey), eq(users.publicKey, publicKey)),
-          ),
-        )
-        .returning({ id: users.id });
-      if (!claimed.length)
-        fail("Секретные чаты привязаны к первому устройству", 409);
+          and(eq(userDevices.userId, uid), eq(userDevices.deviceId, deviceId)),
+        );
+      void logSecurity("device_revoke", uid, ip, deviceId.slice(0, 64));
       return json({ ok: true });
     }
     if (action === "lookup") {
@@ -870,17 +950,38 @@ async function handlePost(
         .select({ contactId: contacts.contactId })
         .from(contacts)
         .where(eq(contacts.ownerId, me.id));
-      const person = publicUser(p);
+      const [person] = await publicUsersWithDevices([p]);
       person.avatar = visibleAvatar(p, me.id, new Set(viewerContacts.map((r) => r.contactId)));
       return json({ person });
     }
     if (action === "secret-send") {
-      await limit("secret-send:" + uid, 240);
+      // One logical message fans out to one envelope copy per recipient
+      // device (plus sync copies for the sender's own other devices), so the
+      // budget counts API calls rather than logical messages.
+      await limit("secret-send:" + uid, 1800);
       const toUser = value(b.toUser, 160),
         kind = value(b.kind, 12),
         chatId = value(b.chatId, 60),
         messageId = b.messageId ? value(b.messageId, 60) : null,
         text = typeof b.text === "string" ? value(b.text, 20000, 0) : "";
+      const toDeviceId =
+        typeof b.toDeviceId === "string" && b.toDeviceId.trim()
+          ? value(b.toDeviceId.trim(), 80)
+          : null;
+      const fromDeviceId =
+        typeof b.fromDeviceId === "string" && b.fromDeviceId.trim()
+          ? value(b.fromDeviceId.trim(), 80)
+          : null;
+      if (
+        toDeviceId !== null &&
+        !/^[A-Za-z0-9_-]{1,80}$/.test(toDeviceId)
+      )
+        fail("Некорректный идентификатор устройства");
+      if (
+        fromDeviceId !== null &&
+        !/^[A-Za-z0-9_-]{1,80}$/.test(fromDeviceId)
+      )
+        fail("Некорректный идентификатор устройства");
       if (
         !["invite", "message", "edit", "delete", "chat-delete"].includes(
           kind,
@@ -898,18 +999,48 @@ async function handlePost(
       }
       if ((kind === "edit" || kind === "delete") && !messageId)
         fail("Не указано сообщение");
+      // A sync invite copy addressed to the sender's own other device
+      // carries the peer's user id in `text`, because on that device the
+      // envelope's `from` is the sender themself. Keep it an id, nothing else.
+      if (kind === "invite" && text && !/^[A-Za-z0-9-]{1,160}$/.test(text))
+        fail("Неверное приглашение в секретный чат");
       const [target] = await db
-        .select({ id: users.id, role: users.role })
+        .select({ id: users.id, role: users.role, publicKey: users.publicKey })
         .from(users)
         .where(eq(users.id, toUser))
         .limit(1);
-      if (!target || target.id === uid) fail("Получатель не найден", 404);
-      // 611/1 envelopes are RAM-only and are removed by the recipient's
+      if (!target) fail("Получатель не найден", 404);
+      // The addressed device must be a registered device of the recipient
+      // (the synthetic "primary" slot covers legacy single-device clients).
+      // Self-addressed copies are the sender's own-device sync stream.
+      if (toDeviceId) {
+        const addressed =
+          toDeviceId === "primary"
+            ? Boolean(target.publicKey)
+            : Boolean(
+                (
+                  await db
+                    .select({ deviceId: userDevices.deviceId })
+                    .from(userDevices)
+                    .where(
+                      and(
+                        eq(userDevices.userId, target.id),
+                        eq(userDevices.deviceId, toDeviceId),
+                      ),
+                    )
+                    .limit(1)
+                )[0],
+              );
+        if (!addressed) fail("Получатель не найден", 404);
+      }
+      // Envelopes are RAM-only and are removed by the recipient device's
       // fetch. Nothing about a secret chat is written to PostgreSQL.
       putSecret({
         id: randomUUID(),
         from: uid,
+        fromDeviceId,
         to: toUser,
+        toDeviceId,
         kind: kind as "invite" | "message" | "edit" | "delete" | "chat-delete",
         chatId,
         messageId,
@@ -921,20 +1052,51 @@ async function handlePost(
     }
     if (action === "secret-fetch") {
       await limit("secret-fetch:" + uid, 1800);
-      const items = takeSecrets(uid);
+      const deviceId =
+        typeof b.deviceId === "string" && b.deviceId.trim()
+          ? value(b.deviceId.trim(), 80)
+          : null;
+      if (deviceId !== null && !/^[A-Za-z0-9_-]{1,80}$/.test(deviceId))
+        fail("Некорректный идентификатор устройства");
+      // Queue selection: a modern device takes its own queue; the device
+      // that owns the legacy primary key also drains the legacy queues so
+      // pre-upgrade envelopes are not stranded. Old clients (no device id)
+      // keep the previous behaviour and drain the legacy queues.
+      let queueIds: (string | null)[];
+      if (!deviceId) {
+        queueIds = [null, "primary"];
+      } else if (deviceId === "primary") {
+        queueIds = ["primary", null];
+      } else {
+        queueIds = [deviceId];
+        const [ownDevice] = await db
+          .select({ publicKey: userDevices.publicKey })
+          .from(userDevices)
+          .where(
+            and(
+              eq(userDevices.userId, uid),
+              eq(userDevices.deviceId, deviceId),
+            ),
+          )
+          .limit(1);
+        if (ownDevice && me.publicKey && ownDevice.publicKey === me.publicKey)
+          queueIds.push("primary", null);
+      }
+      const items = takeSecrets(uid, queueIds);
       // Envelopes are one-shot, so the sender's public profile (needed for
-      // the name/avatar and the public key) must ride along with this
+      // the name/avatar and the public keys) must ride along with this
       // response. The client only materialises a previously unknown sender
       // when accepting an invite, which is exactly when they become a
       // contact; other kinds use the profile transiently for decryption.
       const senderIds = [...new Set(items.map((item) => item.from))];
-      const senders = senderIds.length
+      const senderRows = senderIds.length
         ? await db
             .select()
             .from(users)
             .where(inArray(users.id, senderIds))
         : [];
-      return json({ items, senders: senders.map((s) => publicUser(s)) });
+      const senders = await publicUsersWithDevices(senderRows);
+      return json({ items, senders });
     }
     if (action === "secret-ack") {
       // Kept for older clients: delivery is already one-shot in takeSecrets().
@@ -1026,6 +1188,9 @@ async function handlePost(
       return json({ id });
     }
     if (action === "create-channel") {
+      // Temporarily disabled: channel creation is still in development.
+      // Existing channels (posting, editing, leaving) keep working.
+      fail("Создание каналов пока в разработке", 403);
       await limit("chat-create:" + uid, 60);
       const name = value(b.name, 70, 2),
         description = value(b.description ?? "", 350, 0);

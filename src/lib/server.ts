@@ -13,6 +13,7 @@ import {
   securityEvents,
   messageHidden,
   messageViews,
+  userDevices,
 } from "@/db/schema";
 import {
   and,
@@ -201,6 +202,36 @@ export function visibleAvatar(
   if (mode === "none") return "";
   if (mode === "contacts" && !viewerContacts.has(p.id)) return "";
   return p.avatar;
+}
+export async function publicUsersWithDevices(
+  rows: DbUser[],
+): Promise<Person[]> {
+  if (!rows.length) return [];
+  const ids = rows.map((u) => u.id);
+  const deviceRows = await db
+    .select()
+    .from(userDevices)
+    .where(inArray(userDevices.userId, ids))
+    .orderBy(userDevices.createdAt);
+  const byUser = new Map<string, { id: string; publicKey: string; name?: string }[]>();
+  for (const d of deviceRows) {
+    const list = byUser.get(d.userId) || [];
+    list.push({ id: d.deviceId, publicKey: d.publicKey, name: d.name || undefined });
+    byUser.set(d.userId, list);
+  }
+  return rows.map((u) => {
+    const devices = [...(byUser.get(u.id) || [])];
+    // Legacy single-device accounts have only users.publicKey and no device
+    // row yet; expose it as the synthetic "primary" device so senders can
+    // address its relay queue until that client registers a real device id.
+    if (u.publicKey && !devices.some((d) => d.publicKey === u.publicKey))
+      devices.unshift({ id: "primary", publicKey: u.publicKey });
+    return {
+      ...publicUser(u),
+      devices,
+      publicKeys: devices.map((d) => d.publicKey),
+    };
+  });
 }
 export function publicUser(u: DbUser): Person {
   // The online flag can be turned off in privacy settings; then the user's
@@ -498,7 +529,7 @@ export async function snapshot(u: DbUser): Promise<Snapshot> {
   }
   for (let i = contactIds.length - 1; i >= 0; i--)
     if (removedSet.has(contactIds[i])) contactIds.splice(i, 1);
-  const people = (
+  const visibleRows = (
     u.role === "admin"
       ? await db
           .select()
@@ -518,23 +549,24 @@ export async function snapshot(u: DbUser): Promise<Snapshot> {
               ...ownedChannelPeerIds,
             ]),
           )
-  )
-    .filter(
-      (p) =>
-        p.id === u.id ||
-        u.role === "admin" ||
-        contactSet.has(p.id) ||
-        groupPeerIds.has(p.id) ||
-        ownedChannelPeerIds.has(p.id),
-    )
-    .map((p) => ({
-      ...publicUser(p),
-      workspaceMember: p.workspace === u.workspace,
-      avatar: visibleAvatar(p, u.id, contactSet),
-    }));
+  ).filter(
+    (p) =>
+      p.id === u.id ||
+      u.role === "admin" ||
+      contactSet.has(p.id) ||
+      groupPeerIds.has(p.id) ||
+      ownedChannelPeerIds.has(p.id),
+  );
+  const peopleWithDevices = await publicUsersWithDevices(visibleRows);
+  const people = visibleRows.map((p, i) => ({
+    ...peopleWithDevices[i],
+    workspaceMember: p.workspace === u.workspace,
+    avatar: visibleAvatar(p, u.id, contactSet),
+  }));
+  const [meWithDevices] = await publicUsersWithDevices([u]);
   return {
     me: {
-      ...publicUser(u),
+      ...meWithDevices,
       email: u.email,
       workspace: u.workspace,
       preferences: u.preferences,

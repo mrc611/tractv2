@@ -67,6 +67,32 @@ export const avatars = pgTable("tract_avatars", {
     .notNull()
     .defaultNow(),
 });
+// Registered secret-chat device identities. Each browser/device profile has
+// its own X25519 keypair (private key never leaves that device); the server
+// stores only the public keys so a sender can encrypt one envelope copy per
+// recipient device. users.publicKey remains as the legacy primary key for
+// older clients.
+export const userDevices = pgTable(
+  "tract_user_devices",
+  {
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    deviceId: text("device_id").notNull(),
+    publicKey: text("public_key").notNull(),
+    name: text("name").notNull().default(""),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    lastSeenAt: timestamp("last_seen_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.userId, t.deviceId] }),
+    index("tract_user_devices_user").on(t.userId),
+  ],
+);
 export const invites = pgTable(
   "tract_invites",
   {

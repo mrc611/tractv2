@@ -96,7 +96,13 @@ import {
   type Message,
   type Call,
 } from "@/lib/types";
-import { publishKey, encrypt, decrypt, localPublicKey } from "@/lib/secret";
+import {
+  publishKey,
+  encryptForDevices,
+  decrypt,
+  localPublicKey,
+  currentDeviceId,
+} from "@/lib/secret";
 import {
   addLocalChat,
   addLocalMessage,
@@ -177,12 +183,22 @@ type InstallPrompt = Event & {
 type SecretRelayItem = {
   id: string;
   from: string;
+  fromDeviceId?: string | null;
+  toDeviceId?: string | null;
   kind: string;
   chatId: string;
   messageId: string | null;
   text: string;
   createdAt: string;
 };
+const secretDevicesOf = (
+  p?: Person | null,
+): { id: string; publicKey: string }[] =>
+  p?.devices?.length
+    ? p.devices.filter((d) => d.publicKey)
+    : p?.publicKey
+      ? [{ id: "primary", publicKey: p.publicKey }]
+      : [];
 type Confirmation = {
   title: string;
   description: string;
@@ -700,21 +716,114 @@ export default function Messenger({
     let alive = true;
     void localPublicKey(data.me.id).then((key) => {
       if (!alive) return;
-      setSecretPrimary(
-        Boolean(key && data.me.publicKey && key === data.me.publicKey),
-      );
+      // Any registered device identity may pull its own relay queue; there
+      // is no longer a single "primary" device gating secret chats.
+      setSecretPrimary(Boolean(key));
     });
     return () => {
       alive = false;
     };
-  }, [ready, data.me.id, data.me.publicKey]);
+  }, [ready, data.me.id]);
+  // Delivers a secret event to every registered device of the peer (one
+  // envelope copy each) and, as sync copies, to this account's other
+  // devices. Plain events (invite/delete/chat-delete) carry no text except
+  // a self-addressed invite, whose text names the peer because on the
+  // receiving own device the envelope's sender is the account itself.
+  const deliverSecret = useCallback(
+    async (args: {
+      peer: Person;
+      kind: "invite" | "message" | "edit" | "delete" | "chat-delete";
+      chatId: string;
+      messageId?: string;
+      plain?: string;
+    }): Promise<boolean> => {
+      const me = dataRef.current.me;
+      await publishKey(me.id, me.publicKey).catch(() => {});
+      const myDeviceId = (await currentDeviceId(me.id)) || undefined;
+      const peerDevices = secretDevicesOf(args.peer);
+      if (!peerDevices.length) return false;
+      const ownDevices = secretDevicesOf(me).filter(
+        (d) => d.id !== myDeviceId,
+      );
+      const peerSends: Promise<unknown>[] = [];
+      const ownSends: Promise<unknown>[] = [];
+      const send = (
+        bucket: Promise<unknown>[],
+        toUser: string,
+        toDeviceId: string,
+        text: string,
+        kind: string = args.kind,
+        withMessageId: boolean = true,
+      ) =>
+        bucket.push(
+          api("secret-send", {
+            toUser,
+            toDeviceId,
+            fromDeviceId: myDeviceId,
+            kind,
+            chatId: args.chatId,
+            ...(withMessageId && args.messageId
+              ? { messageId: args.messageId }
+              : {}),
+            text,
+          }),
+        );
+      if (args.kind === "message" || args.kind === "edit") {
+        if (!args.plain) return false;
+        if (args.kind === "message") {
+          // A device registered after this chat was created never received
+          // the original invite and would drop a bare message copy. Send a
+          // fresh invite to every device first; devices that already know
+          // the chat ignore it. Self copies name the peer in `text`.
+          const inviteSends: Promise<unknown>[] = [];
+          for (const d of peerDevices)
+            send(inviteSends, args.peer.id, d.id, "", "invite", false);
+          for (const d of ownDevices)
+            send(inviteSends, me.id, d.id, args.peer.id, "invite", false);
+          await Promise.allSettled(inviteSends);
+        }
+        for (const copy of await encryptForDevices(
+          me.id,
+          peerDevices,
+          args.chatId,
+          args.plain,
+        ))
+          send(peerSends, args.peer.id, copy.deviceId, copy.text);
+        for (const copy of await encryptForDevices(
+          me.id,
+          ownDevices,
+          args.chatId,
+          args.plain,
+        ))
+          send(ownSends, me.id, copy.deviceId, copy.text);
+      } else {
+        for (const d of peerDevices) send(peerSends, args.peer.id, d.id, "");
+        for (const d of ownDevices)
+          send(
+            ownSends,
+            me.id,
+            d.id,
+            args.kind === "invite" ? args.peer.id : "",
+          );
+      }
+      const settled = await Promise.allSettled([...peerSends, ...ownSends]);
+      const peerResults = settled.slice(0, peerSends.length);
+      void ownSends;
+      return peerResults.some((r) => r.status === "fulfilled");
+    },
+    [],
+  );
   const pullSecret = useCallback(async () => {
     if (!secretPrimary || !ready || passcodeLockedRef.current) return;
     try {
-      const response = await api("secret-fetch");
+      const me = dataRef.current.me;
+      const myDeviceId = await currentDeviceId(me.id);
+      const response = await api(
+        "secret-fetch",
+        myDeviceId ? { deviceId: myDeviceId } : {},
+      );
       const items = ((response as { items?: SecretRelayItem[] }).items || []);
       if (!items.length) return;
-      const me = dataRef.current.me;
       const people = new Map(
         dataRef.current.people.map((person) => [person.id, person]),
       );
@@ -747,11 +856,22 @@ export default function Messenger({
           ack.push(item.id);
           continue;
         }
+        // A sync copy from this account's other device names the actual
+        // peer in `text` (invite); for everything else the peer is the
+        // envelope's sender.
+        const peerId =
+          item.from === me.id ? item.text?.trim() || "" : item.from;
+        const peerPerson =
+          item.from === me.id ? people.get(peerId) : person;
         // Accepting a secret invite is the one path that establishes a new
         // secret contact implicitly: the inviter becomes a contact so the
         // chat's peer stays visible (name, avatar, public key). Any other
         // kind from an unknown sender is used only transiently above.
-        if (!knownIds.has(item.from) && item.kind === "invite") {
+        if (
+          item.from !== me.id &&
+          !knownIds.has(item.from) &&
+          item.kind === "invite"
+        ) {
           arrivedSenders.push(person);
           autoContactIds.add(item.from);
           void api("add-contact", { userId: item.from }).catch(() => {});
@@ -776,24 +896,24 @@ export default function Messenger({
         }
         let chat = known;
         if (!chat) {
-          if (item.kind !== "invite") {
+          if (item.kind !== "invite" || !peerPerson || !peerId) {
             ack.push(item.id);
             continue;
           }
           chat = {
             id: item.chatId,
-            name: person.name,
+            name: peerPerson.name,
             kind: "secret",
-            avatar: person.avatar,
+            avatar: peerPerson.avatar,
             description: "",
-            owner: item.from,
+            owner: peerId,
             timerSeconds: 0,
             pinText: "",
             pinId: null,
             pinned: false,
             muted: false,
-            unread: 1,
-            memberIds: [me.id, item.from],
+            unread: item.from === me.id ? 0 : 1,
+            memberIds: [me.id, peerId],
             createdAt: item.createdAt,
             readAt: item.createdAt,
           };
@@ -809,9 +929,11 @@ export default function Messenger({
           if (!store.messages.some((message) => message.id === item.messageId)) {
             const text = await decrypt(
               me.id,
-              person.publicKey,
+              person.devices?.find((d) => d.id === item.fromDeviceId)
+                ?.publicKey || person.publicKey,
               item.chatId,
               item.text,
+              item.fromDeviceId || undefined,
             ).catch(() => null);
             if (text === null) {
               // The stored key cannot decrypt it, so a retry never succeeds.
@@ -834,15 +956,18 @@ export default function Messenger({
               createdAt: item.createdAt,
               local: true,
             });
-            chat.unread = 1;
+            // A sync copy of my own message from another device is not unread.
+            if (item.from !== me.id) chat.unread = 1;
           }
           ack.push(item.id);
         } else if (item.kind === "edit" && item.messageId) {
           const text = await decrypt(
             me.id,
-            person.publicKey,
+            person.devices?.find((d) => d.id === item.fromDeviceId)?.publicKey ||
+              person.publicKey,
             item.chatId,
             item.text,
+            item.fromDeviceId || undefined,
           ).catch(() => null);
           if (text === null) {
             ack.push(item.id);
@@ -1058,9 +1183,14 @@ export default function Messenger({
     let active = true;
     publishKey(data.me.id, data.me.publicKey)
       .then((k) => {
+        // Only fill an empty legacy slot locally; a new device must not
+        // overwrite the account's primary key in local state (the server
+        // keeps the first-registered key there for older clients).
         if (active)
           setData((d) =>
-            d.me.publicKey === k ? d : { ...d, me: { ...d.me, publicKey: k } },
+            d.me.publicKey
+              ? d
+              : { ...d, me: { ...d.me, publicKey: k } },
           );
       })
       .catch(() => {});
@@ -1993,14 +2123,14 @@ export default function Messenger({
       if (!connected && a)
         throw new Error("Для отправки файла нужно подключение к сети");
       if (chat.kind === "secret") {
-        if (!peer?.publicKey)
+        if (!peer || !secretDevicesOf(peer).length)
           throw new Error(
             "Подождите, пока собеседник войдёт в Tract: нужен ключ его устройства.",
           );
         await publishKey(data.me.id, data.me.publicKey);
         const plain = voice ? "" : original;
         if (!plain) throw new Error("Введите сообщение");
-        // Lazy secret invite: the peer's device learns about the chat (and
+        // Lazy secret invite: the peer's devices learn about the chat (and
         // both sides gain the contact) only with the first message, exactly
         // like a regular draft. Backing out earlier leaves nothing behind.
         const firstSecretMessage = !readSecretStore(data.me.id).messages.some(
@@ -2008,13 +2138,13 @@ export default function Messenger({
         );
         if (firstSecretMessage) {
           void api("add-contact", { userId: peer.id }).catch(() => {});
-          const invited = await api("secret-send", {
-            toUser: peer.id,
+          // deliverSecret fans the invite out to every device of the peer
+          // and syncs it to this account's other devices.
+          const invited = await deliverSecret({
+            peer,
             kind: "invite",
             chatId: chat.id,
-          })
-            .then(() => true)
-            .catch(() => false);
+          }).catch(() => false);
           if (!invited)
             throw new Error(
               "Не удалось отправить приглашение в секретный чат",
@@ -2030,12 +2160,6 @@ export default function Messenger({
           }
         }
         if (oldLink?.kind === "edit") {
-          const cipher = await encrypt(
-            data.me.id,
-            peer.publicKey,
-            chat.id,
-            plain,
-          );
           updateLocalMessage(data.me.id, oldLink.m.id, {
             text: plain,
             edited: true,
@@ -2045,24 +2169,19 @@ export default function Messenger({
           setDraft("");
           draftBeforeEditRef.current = null;
           setSending(false);
-          await api("secret-send", {
-            toUser: peer.id,
+          const delivered = await deliverSecret({
+            peer,
             kind: "edit",
             chatId: chat.id,
             messageId: oldLink.m.id,
-            text: cipher,
-          }).catch(() => notify("Изменение не доставлено"));
+            plain,
+          }).catch(() => false);
+          if (!delivered) notify("Изменение не доставлено");
           notify("Сообщение изменено");
           return true;
         }
         const secretId = crypto.randomUUID(),
-          secretAt = new Date().toISOString(),
-          cipher = await encrypt(
-            data.me.id,
-            peer.publicKey,
-            chat.id,
-            plain,
-          );
+          secretAt = new Date().toISOString();
         addLocalMessage(data.me.id, {
           id: secretId,
           chatId: chat.id,
@@ -2085,13 +2204,15 @@ export default function Messenger({
         setAttachment(null);
         setChatSearch(null);
         scrollDown();
-        await api("secret-send", {
-          toUser: peer.id,
+        const delivered = await deliverSecret({
+          peer,
           kind: "message",
           chatId: chat.id,
           messageId: secretId,
-          text: cipher,
-        }).catch(() => notify("Сообщение не доставлено — попробуйте ещё раз"));
+          plain,
+        }).catch(() => false);
+        if (!delivered)
+          notify("Сообщение не доставлено — попробуйте ещё раз");
         return true;
       }
       let effectiveChatId = chat.id;
@@ -2420,8 +2541,8 @@ export default function Messenger({
         removeLocalMessage(data.me.id, m.id);
         setData((current) => mergeSecret(current));
         if (peer)
-          void api("secret-send", {
-            toUser: peer.id,
+          void deliverSecret({
+            peer,
             kind: "delete",
             chatId: m.chatId,
             messageId: m.id,
@@ -2559,9 +2680,10 @@ export default function Messenger({
             return;
           }
           const peerId = chat.memberIds.find((id) => id !== data.me.id);
-          if (peerId)
-            void api("secret-send", {
-              toUser: peerId,
+          const peerPerson = peerId ? persons.get(peerId) : undefined;
+          if (peerId && peerPerson)
+            void deliverSecret({
+              peer: peerPerson,
               kind: "chat-delete",
               chatId: chat.id,
             }).catch(() => {});

@@ -282,11 +282,11 @@ export function AuthScreen({
         <form className="auth-form" onSubmit={submit}>
           {registration && (
             <label className="auth-field">
-              Ваше имя
+              Отображаемое имя
               <input
                 name="name"
-                autoComplete="name"
-                placeholder="Имя и фамилия"
+                autoComplete="nickname"
+                placeholder="Например, Алекс"
                 required
                 minLength={2}
                 maxLength={60}
