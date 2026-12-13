@@ -261,17 +261,31 @@ export function TGTabBar<Id extends string>({
     const current = drag.current;
     if (!current || current.pointerId !== event.pointerId) return;
     drag.current = null;
-    indicator.current?.style.removeProperty("--tab-drag-progress");
     event.currentTarget.classList.remove("dragging");
     if (event.currentTarget.hasPointerCapture(event.pointerId)) {
       event.currentTarget.releasePointerCapture(event.pointerId);
     }
     if (current.active) {
       const next = tabs[current.lastIndex]?.id;
-      if (next && next !== activeTab) onChange(next);
+      if (next && next !== activeTab) {
+        // Hold the lens on the chosen tab until React commits `activeTab`.
+        // Dropping the drag value now would restore the old `--tab-index`,
+        // start the lens back toward the previous tab, and only then retarget
+        // when the screen renders — the backward jerk at the end of a swipe.
+        indicator.current?.style.setProperty(
+          "--tab-drag-progress",
+          String(current.lastIndex),
+        );
+        onChange(next);
+        return;
+      }
     }
+    indicator.current?.style.removeProperty("--tab-drag-progress");
   };
   useLayoutEffect(() => {
+    // React has rendered the destination `--tab-index`; the held drag value
+    // can go away without changing the lens position.
+    indicator.current?.style.removeProperty("--tab-drag-progress");
     const next = tap.current;
     tap.current = null;
     const element = indicator.current;
