@@ -28,13 +28,6 @@ import type { Message, Person } from "@/lib/types";
 import { formatViews, time } from "@/lib/types";
 import { getReaction, MORE_REACTIONS, QUICK_REACTIONS, type Reaction } from "@/lib/reactions";
 import { ReactionEmoji } from "./ReactionEmoji";
-import { AnimatedEmoji } from "./AnimatedEmoji";
-import {
-  InlineAnimatedEmojiText,
-  singleAnimatedEmoji,
-  useAnimatedEmojiMap,
-} from "./AnimatedText";
-import { animatedSrc } from "@/lib/animated-emoji";
 import { Avatar, formatDuration } from "./ui";
 import { decrypt } from "@/lib/secret";
 import { stripRichText } from "@/lib/rich-text";
@@ -43,8 +36,6 @@ import { RichBlocks } from "./RichBlocks";
 import { haptic } from "@/lib/haptics";
 import { trackTouchHold } from "@/lib/hold";
 import { TG_SPRING, useTGActionSwipe } from "./tg-ios-kit";
-// The longest one-shot WebP is 2.9s; then use the still in the thread.
-const REACTION_PLAY_MS = 3200;
 const heights = Array.from({ length: 54 }, (_, i) =>
   Math.round(
     4 +
@@ -174,6 +165,7 @@ export type MessageActions = {
 export default function ChatMessage({
   message: m,
   person,
+  people,
   meId,
   group,
   peerKey,
@@ -194,6 +186,8 @@ export default function ChatMessage({
 }: {
   message: Message;
   person?: Person;
+  // All people known to the chat, used for the small avatars on reactions.
+  people: Map<string, Person>;
   meId: string;
   group: boolean;
   peerKey: string | null;
@@ -223,7 +217,6 @@ export default function ChatMessage({
     } | null>(null),
     [menu, setMenu] = useState<"pointer" | "keyboard" | null>(null),
     [more, setMore] = useState(false),
-    [playingReaction, setPlayingReaction] = useState<string | null>(null),
     [decoded, setDecoded] = useState<{
       id: string;
       text: string;
@@ -231,7 +224,6 @@ export default function ChatMessage({
     } | null>(null);
   const menuRef = useRef<HTMLDialogElement>(null),
     press = useRef<ReturnType<typeof trackTouchHold> | null>(null),
-    reactionTimer = useRef<number | undefined>(undefined),
     menuPress = useRef<"content" | "backdrop" | null>(null);
   const moreId = useId();
   const canOpenMenu = !selecting && !callActive;
@@ -287,17 +279,6 @@ export default function ChatMessage({
   // and the menu preview show the plain-text form.
   const plainText =
     richText && !m.encrypted ? stripRichText(text) : text;
-  // Animated emoji catalog for inline/single-emoji rendering of plain
-  // texts; articles (richJson) keep their block rendering untouched.
-  const animatedMap = useAnimatedEmojiMap(
-    m.type === "text" &&
-      !m.richJson &&
-      /\p{Extended_Pictographic}/u.test(text),
-  );
-  const singleEmoji =
-    m.type === "text" && !m.richJson
-      ? singleAnimatedEmoji(plainText, animatedMap)
-      : null;
   const canSwipeReply = canOpenMenu && !menu && !m.pending;
   const swipe = useTGActionSwipe({
     enabled: canSwipeReply,
@@ -325,9 +306,6 @@ export default function ChatMessage({
   useEffect(() => () => {
     press.current?.cancel();
   }, [canOpenMenu]);
-  useEffect(() => () => {
-    window.clearTimeout(reactionTimer.current);
-  }, []);
   const closeMenu = () => {
     // Close synchronously so Reply/Edit can focus the composer right away.
     menuRef.current?.close();
@@ -339,13 +317,6 @@ export default function ChatMessage({
   };
   const toggleReaction = (emoji: string) => {
     if (m.pending) return;
-    window.clearTimeout(reactionTimer.current);
-    if (getReaction(emoji) && !m.reactions[emoji]?.includes(meId)) {
-      setPlayingReaction(emoji);
-      reactionTimer.current = window.setTimeout(() => setPlayingReaction(null), REACTION_PLAY_MS);
-    } else {
-      setPlayingReaction(null);
-    }
     actions.react(m, emoji);
   };
   const reactionButton = (item: Reaction) => (
@@ -358,7 +329,7 @@ export default function ChatMessage({
       disabled={m.pending}
       onClick={() => select(() => toggleReaction(item.emoji))}
     >
-      <ReactionEmoji emoji={item.emoji} reaction={item} size={30} play />
+      <ReactionEmoji emoji={item.emoji} reaction={item} size={30} />
     </button>
   );
   const rx = Object.entries(m.reactions).filter(([, ids]) => ids.length);
@@ -482,7 +453,7 @@ export default function ChatMessage({
                   : reply.type === "photo"
                     ? "Фотография"
                     : reply.type === "sticker"
-                      ? "Стикер"
+                      ? "Вложение"
                       : (richText ? stripRichText(reply.text) : reply.text) ||
                       reply.fileName ||
                       "Вложение"}
@@ -526,9 +497,9 @@ export default function ChatMessage({
             />
           </button>
         )}
-        {m.type === "sticker" && m.media && (
-          <div className="sticker-message">
-            <AnimatedEmoji src={m.media} size={160} fallback="🎨" />
+        {m.type === "sticker" && (
+          <div className="message-text sticker-unavailable">
+            Стикер недоступен
           </div>
         )}
         {m.type === "voice" ? (
@@ -549,27 +520,16 @@ export default function ChatMessage({
             <Download size={16} />
           </a>
         ) : null}
-        {m.type !== "voice" && text && singleEmoji ? (
-          <div className="single-animated-emoji">
-            <AnimatedEmoji
-              src={animatedSrc(singleEmoji)}
-              size={64}
-              fallback={singleEmoji.emoji}
-            />
+        {m.type !== "voice" && text && (
+          <div className="message-text">
+            {richText && !m.encrypted && channelPost && m.richJson ? (
+              <RichBlocks json={m.richJson} fallbackText={text} />
+            ) : richText && !m.encrypted ? (
+              <RichText text={text} />
+            ) : (
+              text
+            )}
           </div>
-        ) : (
-          m.type !== "voice" &&
-          text && (
-            <div className="message-text">
-              {richText && !m.encrypted && channelPost && m.richJson ? (
-                <RichBlocks json={m.richJson} fallbackText={text} />
-              ) : (
-                <InlineAnimatedEmojiText map={animatedMap}>
-                  {richText && !m.encrypted ? <RichText text={text} /> : text}
-                </InlineAnimatedEmojiText>
-              )}
-            </div>
-          )
         )}
         <div
           className={`message-meta ${rx.length ? "has-reactions" : ""} ${channelPost ? "channel-meta" : ""}`}
@@ -579,6 +539,10 @@ export default function ChatMessage({
               {rx.map(([emoji, ids]) => {
                 const item = getReaction(emoji);
                 const reacted = ids.includes(meId);
+                const reactors = ids
+                  .map((id) => people.get(id))
+                  .filter((p): p is Person => Boolean(p))
+                  .slice(0, 3);
                 return (
                   <button
                     key={emoji}
@@ -588,7 +552,20 @@ export default function ChatMessage({
                     disabled={m.pending}
                     onClick={() => toggleReaction(emoji)}
                   >
-                    <ReactionEmoji emoji={emoji} reaction={item} size={20} play={playingReaction === emoji} />
+                    <ReactionEmoji emoji={emoji} reaction={item} size={20} />
+                    {reactors.length > 0 && (
+                      <span className="reaction-avatars" aria-hidden="true">
+                        {reactors.map((p) => (
+                          <Avatar
+                            key={p.id}
+                            src={p.avatar}
+                            name={p.name}
+                            size={16}
+                            className="reaction-avatar"
+                          />
+                        ))}
+                      </span>
+                    )}
                     {ids.length}
                     {reacted && <Check className="reaction-tick" size={11} aria-hidden="true" />}
                   </button>
@@ -691,6 +668,8 @@ export default function ChatMessage({
                     <p>Голосовое сообщение · {formatDuration(m.duration)}</p>
                   ) : m.type === "file" ? (
                     <p>{m.fileName || "Файл"}</p>
+                  ) : m.type === "sticker" ? (
+                    <p>Стикер недоступен</p>
                   ) : (
                     <p>
                       {plainText.length > 280

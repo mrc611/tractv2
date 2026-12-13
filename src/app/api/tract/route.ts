@@ -1347,7 +1347,7 @@ async function handlePost(
                 : 6000,
             0,
           );
-      if (!["text", "photo", "file", "voice", "sticker"].includes(type))
+      if (!["text", "photo", "file", "voice"].includes(type))
         fail("Неверный формат сообщения");
       if (type !== "text") await limit("media-send:" + uid, 30);
       if (type === "text" && !text) fail("Введите сообщение");
@@ -1357,12 +1357,7 @@ async function handlePost(
           !ENVELOPE_RE.test(text))
       )
         fail("Секретные сообщения должны быть зашифрованы на устройстве");
-      const media =
-        type === "text"
-          ? null
-          : type === "sticker"
-            ? stickerMedia(b.sticker ?? b.media)
-            : mediaData(b.media);
+      const media = type === "text" ? null : mediaData(b.media);
       if (type === "photo" && !media?.startsWith("data:image/"))
         fail("Выберите изображение");
       if (type === "voice" && !media?.startsWith("data:audio/"))

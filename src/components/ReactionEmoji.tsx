@@ -14,8 +14,6 @@ export function ReactionEmoji({
   emoji: string;
   reaction?: Reaction;
   size: number;
-  // Kept for API compatibility: animations now always loop when visible.
-  play?: boolean;
 }) {
   return (
     <span

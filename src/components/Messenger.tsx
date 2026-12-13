@@ -161,14 +161,7 @@ import {
   removePasscode,
   getAutoLock,
 } from "@/lib/passcode";
-import { AnimatedEmoji } from "./AnimatedEmoji";
-import { AnimatedEmojiPicker } from "./AnimatedEmojiPicker";
-import {
-  animatedSrc,
-  emojiToken,
-  loadAnimatedManifest,
-  type AnimatedEmojiItem,
-} from "@/lib/animated-emoji";
+
 
 type Attachment = {
   type: "photo" | "file" | "voice";
@@ -297,12 +290,6 @@ export default function Messenger({
     [search, setSearch] = useState(""),
     [chatSearch, setChatSearch] = useState<string | null>(null),
     [menu, setMenu] = useState(false),
-    [emojiOpen, setEmojiOpen] = useState(false),
-    // Parsed Telegram animated emoji catalog (60 fps .tgs), loaded lazily
-    // for the post-editor emoji row; keyed by upstream emoji_code token.
-    [animatedByToken, setAnimatedByToken] = useState<
-      Map<string, AnimatedEmojiItem>
-    >(new Map()),
     [toast, setToast] = useState(""),
     [draft, setDraft] = useState(""),
     // Which chat the current draft text belongs to. The save effect only
@@ -935,7 +922,6 @@ export default function Messenger({
       }
       if (event.key === "Escape") {
         setMenu(false);
-        setEmojiOpen(false);
         setChatSearch(null);
         closePostEditor();
       }
@@ -1231,7 +1217,6 @@ export default function Messenger({
     setAuthorSignatureMode("none");
     setPostEditorOpen(false);
     setMenu(false);
-    setEmojiOpen(false);
     setShowEarlier(false);
     setChatSearch(null);
     setShowDown(false);
@@ -1985,7 +1970,6 @@ export default function Messenger({
       !(link?.kind === "edit" && link.m.media)
     )
       return false;
-    setEmojiOpen(false);
     setSending(true);
     let id = "",
       optimistic = false,
@@ -2379,107 +2363,6 @@ export default function Messenger({
       notify((e as Error).message);
     }
   }
-  // Lazily load the parsed animated-emoji catalog for the post editor.
-  useEffect(() => {
-    if (!postEditorOpen || animatedByToken.size) return;
-    let cancelled = false;
-    loadAnimatedManifest()
-      .then((manifest) => {
-        if (cancelled) return;
-        const map = new Map<string, AnimatedEmojiItem>();
-        for (const item of manifest.items)
-          if (item.type === "animated" && item.variant === 1 && item.code)
-            map.set(item.code, item);
-        setAnimatedByToken(map);
-      })
-      .catch(() => {
-        /* The post-editor row falls back to plain unicode emoji. */
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [postEditorOpen, animatedByToken.size]);
-  // Sticker messages carry only the parsed asset path ("/stickers/…" or
-  // "/animated-emoji/…"); the server validates it against the catalog and
-  // clients render it looped at its native 60 fps.
-  const sendSticker = async (file: string) => {
-    if (!chat) return;
-    setEmojiOpen(false);
-    if (chat.kind === "secret") {
-      notify("Стикеры недоступны в секретных чатах");
-      return;
-    }
-    if (isDraftChatId(chat.id)) {
-      notify("Сначала напишите собеседнику сообщение");
-      return;
-    }
-    if (chat.kind === "channel" && chat.owner !== data.me.id) {
-      notify("Публиковать может только создатель канала");
-      return;
-    }
-    const id = crypto.randomUUID(),
-      createdAt = new Date().toISOString();
-    const payload = {
-        id,
-        chatId: chat.id,
-        text: "",
-        type: "sticker",
-        sticker: file,
-        media: null,
-        fileName: null,
-        duration: 0,
-        replyTo: null,
-        createdAt,
-      },
-      m: Message = {
-        id,
-        chatId: chat.id,
-        senderId: data.me.id,
-        text: "",
-        type: "sticker",
-        media: "/" + file,
-        fileName: null,
-        duration: 0,
-        replyTo: null,
-        encrypted: false,
-        edited: false,
-        views: chat.kind === "channel" ? 1 : undefined,
-        viewed: chat.kind === "channel" ? true : undefined,
-        authorSignature: null,
-        richJson: null,
-        reactions: {},
-        createdAt,
-        pending: true,
-      };
-    pending.current++;
-    setData((d) => ({ ...d, messages: [...d.messages, m] }));
-    scrollDown();
-    try {
-      if (!navigator.onLine || !connected) {
-        safeStore(
-          "tract-outbox:" + data.me.id,
-          JSON.stringify([...readQueue(data.me.id), payload]),
-        );
-        notify("Стикер будет отправлен при подключении");
-        return;
-      }
-      await api("send", payload);
-      setData((d) => ({
-        ...d,
-        messages: d.messages.map((x) => (x.id === id ? { ...x, pending: false } : x)),
-      }));
-    } catch (e) {
-      setData((d) => ({
-        ...d,
-        messages: d.messages.filter((x) => x.id !== id),
-      }));
-      notify((e as Error).message);
-    } finally {
-      pending.current--;
-      if (connected && !pending.current)
-        void sync().catch(() => setConnected(false));
-    }
-  };
   const ask = (c: Confirmation) => {
     setConfirmError("");
     setConfirm(c);
@@ -3159,6 +3042,7 @@ export default function Messenger({
                                   }
                                 : undefined)
                             }
+                            people={persons}
                             meId={data.me.id}
                             group={chat.kind === "group"}
                             channelPost={chat.kind === "channel"}
@@ -3532,37 +3416,6 @@ export default function Messenger({
                         }}
                       />
                       )}
-                      <div className="emoji-wrap">
-                        <IconButton
-                          icon={Smile}
-                          label="Эмодзи"
-                          onClick={() => setEmojiOpen(!emojiOpen)}
-                          size={20}
-                        />
-                        {emojiOpen && (
-                          <>
-                            <button
-                              className="click-away"
-                              aria-label="Закрыть эмодзи"
-                              onClick={() => setEmojiOpen(false)}
-                            />
-                            <div className="emoji-picker">
-                              <AnimatedEmojiPicker
-                             onInsert={(e) => {
-                               setDraft((v) => v + e);
-                               setEmojiOpen(false);
-                               requestAnimationFrame(() => {
-                                 if (composerRichRef.current)
-                                   composerRichRef.current.focusEnd();
-                                 else inputRef.current?.focus();
-                               });
-                             }}
-                             onSendSticker={(file) => void sendSticker(file)}
-                             />
-                            </div>
-                          </>
-                        )}
-                      </div>
                       {chat.kind === "channel" && chat.owner === data.me.id && (
                           <button
                             type="button"
@@ -3949,18 +3802,7 @@ export default function Messenger({
                         : postEditorRichRef.current?.insertText(e)
                     }
                   >
-                    {(() => {
-                      const item = animatedByToken.get(emojiToken(e));
-                      return item ? (
-                        <AnimatedEmoji
-                          src={animatedSrc(item)}
-                          size={30}
-                          fallback={e}
-                        />
-                      ) : (
-                        e
-                      );
-                    })()}
+                    {e}
                   </button>
                 ))}
               </div>

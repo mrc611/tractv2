@@ -1142,6 +1142,22 @@ html[data-tract-theme="light"] .photo-content.photo-missing::after {
   border-color: var(--accent);
   color: var(--accent);
 }
+.reaction-avatars {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+}
+.reaction-avatars .reaction-avatar {
+  border-radius: 50%;
+  overflow: hidden;
+  box-shadow: 0 0 0 1.5px var(--rail);
+}
+.reaction-avatars .reaction-avatar + .reaction-avatar {
+  margin-inline-start: -5px;
+}
+.reactions button[aria-pressed="true"] .reaction-avatar {
+  box-shadow: 0 0 0 1.5px var(--accent-wash);
+}
 .reaction-emoji {
   flex: none;
   display: inline-grid;
@@ -1798,26 +1814,9 @@ html[data-tract-theme="light"] .photo-content.photo-missing::after {
   font-size: 10.5px;
   text-align: center;
 }
-.tg-thread-content .message-row > .bubble.sticker {
-  padding: 2px;
-  background: transparent;
-  box-shadow: none;
-}
-.bubble.sticker .tg-bubble-tail {
-  display: none;
-}
-.sticker-message {
-  display: grid;
-  place-items: center;
-}
-.inline-animated-emoji {
-  margin: 0 1px;
-  vertical-align: -0.35em;
-}
-.single-animated-emoji {
-  display: flex;
-  justify-content: center;
-  padding: 4px 2px 2px;
+.sticker-unavailable {
+  color: var(--muted);
+  font-style: italic;
 }
 .icon-spacer {
   width: 15px;

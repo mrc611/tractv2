@@ -134,7 +134,7 @@ export function preview(m?: Message, rich = false) {
       : m.type === "voice"
         ? "Голосовое сообщение"
         : m.type === "sticker"
-          ? "Стикер"
+          ? "Вложение"
         : m.type === "file"
           ? m.fileName || "Документ"
           : (rich ? stripRichText(m.text) : m.text) || "Фотография";
