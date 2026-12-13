@@ -125,20 +125,22 @@ services:
     security_opt:
       - no-new-privileges:true
 
-  # Telegram bot: hands out one-time registration links. It runs on the
-  # internal network only and asks app for a link with a shared secret.
-  # Off by default: start it with `docker compose --profile bot up -d
-  # telegram-bot` on a host that can reach api.telegram.org.
+  # Telegram bot: hands out one-time registration links to anyone who writes.
+  # It runs on the internal network only and asks app for a link with a shared
+  # secret. It starts with the stack and restarts on failure.
+  #
+  # extra_hosts is required here: the local resolver answers api.telegram.org
+  # with an address that times out, so we pin a working one by hand.
   telegram-bot:
-    profiles: ["bot"]
     image: node:22-alpine
     restart: unless-stopped
     depends_on:
       app:
         condition: service_healthy
+    extra_hosts:
+      - "api.telegram.org:149.154.167.220"
     environment:
       TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
-      TELEGRAM_BOT_ADMINS: ${TELEGRAM_BOT_ADMINS:-}
       TELEGRAM_BOT_SECRET: ${TELEGRAM_BOT_SECRET:-}
       TRACT_BOT_API: http://app:3000
       TRACT_BASE_PATH: ${TRACT_BASE_PATH:-}

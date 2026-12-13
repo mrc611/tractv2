@@ -1,23 +1,21 @@
 #!/usr/bin/env node
 // Telegram bot for Tract. It hands out one-time registration links.
 //
+// The bot is open: anyone who writes to it gets a link. One link opens one
+// account, so the bot works as a simple invite gate.
+//
 // The bot does not touch the database. It asks the app for a link through
-// /api/bot/invite and proves itself with TELEGRAM_BOT_SECRET. Only Telegram
-// accounts listed in TELEGRAM_BOT_ADMINS may get links: an invite creates a
-// real account, so an open bot would be an open registration.
+// /api/bot/invite and proves itself with TELEGRAM_BOT_SECRET.
 //
 // Long polling only: no public port, no webhook, no TLS certificate.
+//
+// The network may give a wrong address for api.telegram.org. The compose file
+// pins the working address in extra_hosts for that case.
 
 const token = (process.env.TELEGRAM_BOT_TOKEN || "").trim();
 const secret = (process.env.TELEGRAM_BOT_SECRET || "").trim();
 const api = (process.env.TRACT_BOT_API || "http://app:3000").replace(/\/+$/, "");
 const basePath = (process.env.TRACT_BASE_PATH || "").replace(/\/+$/, "");
-const admins = new Set(
-  (process.env.TELEGRAM_BOT_ADMINS || "")
-    .split(/[\s,]+/)
-    .map((id) => id.trim())
-    .filter(Boolean),
-);
 
 if (!token) {
   console.error("telegram-bot: TELEGRAM_BOT_TOKEN is not set");
@@ -27,30 +25,23 @@ if (!secret) {
   console.error("telegram-bot: TELEGRAM_BOT_SECRET is not set");
   process.exit(1);
 }
-if (!admins.size)
-  console.warn("telegram-bot: TELEGRAM_BOT_ADMINS is empty, every request will be refused");
 
 const HELP = [
   "Бот выдаёт одноразовые ссылки для регистрации в Tract.",
   "",
-  "/invite — новая ссылка (одна регистрация)",
-  "/help — эта подсказка",
-  "",
+  "Напишите что угодно или /invite — и получите ссылку.",
   "Ссылка работает один раз и истекает через 24 часа.",
 ].join("\n");
 
-// A simple guard against accidental floods: 10 links per hour per chat.
+// A simple guard against floods: 5 links per hour per chat.
 const issued = new Map();
-
-function allowed(chatId) {
-  return admins.has(String(chatId));
-}
+const PER_HOUR = 5;
 
 function tooMany(chatId) {
   const now = Date.now();
   const list = (issued.get(String(chatId)) || []).filter((t) => now - t < 3600000);
   issued.set(String(chatId), list);
-  return list.length >= 10;
+  return list.length >= PER_HOUR;
 }
 
 async function tg(method, payload) {
@@ -79,25 +70,14 @@ async function newInvite() {
 
 async function handle(message) {
   const chatId = message.chat?.id;
-  const fromId = message.from?.id;
   if (!chatId) return;
+  // Ignore bots and service messages without text.
+  if (message.from?.is_bot) return;
+
   const text = (message.text || "").trim().toLowerCase();
   const command = text.split(/\s/)[0].replace(/@.*$/, "");
 
-  if (!allowed(fromId)) {
-    // Show the numeric id so the owner can add it to TELEGRAM_BOT_ADMINS.
-    await tg("sendMessage", {
-      chat_id: chatId,
-      text: `Доступ закрыт.\nВаш Telegram ID: ${fromId}\nПередайте его владельцу Tract.`,
-    });
-    return;
-  }
-
-  if (command === "/start" || command === "/help") {
-    await tg("sendMessage", { chat_id: chatId, text: HELP });
-    return;
-  }
-  if (command !== "/invite" && command !== "/new") {
+  if (command === "/help") {
     await tg("sendMessage", { chat_id: chatId, text: HELP });
     return;
   }
@@ -111,6 +91,7 @@ async function handle(message) {
 
   try {
     const invite = await newInvite();
+    if (!issued.has(String(chatId))) issued.set(String(chatId), []);
     issued.get(String(chatId)).push(Date.now());
     const until = new Date(invite.expiresAt).toLocaleString("ru-RU", {
       timeZone: "Europe/Moscow",
