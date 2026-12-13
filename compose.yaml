@@ -129,8 +129,9 @@ services:
   # It runs on the internal network only and asks app for a link with a shared
   # secret. It starts with the stack and restarts on failure.
   #
-  # extra_hosts is required here: the local resolver answers api.telegram.org
-  # with an address that times out, so we pin a working one by hand.
+  # Telegram is blocked from this network, so api.telegram.org is pinned to
+  # the Xray tunnel that listens on the LXC address and forwards to Telegram
+  # over VLESS. Without the tunnel the bot cannot reach the Bot API at all.
   telegram-bot:
     image: node:22-alpine
     restart: unless-stopped
@@ -138,7 +139,7 @@ services:
       app:
         condition: service_healthy
     extra_hosts:
-      - "api.telegram.org:149.154.167.220"
+      - "api.telegram.org:192.168.0.50"
     environment:
       TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
       TELEGRAM_BOT_SECRET: ${TELEGRAM_BOT_SECRET:-}
