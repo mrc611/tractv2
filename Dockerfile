@@ -31,7 +31,12 @@ ENV NODE_ENV=production \
     PORT=3000 \
     APP_VERSION=$APP_VERSION
 WORKDIR /app
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates ffmpeg \
+# The build host has no global IPv6 route, but deb.debian.org publishes AAAA
+# records. Without this, apt tries IPv6 first for every package and stalls
+# until the connect times out, turning this layer into a 15-minute download.
+RUN printf 'Acquire::ForceIPv4 "true";\nAcquire::Retries "3";\n' > /etc/apt/apt.conf.d/99tract \
+ && apt-get update && apt-get install -y --no-install-recommends ca-certificates ffmpeg \
+ && rm -f /etc/apt/apt.conf.d/99tract \
  && rm -rf /var/lib/apt/lists/* \
  && groupadd --system --gid 1001 tract \
  && useradd --system --uid 1001 --gid tract --create-home tract

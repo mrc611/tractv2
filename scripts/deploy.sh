@@ -24,7 +24,9 @@ docker compose ps
 # Keep the build cache: it holds the apt (ffmpeg), npm and Next layers. Wiping
 # it after every deploy makes the next one download ffmpeg and all npm packages
 # again, which is where most of the deploy time goes. Cap the cache instead, so
-# old builds are evicted but the layers shared by every deploy stay.
+# old builds are evicted but the layers shared by every deploy stay. The cap is
+# 12 GB because the shared layers alone sit close to 8 GB; at the old limit a
+# deploy could evict the ffmpeg layer and pay for a full apt rebuild.
 docker image prune -f >/dev/null
-docker buildx prune -f --max-used-space 8GB >/dev/null
+docker buildx prune -f --max-used-space 12GB >/dev/null
 docker system df
