@@ -298,6 +298,8 @@ export function Toggle({
 }) {
   return (
     <button
+      // Inside a form a plain button submits it; a switch must never do that.
+      type="button"
       className={"toggle " + (on ? "on" : "")}
       role="switch"
       aria-checked={on}

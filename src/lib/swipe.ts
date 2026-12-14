@@ -195,15 +195,39 @@ export function bindHorizontalSwipe(
     settleFrame = requestAnimationFrame(tick);
   };
   const reset = () => {
+    // Where the lens actually is, read once before the writes below drop the
+    // inline transform. Without this the lens snapped to the resting index on
+    // the same frame, which read as a sideways jerk.
+    const lens = indicator?.element;
+    let lensOffset = 0;
+    let lensWidth = 0;
+    if (lens && translated) {
+      const transform = getComputedStyle(lens).transform;
+      if (transform && transform !== "none") {
+        lensOffset = new DOMMatrixReadOnly(transform).m41;
+      }
+      lensWidth = lens.offsetWidth;
+    }
     cancelSettling();
     cancelAnimationFrame(settleFrame);
     settleFrame = 0;
+    cancelAnimationFrame(frame);
+    frame = 0;
     if (translated) {
       element.style.transform = "";
-      if (indicator) {
-        indicator.element.style.transform = "";
-        // Restore the resting CSS transition after JS drove it per frame.
-        indicator.element.style.transition = "";
+      if (lens) {
+        lens.style.removeProperty("transform");
+        if (lensWidth && !committed) {
+          // The CSS transition that used to bring the lens home is gone (it
+          // restarted on every frame the finger wrote); run the return on the
+          // compositor instead, in the same frame the inline value is dropped.
+          const target = indicator!.index * lensWidth;
+          if (swipeMotionEnabled(lens) && Math.abs(lensOffset - target) > 0.5) {
+            const home = animateX(lens, lensOffset, target, 200);
+            home.onfinish = () => home.cancel();
+          }
+        }
+        lens.style.transition = "";
       }
       // React commits the destination's `.tg-tab.active` on a real switch; only
       // the return-to-origin path has to restore the tab the gesture started on.

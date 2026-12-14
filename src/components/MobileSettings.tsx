@@ -282,7 +282,11 @@ export function MobileSettings({
     );
     return () => window.clearTimeout(timer);
   }, []);
+  // Mirrors the account into the edit fields. Skipped while the edit screen is
+  // open: the snapshot refresh replaces `preferences` with a new object, and
+  // that used to overwrite what the user was typing.
   useEffect(() => {
+    if (screen === "edit") return;
     const timer = window.setTimeout(() => {
       setName(data.me.name);
       setBio(data.me.bio);
@@ -293,7 +297,20 @@ export function MobileSettings({
       setAvatarVisibility(readAvatarVisibility(data.me.preferences));
     }, 0);
     return () => window.clearTimeout(timer);
-  }, [data.me.name, data.me.bio, data.me.email, data.me.handle, data.me.discoverable, data.me.preferences]);
+  }, [screen, data.me.name, data.me.bio, data.me.email, data.me.handle, data.me.discoverable, data.me.preferences]);
+  // Opens the form with a fresh copy of the account, so a cancelled edit does
+  // not leave old text behind.
+  const openEdit = useCallback(() => {
+    setName(data.me.name);
+    setBio(data.me.bio);
+    setEmail(data.me.email || "");
+    setHandle(data.me.handle || "");
+    setDiscoverable(data.me.discoverable !== false);
+    setShowOnlineStatus(data.me.preferences?.onlineStatus !== false);
+    setAvatarVisibility(readAvatarVisibility(data.me.preferences));
+    setError("");
+    setScreen("edit");
+  }, [data.me]);
   useEffect(() => {
     if (!active || !full) return;
     document.documentElement.classList.add("tg-viewing-avatar");
@@ -638,7 +655,10 @@ export function MobileSettings({
     color: string,
     extra?: string,
   ) => (
-    <button className="tg-row" onClick={() => setScreen(id)}>
+    <button
+      className="tg-row"
+      onClick={() => (id === "edit" ? openEdit() : setScreen(id))}
+    >
       <span className={"tg-icon " + color}>
         <Icon size={17} />
       </span>
@@ -696,10 +716,8 @@ export function MobileSettings({
             avatar={<Avatar src={data.me.avatar} name={data.me.name} size={104} />}
             expanded={expanded}
             onExpand={expandProfile}
-            onPhoto={() =>
-              data.me.avatar ? setFull(true) : setScreen("edit")
-            }
-            onEdit={() => setScreen("edit")}
+            onPhoto={() => (data.me.avatar ? setFull(true) : openEdit())}
+            onEdit={openEdit}
             scrollRef={scroll}
             gestures={active && gestures && screen === null && !full}
           />

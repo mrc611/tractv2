@@ -133,7 +133,7 @@ import {
   SearchBox,
   formatDuration,
 } from "./ui";
-import { Sidebar, Rail, type Section } from "./Sidebar";
+import { Sidebar, type Section } from "./Sidebar";
 import ChatMessage, { type MessageActions } from "./ChatMessage";
 import { ChatForm, ChatInfo } from "./ChatForms";
 import { Admin } from "./Admin";
@@ -2938,16 +2938,6 @@ export default function Messenger({
         data.me.preferences.animations === false ? "no-motion" : ""
       }`}
     >
-      <Rail
-        me={data.me}
-        section={section}
-        setSection={navigate}
-        onSettings={openSettings}
-        onAdmin={() => {
-          setAdminTab("users");
-          setModal("admin");
-        }}
-      />
       {(mobileViewport ? LIST_TABS : [section]).map((tab) => {
         const inactive = mobileViewport && tab !== activeTab;
         return (
@@ -2980,6 +2970,20 @@ export default function Messenger({
                 .filter((c) => c.unread > 0)
                 .forEach((c) => void doAct("read", { chatId: c.id }));
             }}
+            nav={
+              mobileViewport
+                ? undefined
+                : {
+                    section,
+                    setSection: navigate,
+                    onSettings: openSettings,
+                    onAdmin: () => {
+                      setAdminTab("users");
+                      setModal("admin");
+                    },
+                    isAdmin: (data.me.role ?? "user") === "admin",
+                  }
+            }
             connected={connected}
             search={inactive ? "" : search}
             setSearch={setSearch}

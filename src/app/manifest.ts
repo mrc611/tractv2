@@ -12,8 +12,8 @@ export default function manifest(): MetadataRoute.Manifest {
     display: "standalone",
     orientation: "any",
     // Match Signal's chat canvas and navigation chrome.
-    background_color: "#0e1723",
-    theme_color: "#131e2c",
+    background_color: "#101b19",
+    theme_color: "#1a252b",
     categories: ["social", "communication", "productivity"],
     icons: [
       {

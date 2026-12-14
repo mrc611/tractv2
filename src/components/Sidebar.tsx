@@ -27,6 +27,7 @@ import {
   UserRoundPlus,
   Plus,
   Check,
+  Menu,
   MessageCircle,
   WifiOff,
   Signal,
@@ -153,8 +154,16 @@ export function Sidebar({
   searchRef,
   inactive,
   covered,
+  nav,
 }: {
   data: Snapshot;
+  nav?: {
+    section: Section;
+    setSection: (s: Section) => void;
+    onSettings: () => void;
+    onAdmin: () => void;
+    isAdmin: boolean;
+  };
   section: Section;
   active: string;
   onSelect: (id: string) => void;
@@ -190,6 +199,7 @@ export function Sidebar({
     [selected, setSelected] = useState<Set<string>>(new Set()),
     [peek, setPeek] = useState<Chat | null>(null),
     [callFilter, setCallFilter] = useState<"all" | "missed">("all"),
+    [navMenu, setNavMenu] = useState(false),
     [revealed, setRevealed] = useState<string | null>(null);
   const pressTimer = useRef<number | null>(null);
   const clearPress = () => {
@@ -561,6 +571,75 @@ export function Sidebar({
       data-tab-inactive={inactive || undefined}
       inert={inactive || covered}
     >
+      {nav && (
+        <div className="desk-nav">
+          <div className="desk-nav-wrap">
+            <button
+              type="button"
+              className="desk-nav-menu"
+              aria-label="Меню"
+              aria-expanded={navMenu}
+              onClick={() => setNavMenu((v) => !v)}
+            >
+              <Menu size={20} />
+            </button>
+            {navMenu && (
+              <>
+                <button
+                  className="click-away"
+                  aria-label="Закрыть меню"
+                  onClick={() => setNavMenu(false)}
+                />
+                <div className="context-menu desk-menu">
+                  <button
+                    onClick={() => {
+                      setNavMenu(false);
+                      nav.onSettings();
+                    }}
+                  >
+                    <Settings size={15} />
+                    Настройки
+                  </button>
+                  {nav.isAdmin && (
+                    <button
+                      onClick={() => {
+                        setNavMenu(false);
+                        nav.onAdmin();
+                      }}
+                    >
+                      <ShieldCheck size={15} />
+                      Управление
+                    </button>
+                  )}
+                </div>
+              </>
+            )}
+          </div>
+          <div className="desk-tabs" role="tablist" aria-label="Разделы">
+            {(
+              [
+                ["chats", "Чаты"],
+                ["calls", "Звонки"],
+                ["contacts", "Контакты"],
+                ["saved", "Избранное"],
+              ] as const
+            ).map(([value, label]) => (
+              <button
+                key={value}
+                type="button"
+                role="tab"
+                aria-selected={nav.section === value}
+                className={
+                  "desk-tab" + (nav.section === value ? " active" : "")
+                }
+                onClick={() => nav.setSection(value)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
       <TGHeader
         className="sidebar-top"
         title={mode === "chats" ? "Чаты" : mode === "contacts" ? "Контакты" : "Звонки"}

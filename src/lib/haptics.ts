@@ -59,3 +59,37 @@ export function stopHaptic() {
     /* Nothing to stop. */
   }
 }
+
+// A steady light buzz while the finger holds a drag (the pull-to-expand
+// header, for example). The Vibration API has no "vibrate until stopped"
+// call, so a short tick is re-issued before the previous one runs out.
+// On iPhone the switch tick stands in, one per interval.
+let holdTimer: number | undefined;
+let holdTick = 0;
+export function startHapticHold() {
+  if (typeof window === "undefined" || holdTimer !== undefined) return;
+  const tick = () => {
+    holdTick += 1;
+    try {
+      if (canVibrate()) {
+        navigator.vibrate(90);
+      } else if (holdTick % 2 === 1) {
+        iosTick();
+      }
+    } catch {
+      /* Haptics are decorative. */
+    }
+  };
+  holdTick = 0;
+  tick();
+  holdTimer = window.setInterval(tick, 60);
+}
+
+export function stopHapticHold() {
+  if (typeof window === "undefined") return;
+  if (holdTimer !== undefined) {
+    window.clearInterval(holdTimer);
+    holdTimer = undefined;
+  }
+  stopHaptic();
+}

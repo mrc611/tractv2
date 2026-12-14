@@ -29,7 +29,7 @@ import {
 import { createPortal } from "react-dom";
 import { X } from "lucide-react";
 import { swipeActionAt } from "@/lib/action-swipe";
-import { haptic, tapHaptic } from "@/lib/haptics";
+import { haptic, startHapticHold, stopHapticHold, tapHaptic } from "@/lib/haptics";
 import { animateX, bindHorizontalSwipe, swipeMotionEnabled } from "@/lib/swipe";
 
 export const TG_SPRING = { type: "spring", stiffness: 420, damping: 32, mass: 0.8 } as const;
@@ -38,7 +38,7 @@ const HERO_COLLAPSED = 104;
 const HERO_RADIUS = HERO_COLLAPSED / 2;
 // iOS-like spring for the circle-to-header morph. Damping is high enough that
 // the full-width header never overshoots the scroll box horizontally.
-const HERO_SPRING = { type: "spring", stiffness: 380, damping: 36, mass: 0.9 } as const;
+const HERO_SPRING = { type: "spring", stiffness: 320, damping: 30, mass: 0.9 } as const;
 const ROW_REVEAL = 92;
 const ACTION_WIDTH = 104;
 const ACTION_GAP = 8;
@@ -257,6 +257,22 @@ export function TGTabBar<Id extends string>({
       tapHaptic();
     }
   };
+  // The lens has no CSS transition: hand it back to the resting index with a
+  // compositor animation, started in the same frame the drag value is dropped.
+  const settleLens = (from: number, to: number) => {
+    const element = indicator.current;
+    const width = element?.offsetWidth ?? 0;
+    if (!element || !width || !swipeMotionEnabled(element)) return;
+    if (Math.abs(from - to) < 0.5) return;
+    const move = element.animate(
+      [
+        { transform: `translate3d(${(from * width).toFixed(2)}px, 0, 0)` },
+        { transform: `translate3d(${(to * width).toFixed(2)}px, 0, 0)` },
+      ],
+      { duration: 200, easing: "cubic-bezier(0.32, 0.72, 0, 1)" },
+    );
+    move.onfinish = () => move.cancel();
+  };
   const finishDrag = (event: ReactPointerEvent<HTMLElement>) => {
     const current = drag.current;
     if (!current || current.pointerId !== event.pointerId) return;
@@ -280,7 +296,11 @@ export function TGTabBar<Id extends string>({
         return;
       }
     }
-    indicator.current?.style.removeProperty("--tab-drag-progress");
+    const element = indicator.current;
+    const releaseText = element?.style.getPropertyValue("--tab-drag-progress") ?? "";
+    element?.style.removeProperty("--tab-drag-progress");
+    const releaseX = releaseText ? Number(releaseText) : NaN;
+    if (current.active && Number.isFinite(releaseX)) settleLens(releaseX, index);
   };
   useLayoutEffect(() => {
     // React has rendered the destination `--tab-index`; the held drag value
@@ -690,6 +710,15 @@ export function TGExpandableProfileHeader({
   const media = useRef<HTMLButtonElement>(null);
   const hero = useRef<HTMLDivElement>(null);
   const spring = useRef<Timeline | null>(null);
+  // Finger speed at release, in px/ms, so the spring continues the gesture
+  // instead of restarting from rest.
+  const releaseSpeed = useRef(0);
+  // Kept in a ref: the pull listeners must not be torn down and re-bound by a
+  // re-render in the middle of a drag, or the gesture loses its start point.
+  const callbacks = useRef({ onExpand, onPhoto });
+  useLayoutEffect(() => {
+    callbacks.current = { onExpand, onPhoto };
+  }, [onExpand, onPhoto]);
   const reduce = useReducedMotion();
 
   // Drives the avatar from its current on-screen size to the size the
@@ -727,12 +756,20 @@ export function TGExpandableProfileHeader({
     // element's style directly, so asking it to animate width/height would
     // resume from the last settled size and jump. Interpolating between two
     // measured sizes is exact and matches a spring on each dimension.
+    // Progress per second: the spring overshoots vertically (that is the iOS
+    // feel) but the width stays inside the scroll box.
+    const span = Math.max(24, Math.abs(target.height - start.height));
+    const speed = Math.max(-8, Math.min(8, (releaseSpeed.current * 1000) / span));
+    releaseSpeed.current = 0;
     const controls = animate(0, 1, {
       ...HERO_SPRING,
+      velocity: Number.isFinite(speed) ? speed : 0,
       onUpdate: (progress) => {
-        element.style.width = `${start.width + (target.width - start.width) * progress}px`;
-        element.style.height = `${start.height + (target.height - start.height) * progress}px`;
-        element.style.borderRadius = `${startRadius + (target.borderRadius - startRadius) * progress}px`;
+        const along = Math.max(0, Math.min(1, progress));
+        const grow = Math.max(-0.35, Math.min(1.15, progress));
+        element.style.width = `${start.width + (target.width - start.width) * along}px`;
+        element.style.height = `${Math.max(24, start.height + (target.height - start.height) * grow)}px`;
+        element.style.borderRadius = `${Math.max(0, startRadius + (target.borderRadius - startRadius) * along)}px`;
       },
       onComplete: () => {
         // Keep the final pixel size pinned: React applies the collapsed or
@@ -777,6 +814,20 @@ export function TGExpandableProfileHeader({
     const OPEN_AT = 200;
     let start: Touch | undefined;
     let pull = 0;
+    let lastPull = 0;
+    let lastAt = 0;
+    let holding = false;
+    // Steady vibration for as long as the finger keeps pulling.
+    const holdOn = () => {
+      if (holding) return;
+      holding = true;
+      startHapticHold();
+    };
+    const holdOff = () => {
+      if (!holding) return;
+      holding = false;
+      stopHapticHold();
+    };
     const morph = (distance: number) => {
       // Once expanded the header is already full width; a further pull only
       // measures the distance to the photo viewer.
@@ -802,6 +853,10 @@ export function TGExpandableProfileHeader({
           ? event.touches[0]
           : undefined;
       pull = 0;
+      lastPull = 0;
+      lastAt = 0;
+      releaseSpeed.current = 0;
+      holdOff();
     };
     const move = (event: TouchEvent) => {
       if (!start || event.touches.length !== 1) return;
@@ -811,13 +866,21 @@ export function TGExpandableProfileHeader({
       if (dy < -8 || (dx > 8 && dx > Math.abs(dy))) {
         start = undefined;
         pull = 0;
+        holdOff();
         settle();
         return;
       }
       if (dy <= 4 || dy <= dx * 1.3 || !event.cancelable) return;
       event.preventDefault();
+      const now = performance.now();
+      if (lastAt) {
+        releaseSpeed.current = (dy - lastPull) / Math.max(8, now - lastAt);
+      }
+      lastPull = dy;
+      lastAt = now;
       pull = dy;
       container.classList.add("tg-hero-pulling");
+      holdOn();
       morph(pull);
     };
     const end = (event: TouchEvent) => {
@@ -825,15 +888,17 @@ export function TGExpandableProfileHeader({
       const distance = pull;
       start = undefined;
       pull = 0;
+      lastAt = 0;
+      holdOff();
       container.classList.remove("tg-hero-pulling");
-      if (distance >= OPEN_AT && onPhoto) {
+      if (distance >= OPEN_AT && callbacks.current.onPhoto) {
         settleToCss();
-        onPhoto();
+        callbacks.current.onPhoto();
       } else if (distance >= EXPAND_AT) {
         // Let the layout effect spring from the pulled size to the expanded
         // header once React applies the class; snapping back here would make
         // the avatar collapse for a frame before opening again.
-        onExpand();
+        callbacks.current.onExpand();
       } else {
         settleToCss();
       }
@@ -841,6 +906,8 @@ export function TGExpandableProfileHeader({
     const cancel = () => {
       start = undefined;
       pull = 0;
+      lastAt = 0;
+      holdOff();
       settle();
     };
     scroll.addEventListener("touchstart", begin, { passive: true });
@@ -848,12 +915,13 @@ export function TGExpandableProfileHeader({
     scroll.addEventListener("touchend", end);
     scroll.addEventListener("touchcancel", cancel);
     return () => {
+      holdOff();
       scroll.removeEventListener("touchstart", begin);
       scroll.removeEventListener("touchmove", move);
       scroll.removeEventListener("touchend", end);
       scroll.removeEventListener("touchcancel", cancel);
     };
-  }, [expanded, gestures, onExpand, onPhoto, scrollRef, settleToCss]);
+  }, [expanded, gestures, scrollRef, settleToCss]);
   return (
     <>
       <div className="tg-hero" ref={hero}>
