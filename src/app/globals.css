@@ -197,8 +197,8 @@ button svg {
   vertical-align: middle;
 }
 ::selection {
-  background: #527ba8;
-  color: white;
+  background: #57e0b8;
+  color: #07231c;
 }
 * {
   scrollbar-width: thin;
@@ -512,8 +512,8 @@ kbd {
 }
 .filter-row > button.active,
 .filter-options.active {
-  background: #1f3a33;
-  color: #7fe0c2;
+  background: #57e0b8;
+  color: #07231c;
 }
 .filter-row > button span {
   margin-left: 6px;
@@ -523,8 +523,8 @@ kbd {
   justify-content: center;
   height: 15px;
   min-width: 18px;
-  background: #2f8a72;
-  color: #e6fff6;
+  background: #07231c;
+  color: #57e0b8;
   border-radius: 4px;
   padding: 0 3px;
   line-height: 15px;
