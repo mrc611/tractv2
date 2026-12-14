@@ -248,8 +248,45 @@ export function MobileSettings({
   }, [screen, refreshPush]);
   const subpageRef = useRef<HTMLDivElement>(null),
     photoInput = useRef<HTMLInputElement>(null),
-    scroll = useRef<HTMLDivElement>(null);
+    scroll = useRef<HTMLDivElement>(null),
+    bar = useRef<HTMLDivElement>(null);
   const pickPhoto = useCallback(() => photoInput.current?.click(), []);
+  // The root screen has no title of its own: the profile name is the large
+  // title. Once it scrolls up to the top bar it cross-fades into a compact
+  // title and stays pinned there, like a native navigation bar.
+  useEffect(() => {
+    const scroller = scroll.current;
+    const topbar = bar.current;
+    if (!scroller || !topbar) return;
+    let frame = 0;
+    const update = () => {
+      frame = 0;
+      const heroInfo = scroller.querySelector<HTMLElement>(".tg-hero-info");
+      const title = topbar.querySelector<HTMLElement>(".tg-topbar-title");
+      if (!heroInfo || !title) return;
+      // Start fading 18 px before the name reaches the title line, so the two
+      // labels cross-fade instead of swapping at a single threshold.
+      const gap =
+        heroInfo.getBoundingClientRect().top -
+        title.getBoundingClientRect().top;
+      const progress = Math.min(1, Math.max(0, 1 - gap / 18));
+      topbar.style.opacity = String(progress);
+      topbar.classList.toggle("pinned", progress > 0);
+    };
+    const schedule = () => {
+      if (!frame) frame = window.requestAnimationFrame(update);
+    };
+    update();
+    scroller.addEventListener("scroll", schedule, { passive: true });
+    window.addEventListener("resize", schedule);
+    window.addEventListener("orientationchange", schedule);
+    return () => {
+      if (frame) window.cancelAnimationFrame(frame);
+      scroller.removeEventListener("scroll", schedule);
+      window.removeEventListener("resize", schedule);
+      window.removeEventListener("orientationchange", schedule);
+    };
+  }, [active, expanded]);
   async function saveAvatar(avatar: string) {
     setPhotoBusy(true);
     setError("");
@@ -708,8 +745,10 @@ export function MobileSettings({
         className={`tg-settings-page tg-settings-root${expanded ? " expanded" : ""}`}
         inert={screen !== null || full}
       >
+        <div className="tg-settings-root-bar" ref={bar} aria-hidden="true">
+          <span className="tg-topbar-title">{name || data.me.name}</span>
+        </div>
         <div className="tg-settings-scroll" ref={scroll}>
-          <h1 className="tg-settings-root-title">Настройки</h1>
           <TGExpandableProfileHeader
             name={name}
             subtitle={handle ? "@" + handle : "ID не задан"}

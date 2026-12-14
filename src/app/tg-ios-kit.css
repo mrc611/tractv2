@@ -520,7 +520,6 @@ html[data-tract-theme="dark"] { color-scheme: dark; }
   }
   :where(html:not([data-tract-theme="dark"])) .chat-row-head strong,
   :where(html:not([data-tract-theme="dark"])) .chat-identity strong,
-  :where(html:not([data-tract-theme="dark"])) .tg-settings-root-title,
   :where(html:not([data-tract-theme="dark"])) .tg-topbar-title {
     color: #111114;
   }
@@ -1558,7 +1557,6 @@ html[data-tract-theme="light"] .messenger,
 html[data-tract-theme="light"] .tg-settings,
 html[data-tract-theme="light"] .tg-settings-page { color: #111114; }
 html[data-tract-theme="light"] .tg-topbar-title,
-html[data-tract-theme="light"] .tg-settings-root-title,
 html[data-tract-theme="light"] .tg-row-copy,
 html[data-tract-theme="light"] .tg-sub,
 html[data-tract-theme="light"] .tg-sub * { color: #111114; }
