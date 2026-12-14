@@ -29,3 +29,19 @@ the Go port reproduces within a single request). No-cookie parity:
 
 Latency spot check (5 requests each, local DB, TS in dev mode):
 TS ~25–31 ms, Go ~4–6 ms per snapshot.
+
+## Phase 3 live cross-check (auth on write)
+
+`auth_shadow.py` runs both servers against one local Postgres
+(29 checks, all green): invite-only register on Go, Go-issued
+session accepted by TS and vice versa, logout propagation,
+scrypt parity both ways (TS login with a Go-set password, Go
+login after a TS change-password, Node-vector unit test),
+recovery generate/redeem, handoff create/redeem cross-impl,
+device-key slot binding + revoke, profile/preferences visible
+in the other server's snapshot, and deep-equal
+`security-overview` responses (modulo `generatedAt`).
+
+Found and fixed during the phase: single-row store lookups must
+map `pgx.ErrNoRows` to found=false (unknown invite/user/token
+used to surface as 500).

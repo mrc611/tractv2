@@ -59,6 +59,8 @@ func main() {
 		Version: cfg.AppVersion,
 		BuildID: cfg.BuildID,
 		Logger:  logger,
+		Store:   st,
+		Cfg:     cfg,
 	}
 	if st != nil {
 		srv.Snapshot = &snapshot.Service{

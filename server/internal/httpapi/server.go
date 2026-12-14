@@ -8,7 +8,9 @@ import (
 	"net/http"
 	"time"
 
+	"tract/server/internal/config"
 	"tract/server/internal/snapshot"
+	"tract/server/internal/store"
 )
 
 // Pinger abstracts the DB readiness check so handlers stay testable
@@ -23,7 +25,11 @@ type Server struct {
 	BuildID string
 	Logger  *slog.Logger
 	// Snapshot serves GET /api/tract when wired (nil until phase 2).
-	Snapshot   *snapshot.Service
+	Snapshot *snapshot.Service
+	// Store + Cfg back POST /api/tract (phase 3+). POST is registered
+	// only when Store is set, mirroring the snapshot gate.
+	Store      *store.Store
+	Cfg        config.Config
 	httpServer *http.Server
 }
 
@@ -35,6 +41,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/version", s.handleVersion)
 	if s.Snapshot != nil {
 		mux.HandleFunc("GET /api/tract", s.handleSnapshot)
+	}
+	if s.Store != nil {
+		mux.HandleFunc("POST /api/tract", s.handleTractPost)
 	}
 	return mux
 }

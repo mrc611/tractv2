@@ -22,15 +22,37 @@ type Config struct {
 	// BasePath mirrors TRACT_BASE_PATH: the app may live under a secret
 	// sub-path, and snapshot media URLs are prefixed with it.
 	BasePath string
+	// TrustProxy mirrors TRUST_PROXY=true: only then is the client IP
+	// taken from X-Forwarded-For (login throttling depends on it).
+	TrustProxy bool
+	// WorkspaceID mirrors TRACT_WORKSPACE_ID (default tract-main).
+	WorkspaceID string
+	// SessionCookieSameSite mirrors SESSION_COOKIE_SAMESITE.
+	SessionCookieSameSite string
+	// SessionCookiePartitioned mirrors SESSION_COOKIE_PARTITIONED=true.
+	SessionCookiePartitioned bool
+	// VAPID keypair from env; when both are set they win over the
+	// stored tract_app_keys row (same precedence as TS vapid()).
+	VapidPublicKey  string
+	VapidPrivateKey string
 }
 
 func FromEnv() Config {
 	cfg := Config{
-		Port:        envOr("API_PORT", "8080"),
-		DatabaseURL: os.Getenv("DATABASE_URL"),
-		AppVersion:  envOr("APP_VERSION", ""),
-		BuildID:     os.Getenv("TRACT_BUILD_ID"),
-		BasePath:    strings.TrimRight(os.Getenv("TRACT_BASE_PATH"), "/"),
+		Port:                     envOr("API_PORT", "8080"),
+		DatabaseURL:              os.Getenv("DATABASE_URL"),
+		AppVersion:               envOr("APP_VERSION", ""),
+		BuildID:                  os.Getenv("TRACT_BUILD_ID"),
+		BasePath:                 strings.TrimRight(os.Getenv("TRACT_BASE_PATH"), "/"),
+		TrustProxy:               os.Getenv("TRUST_PROXY") == "true",
+		WorkspaceID:              strings.TrimSpace(os.Getenv("TRACT_WORKSPACE_ID")),
+		SessionCookieSameSite:    os.Getenv("SESSION_COOKIE_SAMESITE"),
+		SessionCookiePartitioned: os.Getenv("SESSION_COOKIE_PARTITIONED") == "true",
+		VapidPublicKey:           os.Getenv("VAPID_PUBLIC_KEY"),
+		VapidPrivateKey:          os.Getenv("VAPID_PRIVATE_KEY"),
+	}
+	if cfg.WorkspaceID == "" {
+		cfg.WorkspaceID = "tract-main"
 	}
 	if cfg.AppVersion == "" {
 		cfg.AppVersion = "1.0.0"

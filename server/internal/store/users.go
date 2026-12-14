@@ -3,8 +3,11 @@ package store
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 )
 
 // User mirrors a tract_users row (src/db/schema.ts).
@@ -55,6 +58,9 @@ func (u User) PreferencesMap() map[string]any {
 func (s *Store) UserByID(ctx context.Context, id string) (User, bool, error) {
 	row := s.pool.QueryRow(ctx, `select `+userColumns+` from tract_users where id = $1`, id)
 	u, err := scanUser(row)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return User{}, false, nil
+	}
 	if err != nil {
 		return User{}, false, err
 	}
@@ -71,6 +77,9 @@ func (s *Store) UserBySessionToken(ctx context.Context, token string) (User, boo
 		where s.token = $1 and s.expires > now()
 		limit 1`, Digest(token))
 	u, err := scanUserPrefixed(row)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return User{}, false, nil
+	}
 	if err != nil {
 		return User{}, false, err
 	}

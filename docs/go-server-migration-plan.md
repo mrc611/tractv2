@@ -1,14 +1,19 @@
 # План перехода серверной части Tract на Go
 
-Статус: в работе (ветка `feature/go-server-migration`). Фазы 0–2 реализованы:
+Статус: в работе (ветка `feature/go-server-migration`). Фазы 0–3 реализованы:
 инвентарь действий и baseline (`server/contracts/`), ADR-001/002
 (`docs/go-migration-adr.md`), каркас Go-сервера в `server/` (health/version
 с паритетом TS, pgx-пул, тесты, Dockerfile, compose-профиль `go`, CI job),
 read-path `GET /api/tract` (snapshot целиком: sweeps, visibility, редакция
 каналов, backfill контактов) — shadow-сравнение с TS по трём пользователям
-(юзер, админ-владелец канала, подписчик) даёт идентичные снапшоты,
-401-паритет без куки, латентность ~5 мс против ~26 мс TS-dev.
-Следующая — фаза 3 (auth и сессии на запись).
+даёт идентичные снапшоты, латентность ~5 мс против ~26 мс TS-dev;
+auth на запись (`login/register/logout/change-password`, recovery-коды,
+handoffs, sessions-list/end-others, device-key/revoke, profile,
+preferences, push-config, security-overview) с кросс-проверкой Go↔TS
+на одной БД (`server/contracts/auth_shadow.py`, 29 проверок):
+сессии и scrypt-пароли взаимно совместимы, обзор безопасности совпадает
+байт-в-байт (кроме `generatedAt`).
+Следующая — фаза 4 (ядро: чаты, сообщения, контакты).
 
 ## 1. Цель и границы
 
