@@ -1802,6 +1802,52 @@ export default function Messenger({
           effective = { ...payload, chatId: realId };
         }
       }
+      // Secret chats exist only in this device's store (plus the peer's):
+      // there is no server row to delete, so a server chat-delete would
+      // fail with «Чат недоступен». Route list/peek/bulk deletions through
+      // the same relay path as deleting from inside the conversation:
+      // tell every device of the peer (and this account's other devices),
+      // then drop the local copy.
+      const secretTarget = cid
+        ? dataRef.current.chats.find((c) => c.id === cid)
+        : undefined;
+      const isPendingSecret = Boolean(
+        cid && pendingSecret.current?.chat.id === cid,
+      );
+      if (
+        cid &&
+        action === "chat-delete" &&
+        (secretTarget?.kind === "secret" || isPendingSecret)
+      ) {
+        const meId = dataRef.current.me.id;
+        if (isPendingSecret) {
+          // Never messaged: the peer never learned about this chat, so
+          // there is nobody to notify — it just stops being re-injected.
+          pendingSecret.current = null;
+        } else {
+          const peerId = (secretTarget ?? pendingSecret.current?.chat)
+            ?.memberIds.find((id) => id !== meId);
+          const peerPerson = peerId
+            ? dataRef.current.people.find((p) => p.id === peerId)
+            : undefined;
+          if (peerId && peerPerson)
+            await deliverSecret({
+              peer: peerPerson,
+              kind: "chat-delete",
+              chatId: cid,
+            }).catch(() => false);
+          removeLocalChat(meId, cid);
+        }
+        setData((current) => mergeSecret(current));
+        setActiveId((id) =>
+          id === cid
+            ? dataRef.current.chats.find(
+                (c) => c.id !== cid && c.kind !== "saved",
+              )?.id || ""
+            : id,
+        );
+        return { ok: true };
+      }
       pending.current++;
       let r;
       try {
@@ -1812,7 +1858,7 @@ export default function Messenger({
       await sync();
       return r;
     },
-    [ready, sync, materializeDraft],
+    [ready, sync, materializeDraft, deliverSecret, mergeSecret],
   );
   const doAct = (
     action: string,
@@ -2851,34 +2897,13 @@ export default function Messenger({
           "Он исчезнет на этом устройстве и у собеседника. Копий на сервере нет.",
         label: "Удалить чат",
         run: async () => {
-          // A pending secret chat (never messaged) exists only in memory: a
-          // chat-delete would reach a peer that never learned about it.
-          if (pendingSecret.current?.chat.id === chat.id) {
-            pendingSecret.current = null;
-            setData((current) => mergeSecret(current));
-            setActiveId((id) =>
-              id === chat.id
-                ? dataRef.current.chats.find(
-                    (c) => c.id !== chat.id && c.kind !== "saved",
-                  )?.id || ""
-                : id,
-            );
-            setMobileChat(false);
-            notify("Секретный чат закрыт");
-            return;
-          }
-          const peerId = chat.memberIds.find((id) => id !== data.me.id);
-          const peerPerson = peerId ? persons.get(peerId) : undefined;
-          if (peerId && peerPerson)
-            void deliverSecret({
-              peer: peerPerson,
-              kind: "chat-delete",
-              chatId: chat.id,
-            }).catch(() => {});
-          removeLocalChat(data.me.id, chat.id);
-          setData((current) => mergeSecret(current));
+          // Shared with list/peek/bulk deletion: act() relays chat-delete
+          // to the peer's devices, drops the local copy and handles the
+          // never-messaged pending room (nothing to relay there).
+          const wasPending = pendingSecret.current?.chat.id === chat.id;
+          await act("chat-delete", { chatId: chat.id });
           setMobileChat(false);
-          notify("Секретный чат удалён");
+          notify(wasPending ? "Секретный чат закрыт" : "Секретный чат удалён");
         },
       });
       return;
@@ -2962,6 +2987,7 @@ export default function Messenger({
             onPinChat={(chatId) => void doAct("chat-pin", { chatId })}
             onDeleteChat={(chatId) => void doAct("chat-delete", { chatId })}
             onDeleteCalls={(ids) => void doAct("call-delete", { ids })}
+            onClearCalls={() => void doAct("call-delete", { all: true })}
             onMuteChat={(chatId) => void doAct("chat-mute", { chatId })}
             onMarkUnread={(chatId) => void doAct("chat-unread", { chatId })}
             onRemoveContact={(p) => void toggleContact(p)}

@@ -1989,7 +1989,10 @@ async function handlePost(
       // Bulk-remove finished calls from my history (the «Изм.» mode on the
       // calls screen). Live signaling rows are never deletable, but a call
       // ringing longer than a minute is already shown as missed/cancelled
-      // in the snapshot and must be removable too.
+      // in the snapshot and must be removable too. `all: true` is the
+      // «Очистить всё» button: the whole history, not just the snapshot's
+      // window of visible rows.
+      const clearAll = b.all === true;
       const ids = Array.isArray(b.ids)
         ? [
             ...new Set(
@@ -2000,21 +2003,21 @@ async function handlePost(
             ),
           ].slice(0, 200)
         : [];
-      if (!ids.length) fail("Нечего удалять");
+      if (!clearAll && !ids.length) fail("Нечего удалять");
+      const mine = or(eq(calls.caller, uid), eq(calls.callee, uid));
+      const finished = or(
+        notInArray(calls.status, ["ringing", "connected"]),
+        and(
+          eq(calls.status, "ringing"),
+          lte(calls.createdAt, new Date(Date.now() - 60000)),
+        ),
+      );
       await db
         .delete(calls)
         .where(
-          and(
-            inArray(calls.id, ids),
-            or(eq(calls.caller, uid), eq(calls.callee, uid)),
-            or(
-              notInArray(calls.status, ["ringing", "connected"]),
-              and(
-                eq(calls.status, "ringing"),
-                lte(calls.createdAt, new Date(Date.now() - 60000)),
-              ),
-            ),
-          ),
+          clearAll
+            ? and(mine, finished)
+            : and(inArray(calls.id, ids), mine, finished),
         );
       return json({ ok: true });
     }

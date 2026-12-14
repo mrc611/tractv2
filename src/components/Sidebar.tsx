@@ -144,6 +144,7 @@ export function Sidebar({
   onPinChat,
   onDeleteChat,
   onDeleteCalls,
+  onClearCalls,
   onMuteChat,
   onMarkUnread,
   onReadAll,
@@ -175,6 +176,7 @@ export function Sidebar({
   onPinChat: (id: string) => void;
   onDeleteChat: (id: string) => void;
   onDeleteCalls?: (ids: string[]) => void;
+  onClearCalls?: () => void;
   onMuteChat: (id: string) => void;
   onMarkUnread: (id: string) => void;
   onReadAll: () => void;
@@ -191,7 +193,7 @@ export function Sidebar({
     [pinnedOpen, setPinnedOpen] = useState(true),
     [editing, setEditing] = useState(false),
     [confirmDelete, setConfirmDelete] = useState<{
-      kind: "chat" | "call";
+      kind: "chat" | "call" | "call-clear";
       title: string;
       text: string;
       ids: string[];
@@ -1125,6 +1127,23 @@ export function Sidebar({
               Прочитать все
             </button>
           )}
+          {mode === "calls" && (
+            <button
+              type="button"
+              className="tg-edit-bar-btn danger"
+              disabled={!data.calls.length}
+              onClick={() =>
+                setConfirmDelete({
+                  kind: "call-clear",
+                  title: "Очистить историю звонков",
+                  text: "Все звонки из истории будут удалены без возможности восстановления?",
+                  ids: data.calls.map((c) => c.id),
+                })
+              }
+            >
+              Очистить всё
+            </button>
+          )}
           <button
             type="button"
             className="tg-edit-bar-btn danger"
@@ -1226,7 +1245,10 @@ export function Sidebar({
                 setConfirmDelete({
                   kind: "chat",
                   title: "Удалить чат",
-                  text: `Удалить чат с ${peek.name} без возможности восстановления?`,
+                  text:
+                    peek.kind === "secret"
+                      ? `Секретный чат с ${peek.name} исчезнет на этом устройстве и у собеседника без возможности восстановления?`
+                      : `Удалить чат с ${peek.name} без возможности восстановления?`,
                   ids: [peek.id],
                 });
                 setPeek(null);
@@ -1269,7 +1291,9 @@ export function Sidebar({
                 setConfirmDelete(null);
                 setEditing(false);
                 setSelected(new Set());
-                if (kind === "call") onDeleteCalls?.(ids);
+                if (kind === "call-clear")
+                  onClearCalls ? onClearCalls() : onDeleteCalls?.(ids);
+                else if (kind === "call") onDeleteCalls?.(ids);
                 else ids.forEach((id) => onDeleteChat(id));
               }}
             >

@@ -23,6 +23,11 @@ export type SecretEnvelope = {
 export type SecretEnvelopeItem = Omit<SecretEnvelope, "to">;
 
 const TTL_MS = 5 * 60 * 1000;
+// A chat-delete envelope carries no content (just a random chat id and the
+// two user ids), so it may outlive the message TTL: a peer who was offline
+// when the chat was deleted still gets the removal on their next visit
+// instead of keeping a conversation that no longer exists on this side.
+const CHAT_DELETE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const MAX_PER_QUEUE = 200;
 const MAX_TOTAL = 5000;
 
@@ -98,7 +103,8 @@ export function putSecret(envelope: SecretEnvelope) {
   items.push({
     ...envelope,
     createdAt: rounded,
-    expiresAt: now + TTL_MS,
+    expiresAt:
+      now + (envelope.kind === "chat-delete" ? CHAT_DELETE_TTL_MS : TTL_MS),
     seq: nextSeq(),
   });
   setTotal(total() + 1);
