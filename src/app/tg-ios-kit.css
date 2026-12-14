@@ -2103,6 +2103,9 @@ html[data-tract-theme="light"] .sidebar[data-tab-panel="chats"] .chat-row:active
 html[data-tract-theme="light"] .sidebar .person-row:hover {
   background: #e8e8ed;
 }
+html[data-tract-theme="light"] .avatar > .initials {
+  color: #ffffff;
+}
 html[data-tract-theme="light"] .sidebar[data-tab-panel="chats"] .tg-row-front::before,
 html[data-tract-theme="light"] .sidebar[data-tab-panel="chats"] .chat-row.editing::before {
   background: #00000012;
