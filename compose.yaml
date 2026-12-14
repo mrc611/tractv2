@@ -79,6 +79,46 @@ services:
       - /app/.next/cache:size=128m,uid=1001,gid=1001,mode=0750
     networks: [tract-internal]
 
+  # Go API service (migration phases 0-8, see docs/go-server-migration-plan.md).
+  # Profile-gated: plain `docker compose up` does not start it. Enable with
+  # `--profile go`; production traffic moves only at phase-8 cutover.
+  api:
+    profiles: ["go"]
+    build:
+      context: ./server
+      dockerfile: Dockerfile
+      args:
+        APP_VERSION: ${APP_VERSION:-}
+        BUILD_ID: ${TRACT_BUILD_ID:-}
+    image: tract-api:latest
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-tract}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-tract}
+      APP_VERSION: ${APP_VERSION:-}
+      TRACT_BUILD_ID: ${TRACT_BUILD_ID:-}
+      API_PORT: "8080"
+    ports:
+      - "127.0.0.1:${API_BIND_PORT:-8080}:8080"
+    healthcheck:
+      test:
+        - CMD
+        - wget
+        - -q
+        - -O
+        - /dev/null
+        - http://127.0.0.1:8080/api/health
+      interval: 20s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    networks: [tract-internal]
+
   # TURN relay for calls. Host networking keeps the UDP relay range reachable
   # without publishing thousands of ports through Docker's proxy, and it lets
   # coturn advertise the host's real address in ICE candidates.

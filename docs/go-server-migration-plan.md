@@ -1,7 +1,10 @@
 # План перехода серверной части Tract на Go
 
-Статус: план (ветка `feature/go-server-migration`). Код здесь пока не пишем —
-ветка фиксирует объём, порядок и критерии приёмки миграции.
+Статус: в работе (ветка `feature/go-server-migration`). Фазы 0–1 реализованы:
+инвентарь действий и baseline (`server/contracts/`), ADR-001/002
+(`docs/go-migration-adr.md`), каркас Go-сервера в `server/` (health/version
+с паритетом TS, pgx-пул, тесты, Dockerfile, compose-профиль `go`, CI job).
+Следующая — фаза 2 (snapshot read-path, теневой режим).
 
 ## 1. Цель и границы
 
