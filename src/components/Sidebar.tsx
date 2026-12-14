@@ -28,6 +28,8 @@ import {
   Plus,
   Check,
   Menu,
+  Megaphone,
+  X,
   MessageCircle,
   WifiOff,
   Signal,
@@ -47,7 +49,12 @@ import type { Snapshot, Chat, Person, Call } from "@/lib/types";
 import { isDraftChatId } from "@/lib/secret-store";
 import { stripRichText } from "@/lib/rich-text";
 import { api, preview, subscriberLabel, time } from "@/lib/types";
-import { TGHeader, TGPillTabs, TGSwipeableRow } from "./tg-ios-kit";
+import {
+  TGHeader,
+  TGPillTabs,
+  TGSwipeableRow,
+  useTGMobileViewport,
+} from "./tg-ios-kit";
 import { tapHaptic } from "@/lib/haptics";
 export type Section = "chats" | "calls" | "contacts" | "saved";
 export function Rail({
@@ -137,6 +144,7 @@ export function Sidebar({
   active,
   onSelect,
   onNew,
+  onCompose,
   onPerson,
   onContact,
   onDataChanged,
@@ -169,6 +177,7 @@ export function Sidebar({
   active: string;
   onSelect: (id: string) => void;
   onNew: () => void;
+  onCompose?: (kind: "direct" | "group" | "secret" | "channel") => void;
   onPerson: (p: Person) => void;
   onContact: (p: Person) => void;
   onDataChanged?: () => void;
@@ -202,7 +211,52 @@ export function Sidebar({
     [peek, setPeek] = useState<Chat | null>(null),
     [callFilter, setCallFilter] = useState<"all" | "missed">("all"),
     [navMenu, setNavMenu] = useState(false),
+    [composeOpen, setComposeOpen] = useState(false),
+    [composeSearch, setComposeSearch] = useState(""),
     [revealed, setRevealed] = useState<string | null>(null);
+  const mobile = useTGMobileViewport(),
+    composeListRef = useRef<HTMLDivElement | null>(null);
+  const closeCompose = () => {
+    setComposeOpen(false);
+    setComposeSearch("");
+  };
+  const pickCompose = (kind: "direct" | "group" | "secret" | "channel") => {
+    closeCompose();
+    if (onCompose) onCompose(kind);
+    else onNew();
+  };
+  const composeContacts = useMemo(() => {
+    const q = composeSearch.trim().toLowerCase().replace(/^@/, "");
+    return data.people
+      .filter(
+        (p) =>
+          p.id !== data.me.id &&
+          (data.me.role === "admin" || data.contactIds.includes(p.id)),
+      )
+      .filter(
+        (p) =>
+          !q ||
+          p.name.toLowerCase().includes(q) ||
+          (p.handle || "").toLowerCase().includes(q),
+      )
+      .sort((a, b) => a.name.localeCompare(b.name, "ru"));
+  }, [data.people, data.me.id, data.me.role, data.contactIds, composeSearch]);
+  const composeGroups = useMemo(() => {
+    const groups: [string, Person[]][] = [];
+    for (const p of composeContacts) {
+      const first = (p.name.trim()[0] || "#").toUpperCase();
+      const key = /[\p{L}0-9]/u.test(first) && first !== "Ё" ? first : first === "Ё" ? "Е" : "#";
+      const last = groups[groups.length - 1];
+      if (last && last[0] === key) last[1].push(p);
+      else groups.push([key, [p]]);
+    }
+    return groups;
+  }, [composeContacts]);
+  const scrollToLetter = (letter: string) => {
+    composeListRef.current
+      ?.querySelector(`[data-letter="${CSS.escape(letter)}"]`)
+      ?.scrollIntoView({ block: "start" });
+  };
   const pressTimer = useRef<number | null>(null);
   const clearPress = () => {
     if (pressTimer.current !== null) {
@@ -682,21 +736,65 @@ export function Sidebar({
               >
                 <ShieldCheck size={18} />
               </button>
-              <button
-                type="button"
-                className="tg-circle-btn"
-                aria-label="Новый чат"
-                onClick={onNew}
-              >
-                <Plus size={18} />
-              </button>
-              <IconButton
-                icon={SquarePen}
-                label="Новый чат"
-                onClick={onNew}
-                className="compose-new"
-                size={18}
-              />
+              <span className="tg-compose-wrap">
+                <button
+                  type="button"
+                  className="tg-circle-btn"
+                  aria-label="Новый чат"
+                  aria-haspopup="menu"
+                  aria-expanded={composeOpen}
+                  onClick={() => (onCompose ? setComposeOpen(true) : onNew())}
+                >
+                  <Plus size={18} />
+                </button>
+                <IconButton
+                  icon={SquarePen}
+                  label="Новый чат"
+                  onClick={() => (onCompose ? setComposeOpen(true) : onNew())}
+                  className="compose-new"
+                  size={18}
+                />
+                {composeOpen && !mobile && (
+                  <>
+                    <button
+                      type="button"
+                      className="tg-compose-backdrop"
+                      aria-label="Закрыть меню"
+                      onClick={closeCompose}
+                    />
+                    <div
+                      className="tg-compose-menu"
+                      role="menu"
+                      aria-label="Новый чат"
+                    >
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => pickCompose("group")}
+                      >
+                        <UsersRound size={20} />
+                        Создать группу
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => pickCompose("secret")}
+                      >
+                        <LockKeyhole size={20} />
+                        Создать секретный чат
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => pickCompose("channel")}
+                      >
+                        <Megaphone size={20} />
+                        Создать канал
+                      </button>
+                    </div>
+                  </>
+                )}
+              </span>
             </>
           ) : (
             <IconButton
@@ -1306,6 +1404,105 @@ export function Sidebar({
             >
               Отмена
             </button>
+          </div>
+        </div>
+      )}
+      {composeOpen && mobile && (
+        <div
+          className="tg-compose-sheet"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Написать сообщение"
+        >
+          <div className="tg-compose-sheet-head">
+            <span className="tg-compose-head-btn" aria-hidden="true">
+              <Menu size={20} />
+            </span>
+            <strong>Написать сообщение</strong>
+            <button
+              type="button"
+              className="tg-compose-head-btn"
+              aria-label="Закрыть"
+              onClick={closeCompose}
+            >
+              <X size={20} />
+            </button>
+          </div>
+          <div className="tg-compose-sheet-search">
+            <SearchBox
+              value={composeSearch}
+              onChange={setComposeSearch}
+              placeholder="Поиск"
+            />
+          </div>
+          <div className="tg-compose-actions">
+            <button type="button" onClick={() => pickCompose("group")}>
+              <UsersRound size={24} />
+              Создать группу
+            </button>
+            <button type="button" onClick={() => pickCompose("direct")}>
+              <UserRoundPlus size={24} />
+              Создать контакт
+            </button>
+            <button type="button" onClick={() => pickCompose("secret")}>
+              <LockKeyhole size={24} />
+              Создать секретный чат
+            </button>
+            <button type="button" onClick={() => pickCompose("channel")}>
+              <Megaphone size={24} />
+              Создать канал
+            </button>
+          </div>
+          <div className="tg-compose-listwrap">
+            <div className="tg-compose-list" ref={composeListRef}>
+              {composeGroups.map(([letter, people]) => (
+                <div key={letter} data-letter={letter}>
+                  <div className="tg-compose-letter">{letter}</div>
+                  {people.map((p) => (
+                    <button
+                      type="button"
+                      className="tg-compose-person"
+                      key={p.id}
+                      onClick={() => {
+                        closeCompose();
+                        onContact(p);
+                      }}
+                    >
+                      <Avatar
+                        name={p.name}
+                        src={p.avatar}
+                        size={46}
+                        online={p.online}
+                      />
+                      <span className="row-copy">
+                        <strong>{p.name}</strong>
+                        <small>{p.online ? "в сети" : "был(а) недавно"}</small>
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              ))}
+              {!composeContacts.length && (
+                <Empty
+                  icon={Search}
+                  title="Контакт не найден"
+                  text="Попробуйте изменить запрос."
+                />
+              )}
+            </div>
+            {composeGroups.length > 1 && (
+              <nav className="tg-compose-rail" aria-label="Буквы">
+                {composeGroups.map(([letter]) => (
+                  <button
+                    type="button"
+                    key={letter}
+                    onClick={() => scrollToLetter(letter)}
+                  >
+                    {letter}
+                  </button>
+                ))}
+              </nav>
+            )}
           </div>
         </div>
       )}

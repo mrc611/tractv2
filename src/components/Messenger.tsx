@@ -303,6 +303,9 @@ export default function Messenger({
   // Консоль администратора открывается на выбранной вкладке.
   const [adminTab, setAdminTab] = useState<"users" | "security">("users");
   const [modal, setModal] = useState<string | null>(null),
+    [newKind, setNewKind] = useState<"direct" | "group" | "secret" | "channel">(
+      "direct",
+    ),
     [search, setSearch] = useState(""),
     [chatSearch, setChatSearch] = useState<string | null>(null),
     [menu, setMenu] = useState(false),
@@ -2978,7 +2981,14 @@ export default function Messenger({
               if (tab === "calls") {
                 setChooseVideo(false);
                 setModal("new-call");
-              } else setModal("new");
+              } else {
+                setNewKind("direct");
+                setModal("new");
+              }
+            }}
+            onCompose={(kind) => {
+              setNewKind(kind);
+              setModal("new");
             }}
             onPerson={setPerson}
             onContact={direct}
@@ -4387,6 +4397,15 @@ export default function Messenger({
         <ChatForm
           data={data}
           edit={modal === "edit-chat" ? chat : undefined}
+          initialKind={modal === "edit-chat" ? undefined : newKind}
+          onSecretPick={
+            modal === "edit-chat"
+              ? undefined
+              : (person) => {
+                  setModal(null);
+                  direct(person, true);
+                }
+          }
           onClose={() => setModal(null)}
           action={act}
           onDone={(id) => {
