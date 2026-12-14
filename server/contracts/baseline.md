@@ -16,3 +16,16 @@ these numbers; regressions block the phase gate.
 Latency p95 and RSS numbers are captured on the staging/prod host
 with the seeded load script at the start of phase 2 (shadow mode),
 using the same queries against both implementations.
+
+## Phase 2 shadow results (local Postgres, TS dev server)
+
+`GET /api/tract` compared with `shadow_compare.py` for three users:
+regular user `aD`, admin + channel owner, channel subscriber.
+Second run per user: byte-identical snapshots (first run differs
+only in `me.online` — TS builds `me` from the user row loaded
+*before* its own `lastSeen` heartbeat update, a stale-object quirk
+the Go port reproduces within a single request). No-cookie parity:
+401 `{"error":"Требуется вход"}` on both.
+
+Latency spot check (5 requests each, local DB, TS in dev mode):
+TS ~25–31 ms, Go ~4–6 ms per snapshot.

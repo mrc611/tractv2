@@ -16,6 +16,7 @@ import (
 
 	"tract/server/internal/config"
 	"tract/server/internal/httpapi"
+	"tract/server/internal/snapshot"
 	"tract/server/internal/store"
 )
 
@@ -58,6 +59,13 @@ func main() {
 		Version: cfg.AppVersion,
 		BuildID: cfg.BuildID,
 		Logger:  logger,
+	}
+	if st != nil {
+		srv.Snapshot = &snapshot.Service{
+			Store:    st,
+			BasePath: cfg.BasePath,
+			Logger:   logger,
+		}
 	}
 
 	go func() {

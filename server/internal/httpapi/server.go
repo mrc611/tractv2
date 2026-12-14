@@ -3,9 +3,12 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 	"time"
+
+	"tract/server/internal/snapshot"
 )
 
 // Pinger abstracts the DB readiness check so handlers stay testable
@@ -15,10 +18,12 @@ type Pinger interface {
 }
 
 type Server struct {
-	Ping       Pinger
-	Version    string
-	BuildID    string
-	Logger     *slog.Logger
+	Ping    Pinger
+	Version string
+	BuildID string
+	Logger  *slog.Logger
+	// Snapshot serves GET /api/tract when wired (nil until phase 2).
+	Snapshot   *snapshot.Service
 	httpServer *http.Server
 }
 
@@ -28,6 +33,9 @@ func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/health", s.handleHealth)
 	mux.HandleFunc("GET /api/version", s.handleVersion)
+	if s.Snapshot != nil {
+		mux.HandleFunc("GET /api/tract", s.handleSnapshot)
+	}
 	return mux
 }
 
@@ -89,6 +97,32 @@ func (s *Server) handleVersion(w http.ResponseWriter, _ *http.Request) {
 		Build:   s.BuildID,
 		Version: s.Version,
 	})
+}
+
+// handleSnapshot mirrors GET /api/tract in TS: tract helper sets
+// Cache-Control: private, no-store on every response.
+func (s *Server) handleSnapshot(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "private, no-store")
+	token := ""
+	if cookie, err := r.Cookie("tract_session"); err == nil {
+		token = cookie.Value
+	}
+	out, err := s.Snapshot.SnapshotByToken(r.Context(), token)
+	if err != nil {
+		switch {
+		case errors.Is(err, snapshot.ErrUnauthorized):
+			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": snapshot.ErrUnauthorized.Error()})
+		case errors.Is(err, snapshot.ErrRateLimited):
+			writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": snapshot.ErrRateLimited.Error()})
+		default:
+			s.log().Error("snapshot failed", "error", err)
+			writeJSON(w, http.StatusInternalServerError, map[string]string{
+				"error": "Не удалось сохранить изменения. Попробуйте ещё раз.",
+			})
+		}
+		return
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {

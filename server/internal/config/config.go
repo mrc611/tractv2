@@ -1,6 +1,9 @@
 package config
 
-import "os"
+import (
+	"os"
+	"strings"
+)
 
 // Config mirrors the env knobs the TypeScript server reads today
 // (compose.yaml `app` service). Keeping the same names means the Go
@@ -16,6 +19,9 @@ type Config struct {
 	// BuildID mirrors the Next BUILD_ID the PWA watches; injected at
 	// image build time via -ldflags or TRACT_BUILD_ID.
 	BuildID string
+	// BasePath mirrors TRACT_BASE_PATH: the app may live under a secret
+	// sub-path, and snapshot media URLs are prefixed with it.
+	BasePath string
 }
 
 func FromEnv() Config {
@@ -24,6 +30,7 @@ func FromEnv() Config {
 		DatabaseURL: os.Getenv("DATABASE_URL"),
 		AppVersion:  envOr("APP_VERSION", ""),
 		BuildID:     os.Getenv("TRACT_BUILD_ID"),
+		BasePath:    strings.TrimRight(os.Getenv("TRACT_BASE_PATH"), "/"),
 	}
 	if cfg.AppVersion == "" {
 		cfg.AppVersion = "1.0.0"

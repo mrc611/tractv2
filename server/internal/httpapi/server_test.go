@@ -7,6 +7,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"tract/server/internal/snapshot"
 )
 
 type fakePinger struct{ err error }
@@ -63,6 +65,20 @@ func TestVersionParity(t *testing.T) {
 	want := `{"build":"build-abc","version":"2.3.4"}`
 	if got := rec.Body.String(); got != want {
 		t.Fatalf("body = %s, want %s", got, want)
+	}
+}
+
+func TestSnapshotUnauthorized(t *testing.T) {
+	s := &Server{Snapshot: &snapshot.Service{}}
+	rec := doGet(t, s, "/api/tract")
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("status = %d, want 401", rec.Code)
+	}
+	if got := rec.Header().Get("Cache-Control"); got != "private, no-store" {
+		t.Fatalf("Cache-Control = %q, want private, no-store", got)
+	}
+	if got := rec.Body.String(); got != `{"error":"Требуется вход"}` {
+		t.Fatalf("body = %s", got)
 	}
 }
 
