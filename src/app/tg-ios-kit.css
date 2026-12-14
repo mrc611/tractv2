@@ -1543,7 +1543,7 @@ html[data-tract-theme="dark"] { color-scheme: dark; }
   .contacts-view .person-row.contact .avatar { width: 44px !important; height: 44px !important; min-width: 44px !important; }
   .tg-tabs { top: calc(var(--app-h) - 76px - env(safe-area-inset-bottom)); }
   .sidebar .chat-row.selected { background: transparent; box-shadow: none; }
-  .sidebar .chat-row { border-radius: 0; }
+  .sidebar .chat-row { border-radius: var(--r-row); }
   .sidebar .chat-row:hover { background: transparent; }
   .sidebar .chat-row:active { background: var(--accent-wash); }
   .tg-new-chat-dialog .dialog-heading { min-height: 72px; }
@@ -2160,7 +2160,7 @@ html[data-tract-theme="light"] .tg-tab-indicator {
     overflow: hidden;
     margin: 8px 0 10px;
   }
-  .sidebar[data-tab-panel="chats"] .pinned-card .chat-row { border-radius: 0; }
+  .sidebar[data-tab-panel="chats"] .pinned-card .chat-row { border-radius: var(--r-row); }
   .sidebar[data-tab-panel="chats"] .pinned-card .tg-row-front:first-child::before {
     display: none;
   }
@@ -2622,7 +2622,7 @@ html[data-tract-theme="light"]
 .sidebar .chat-row {
   min-height: 76px;
   padding: 10px 16px;
-  border-radius: 0;
+  border-radius: var(--r-row);
 }
 .sidebar .chat-row-head strong {
   font-size: 16.5px;
