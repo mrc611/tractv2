@@ -2100,6 +2100,9 @@ html[data-tract-theme="light"] .sidebar[data-tab-panel="chats"] .filter-row.tg-p
 html[data-tract-theme="light"] .sidebar[data-tab-panel="chats"] .chat-row:active {
   background: #00000008;
 }
+html[data-tract-theme="light"] .sidebar .person-row:hover {
+  background: #e8e8ed;
+}
 html[data-tract-theme="light"] .sidebar[data-tab-panel="chats"] .tg-row-front::before,
 html[data-tract-theme="light"] .sidebar[data-tab-panel="chats"] .chat-row.editing::before {
   background: #00000012;
@@ -2585,6 +2588,20 @@ html[data-tract-theme="light"]
    equal-specificity ties against the desktop rules in globals.css. */
 :root:not([data-tract-theme="light"]) .sidebar {
   background: #1a252b;
+}
+/* Rows blend into the list at rest; hover is the highlight. The front was
+   var(--sidebar) (#101b19) — darker than the #1a252b list — so rows looked
+   raised at rest and hover (var(--surface) = list bg) flattened them. */
+:root:not([data-tract-theme="light"]) .sidebar .tg-row-front {
+  background: #1a252b;
+}
+@media (hover: hover) {
+  :root:not([data-tract-theme="light"]) .sidebar .chat-row:not(.selected):hover {
+    background: #26353b;
+  }
+  :root:not([data-tract-theme="light"]) .sidebar .person-row:hover {
+    background: color-mix(in srgb, #ffffff 7%, transparent);
+  }
 }
 .sidebar {
   position: relative;
