@@ -508,12 +508,12 @@ kbd {
   white-space: nowrap;
 }
 .filter-row > button:hover {
-  background: #252e39;
+  background: #1f2f2a;
 }
 .filter-row > button.active,
 .filter-options.active {
-  background: #2c3f3a;
-  color: #b2d4ff;
+  background: #1f3a33;
+  color: #7fe0c2;
 }
 .filter-row > button span {
   margin-left: 6px;
@@ -523,8 +523,8 @@ kbd {
   justify-content: center;
   height: 15px;
   min-width: 18px;
-  background: #40594f;
-  color: #bbd9ff;
+  background: #2f8a72;
+  color: #e6fff6;
   border-radius: 4px;
   padding: 0 3px;
   line-height: 15px;
