@@ -428,6 +428,8 @@ export const stories = pgTable(
     // Publication lifetime in hours (Telegram: 6/12/24, 24 by default).
     periodHours: integer("period_hours").notNull().default(24),
     text: text("text").notNull().default(""),
+    // Playback length in seconds for video stories (0 for photo/text).
+    durationSeconds: integer("duration_seconds").notNull().default(0),
     mime: text("mime"),
     data: bytea("data"),
     createdAt: timestamp("created_at", { withTimezone: true })

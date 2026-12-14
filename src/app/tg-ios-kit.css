@@ -3351,11 +3351,13 @@ html[data-tract-theme="light"] .tg-access-key-copy.copied { color: var(--accent)
   position: absolute;
   inset: 0;
 }
-.tg-story-media img {
+.tg-story-media img,
+.tg-story-media video {
   width: 100%;
   height: 100%;
   object-fit: cover;
   display: block;
+  background: #000;
 }
 .tg-story-caption {
   position: absolute;
@@ -3383,70 +3385,306 @@ html[data-tract-theme="light"] .tg-access-key-copy.copied { color: var(--accent)
   overflow: hidden auto;
   background: linear-gradient(160deg, #0f766e, #6d28d9 58%, #db2777);
 }
-.tg-story-composer {
-  width: min(420px, 100%);
-  padding: 20px 16px 16px;
-  border-radius: 22px;
-  background: #26353b;
+/* Story camera: fullscreen capture (photo by default, swipe/tap between
+   ЭФИР / ВИДЕО / ФОТО), then a preview stage with caption and term chips. */
+.tg-cam {
+  position: fixed;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(480px, 100vw);
+  z-index: 140;
+  background: #000;
+  color: #fff;
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
-  animation: tg-confirm-pop 0.2s cubic-bezier(0.32, 0.72, 0, 1);
-}
-.tg-story-composer strong {
-  font-size: 17px;
-  font-weight: 600;
-  color: #fff;
-  text-align: center;
-}
-.tg-story-preview {
-  height: 300px;
-  border-radius: 16px;
   overflow: hidden;
-  display: grid;
-  place-items: center;
-  background: linear-gradient(160deg, #0f766e, #6d28d9 58%, #db2777);
-  color: #fff;
-  font-size: 22px;
-  font-weight: 700;
-  text-align: center;
-  padding: 18px;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
+  animation: tg-confirm-fade 0.18s ease;
 }
-.tg-story-preview img {
+.tg-cam-frame {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+  touch-action: pan-y;
+}
+.tg-cam-video,
+.tg-cam-frame.preview img,
+.tg-cam-preview-video {
+  position: absolute;
+  inset: 0;
   width: 100%;
   height: 100%;
   object-fit: cover;
   display: block;
+  background: #000;
 }
-.tg-story-composer textarea {
-  width: 100%;
-  min-height: 64px;
-  resize: none;
-  border-radius: 12px;
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  background: rgba(255, 255, 255, 0.07);
-  color: #fff;
-  padding: 10px 12px;
-  font: inherit;
-  font-size: 15px;
+.tg-cam-video.mirrored {
+  transform: scaleX(-1);
 }
-.tg-story-composer textarea::placeholder {
-  color: #9aa1aa;
-}
-.tg-story-composer-row {
+.tg-cam-topbar {
+  position: absolute;
+  top: calc(10px + env(safe-area-inset-top));
+  left: 12px;
+  right: 12px;
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
   gap: 10px;
+  z-index: 5;
 }
-.tg-story-periods {
+.tg-cam-topicons {
+  display: flex;
+  gap: 8px;
+  margin-left: auto;
+}
+.tg-cam-topicons button {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  border: 0;
+  background: rgba(0, 0, 0, 0.42);
+  color: #fff;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  flex: none;
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+.tg-cam-topicons button:active {
+  filter: brightness(1.5);
+}
+.tg-cam-error {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  padding: 24px;
+  text-align: center;
+  color: #d7dee6;
+}
+.tg-cam-error p {
+  margin: 0;
+  max-width: 340px;
+  line-height: 1.45;
+  font-size: 15px;
+}
+.tg-cam-error-btn {
+  min-height: 44px;
+  padding: 0 18px;
+  border-radius: 999px;
+  border: 0;
+  background: var(--accent);
+  color: var(--accent-ink);
+  font: inherit;
+  font-weight: 600;
   display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+}
+.tg-cam-recbar {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 4px;
+  background: rgba(255, 255, 255, 0.25);
+  z-index: 6;
+}
+.tg-cam-recbar i {
+  display: block;
+  height: 100%;
+  background: #ff3b30;
+  transition: width 0.2s linear;
+}
+.tg-cam-rectimer {
+  position: absolute;
+  top: calc(60px + env(safe-area-inset-top));
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 13px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.5);
+  font-size: 13px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  z-index: 5;
+  white-space: nowrap;
+}
+.tg-cam-recdot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #ff3b30;
+  animation: tg-cam-blink 1s ease-in-out infinite;
+}
+@keyframes tg-cam-blink {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.25;
+  }
+}
+.tg-cam-controls {
+  flex: none;
+  display: grid;
+  place-items: center;
+  padding: 14px 16px 2px;
+  background: #000;
+}
+.tg-cam-shutter {
+  width: 74px;
+  height: 74px;
+  border-radius: 50%;
+  border: 4px solid #fff;
+  background: transparent;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  padding: 0;
+  transition: transform 0.15s ease;
+}
+.tg-cam-shutter::after {
+  content: "";
+  width: 58px;
+  height: 58px;
+  border-radius: 50%;
+  background: #fff;
+}
+.tg-cam-shutter.video::after {
+  width: 28px;
+  height: 28px;
+  background: #ff3b30;
+}
+.tg-cam-shutter.recording::after {
+  display: none;
+}
+.tg-cam-shutter:active {
+  transform: scale(0.92);
+}
+.tg-cam-shutter-stop {
+  width: 26px;
+  height: 26px;
+  border-radius: 6px;
+  background: #ff3b30;
+}
+.tg-cam-live-btn {
+  min-height: 54px;
+  padding: 0 28px;
+  border-radius: 999px;
+  border: 0;
+  background: #ff3b30;
+  color: #fff;
+  font: inherit;
+  font-size: 16px;
+  font-weight: 650;
+  cursor: pointer;
+}
+.tg-cam-live-btn:active {
+  filter: brightness(1.2);
+}
+.tg-cam-bottombar {
+  flex: none;
+  display: grid;
+  grid-template-columns: 56px 1fr 56px;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 14px calc(12px + env(safe-area-inset-bottom));
+  background: #000;
+}
+.tg-cam-side-btn {
+  width: 46px;
+  height: 46px;
+  border-radius: 50%;
+  border: 0;
+  background: rgba(255, 255, 255, 0.14);
+  color: #fff;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  justify-self: center;
+}
+.tg-cam-side-btn:active {
+  filter: brightness(1.5);
+}
+.tg-cam-modes {
+  display: flex;
+  justify-content: center;
+  gap: clamp(14px, 6vw, 30px);
+}
+.tg-cam-mode {
+  border: 0;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.55);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  padding: 10px 4px;
+  cursor: pointer;
+  transition:
+    color 0.15s ease,
+    transform 0.15s ease;
+}
+.tg-cam-mode.on {
+  color: #fff;
+  transform: scale(1.14);
+}
+.tg-cam-mode:active {
+  color: #fff;
+}
+.tg-cam-preview-head {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+.tg-cam-preview-head .avatar {
+  display: block;
+  box-shadow: 0 1px 6px rgba(0, 0, 0, 0.4);
+  flex: none;
+}
+.tg-cam-preview-head span {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.tg-cam-preview-head strong {
+  font-size: 15px;
+  font-weight: 650;
+  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.55);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tg-cam-preview-head small {
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.78);
+  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.55);
+}
+.tg-cam-publishbar {
+  flex: none;
+  background: #000;
+  padding: 12px 14px calc(12px + env(safe-area-inset-bottom));
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.tg-cam-periods {
+  display: flex;
   gap: 6px;
 }
-.tg-story-periods button {
+.tg-cam-periods button {
   min-height: 34px;
   padding: 0 13px;
   border-radius: 999px;
@@ -3458,87 +3696,75 @@ html[data-tract-theme="light"] .tg-access-key-copy.copied { color: var(--accent)
   font-weight: 550;
   cursor: pointer;
 }
-.tg-story-periods button.on {
+.tg-cam-periods button.on {
   background: var(--accent);
   border-color: transparent;
   color: var(--accent-ink);
 }
-.tg-story-periods button:active {
-  filter: brightness(1.15);
-}
-.tg-story-periods button:disabled {
+.tg-cam-periods button:disabled {
   opacity: 0.5;
 }
-.tg-story-count {
-  font-size: 12px;
-  color: #9aa1aa;
+.tg-cam-captionrow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.tg-cam-retake {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  border: 0;
+  background: rgba(255, 255, 255, 0.14);
+  color: #fff;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
   flex: none;
 }
-html[data-tract-theme="light"] .tg-story-periods button {
-  background: #ffffff;
-  border-color: #d9d9de;
-  color: #111114;
-}
-html[data-tract-theme="light"] .tg-story-periods button.on {
-  background: var(--accent);
-  border-color: transparent;
-  color: var(--accent-ink);
-}
-html[data-tract-theme="light"] .tg-story-count {
-  color: #8e8e93;
-}
-.tg-story-action,
-.tg-story-publish {
-  width: 100%;
-  min-height: 44px;
-  border-radius: 12px;
-  border: 0;
-  font-size: 16px;
-  font-weight: 550;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 7px;
-  cursor: pointer;
-}
-.tg-story-action {
-  background: #3a3a3c;
+.tg-cam-caption {
+  flex: 1;
+  min-width: 0;
+  height: 44px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(255, 255, 255, 0.1);
   color: #fff;
+  padding: 0 16px;
+  font: inherit;
+  font-size: 15px;
+  outline: none;
 }
-.tg-story-publish {
+.tg-cam-caption::placeholder {
+  color: rgba(255, 255, 255, 0.55);
+}
+.tg-cam-caption:disabled {
+  opacity: 0.5;
+}
+.tg-cam-count {
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.6);
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
+.tg-cam-publish {
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  border: 0;
   background: var(--accent);
   color: var(--accent-ink);
-  font-weight: 650;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  flex: none;
 }
-.tg-story-action:active,
-.tg-story-publish:active {
-  filter: brightness(1.18);
-}
-.tg-story-action:disabled,
-.tg-story-publish:disabled {
+.tg-cam-publish:disabled,
+.tg-cam-retake:disabled {
   opacity: 0.45;
 }
-html[data-tract-theme="light"] .tg-story-composer {
-  background: #f2f2f7;
-}
-html[data-tract-theme="light"] .tg-story-composer strong {
-  color: #111114;
-}
-html[data-tract-theme="light"] .tg-story-composer textarea {
-  background: #fff;
-  border-color: #d9d9de;
-  color: #111114;
-}
-html[data-tract-theme="light"] .tg-story-composer textarea::placeholder {
-  color: #8e8e93;
-}
-html[data-tract-theme="light"] .tg-story-action {
-  background: #ffffff;
-  color: #111114;
-}
-html[data-tract-theme="light"] .tg-story-publish {
-  background: var(--accent);
-  color: var(--accent-ink);
+.tg-cam-retake:active,
+.tg-cam-publish:active {
+  filter: brightness(1.2);
 }
 
 /* Accent lens: the resting highlight is a tint of the brand colour, never a

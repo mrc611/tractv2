@@ -2026,7 +2026,7 @@ async function handlePost(
     if (action === "story-create") {
       await limit("story-create:" + uid, 60);
       const kind = value(b.kind, 12);
-      if (!["photo", "text"].includes(kind)) fail("Неверный тип сторис");
+      if (!["photo", "video", "text"].includes(kind)) fail("Неверный тип сторис");
       // Telegram publication terms: 6, 12 or 24 hours (24 by default).
       const periodHours = [6, 12, 24].includes(Number(b.periodHours))
         ? Number(b.periodHours)
@@ -2036,6 +2036,14 @@ async function handlePost(
         typeof b.text === "string" ? b.text.trim().slice(0, 200) : "";
       let mime: string | null = null;
       let data: Buffer | null = null;
+      const rawDuration = Number(b.duration);
+      const durationSeconds =
+        kind === "video" &&
+        Number.isFinite(rawDuration) &&
+        rawDuration > 0 &&
+        rawDuration <= 60
+          ? Math.round(rawDuration)
+          : 0;
       if (kind === "photo") {
         const media = mediaData(b.media);
         const comma = media.indexOf(",");
@@ -2046,6 +2054,22 @@ async function handlePost(
         data = Buffer.from(media.slice(comma + 1), "base64");
         if (!data.length || data.length > 4500000)
           fail("Фото слишком большое");
+      } else if (kind === "video") {
+        // Up to 60 seconds of camera/library video (Telegram parity). The
+        // generic mediaData() cap is sized for photos, so video parses its
+        // own data URL with a larger ceiling (25 MB of bytes).
+        const media = typeof b.media === "string" ? b.media : "";
+        const match =
+          /^data:(video\/(?:webm|mp4))(?:;codecs=[^;]+)?;base64,[A-Za-z0-9+/=]+$/i.exec(
+            media,
+          );
+        const mimeType = match ? match[1].toLowerCase() : "";
+        if (!mimeType || media.length > 36000000)
+          fail("Формат видео не поддерживается");
+        mime = mimeType;
+        data = Buffer.from(media.slice(media.indexOf(",") + 1), "base64");
+        if (!data.length || data.length > 25000000)
+          fail("Видео слишком большое");
       } else if (!text) {
         fail("Введите текст сторис");
       }
@@ -2056,7 +2080,16 @@ async function handlePost(
         .where(lt(stories.createdAt, new Date(Date.now() - 172800000)));
       await db
         .insert(stories)
-        .values({ id, userId: uid, kind, periodHours, text, mime, data });
+        .values({
+          id,
+          userId: uid,
+          kind,
+          periodHours,
+          text,
+          durationSeconds,
+          mime,
+          data,
+        });
       publish(me.workspace);
       return json({ id });
     }

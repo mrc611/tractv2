@@ -86,12 +86,14 @@ export type Call = {
 export type Story = {
   id: string;
   userId: string;
-  kind: "photo" | "text";
+  kind: "photo" | "video" | "text";
   // Publication lifetime in hours (Telegram offers 6/12/24; 24 is default).
   periodHours: number;
   // Caption for photo stories, body for text stories. Photo bytes are served
   // from /api/story/<id> and never ride along in the snapshot.
   text: string;
+  // Playback length in seconds for video stories (0 for photo/text).
+  duration?: number;
   createdAt: string;
 };
 export type Snapshot = {

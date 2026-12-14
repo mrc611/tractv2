@@ -33,7 +33,6 @@ import {
   MessageCircle,
   WifiOff,
   Signal,
-  Image as ImageIcon,
   Trash2,
   CheckCheck,
 } from "lucide-react";
@@ -57,6 +56,7 @@ import {
   useTGMobileViewport,
 } from "./tg-ios-kit";
 import { tapHaptic } from "@/lib/haptics";
+import { StoryCamera } from "./StoryCamera";
 export type Section = "chats" | "calls" | "contacts" | "saved";
 export function Rail({
   section,
@@ -142,11 +142,12 @@ function storyTimeAgo(iso: string) {
 }
 // Telegram story parameters: publication terms of 6/12/24 hours (24 by
 // default), a photo segment shows for about 5 seconds, captions are capped
-// at 200 characters, and video segments run up to 60 seconds (video stories
-// are not supported yet). Text stories get reading time scaled by length.
-const STORY_PERIODS = [6, 12, 24] as const;
+// at 200 characters, and video segments run up to 60 seconds. Text stories
+// get reading time scaled by length.
 function storyDurationMs(story: Story) {
   if (story.kind === "photo") return 5000;
+  if (story.kind === "video")
+    return Math.min(60000, Math.max(1000, (story.duration || 15) * 1000));
   return Math.min(15000, Math.max(5000, 5000 + story.text.length * 25));
 }
 type RemoteChannel = {
@@ -236,11 +237,7 @@ export function Sidebar({
     [composeSearch, setComposeSearch] = useState(""),
     [revealed, setRevealed] = useState<string | null>(null),
     [storyComposer, setStoryComposer] = useState(false),
-    [storyText, setStoryText] = useState(""),
-    [storyPhoto, setStoryPhoto] = useState<string | null>(null),
-    [storyPublishing, setStoryPublishing] = useState(false),
     [storyViewerUser, setStoryViewerUser] = useState<string | null>(null),
-    [storyPeriod, setStoryPeriod] = useState<number>(24),
     [storyIndex, setStoryIndex] = useState(0);
   const mobile = useTGMobileViewport(),
     composeListRef = useRef<HTMLDivElement | null>(null);
@@ -286,7 +283,6 @@ export function Sidebar({
       ?.scrollIntoView({ block: "start" });
   };
   const pressTimer = useRef<number | null>(null);
-  const storyFileRef = useRef<HTMLInputElement>(null);
   const clearPress = () => {
     if (pressTimer.current !== null) {
       window.clearTimeout(pressTimer.current);
@@ -390,50 +386,6 @@ export function Sidebar({
     return () => window.clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentStory?.id, safeStoryIndex, viewerStories.length]);
-  const pickStoryPhoto = async (file: File) => {
-    try {
-      const url = URL.createObjectURL(file);
-      const img = await new Promise<HTMLImageElement>((resolve, reject) => {
-        const image = new Image();
-        image.onload = () => resolve(image);
-        image.onerror = reject;
-        image.src = url;
-      });
-      const scale = Math.min(
-        1,
-        1080 / Math.max(img.naturalWidth, img.naturalHeight, 1),
-      );
-      const canvas = document.createElement("canvas");
-      canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
-      canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
-      canvas.getContext("2d")?.drawImage(img, 0, 0, canvas.width, canvas.height);
-      URL.revokeObjectURL(url);
-      setStoryPhoto(canvas.toDataURL("image/jpeg", 0.82));
-    } catch {
-      onNotify?.("Не удалось открыть фото");
-    }
-  };
-  const publishStory = async () => {
-    setStoryPublishing(true);
-    try {
-      await api("story-create", {
-        kind: storyPhoto ? "photo" : "text",
-        ...(storyPhoto ? { media: storyPhoto } : {}),
-        text: storyText.trim().slice(0, 200),
-        periodHours: storyPeriod,
-      });
-      setStoryComposer(false);
-      setStoryPhoto(null);
-      setStoryText("");
-      setStoryPeriod(24);
-      onDataChanged?.();
-      onNotify?.("Сторис опубликована");
-    } catch (e) {
-      onNotify?.((e as Error).message);
-    } finally {
-      setStoryPublishing(false);
-    }
-  };
   const deleteCurrentStory = async () => {
     if (!currentStory) return;
     try {
@@ -917,22 +869,19 @@ export function Sidebar({
                 type="button"
                 className="tg-circle-btn"
                 aria-label="Секретные чаты"
-                aria-pressed={filter === "secret"}
-                onClick={() => setFilter(filter === "secret" ? "all" : "secret")}
+                onClick={() => onNotify?.("Функционал в разработке")}
               >
                 <ShieldCheck size={18} />
               </button>
+              <button
+                type="button"
+                className="tg-circle-btn"
+                aria-label="Добавить сторис"
+                onClick={() => setStoryComposer(true)}
+              >
+                <Plus size={18} />
+              </button>
               <span className="tg-compose-wrap">
-                <button
-                  type="button"
-                  className="tg-circle-btn"
-                  aria-label="Новый чат"
-                  aria-haspopup="menu"
-                  aria-expanded={composeOpen}
-                  onClick={() => (onCompose ? setComposeOpen(true) : onNew())}
-                >
-                  <Plus size={18} />
-                </button>
                 <IconButton
                   icon={SquarePen}
                   label="Новый чат"
@@ -1594,92 +1543,16 @@ export function Sidebar({
         </div>
       )}
       {storyComposer && (
-        <div
-          className="tg-confirm-backdrop"
-          onClick={() => {
-            if (!storyPublishing) setStoryComposer(false);
+        <StoryCamera
+          me={data.me}
+          onClose={() => setStoryComposer(false)}
+          onPublished={() => {
+            setStoryComposer(false);
+            onDataChanged?.();
+            onNotify?.("Сторис опубликована");
           }}
-        >
-          <div
-            className="tg-story-composer"
-            role="dialog"
-            aria-modal="true"
-            aria-label="Новая сторис"
-            onClick={(event) => event.stopPropagation()}
-          >
-            <strong>Новая сторис</strong>
-            <div className="tg-story-preview">
-              {storyPhoto ? (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img src={storyPhoto} alt="Фото сторис" />
-              ) : (
-                <span>{storyText.trim() || "Текст сторис"}</span>
-              )}
-            </div>
-            <textarea
-              value={storyText}
-              onChange={(event) => setStoryText(event.target.value.slice(0, 200))}
-              maxLength={200}
-              placeholder={storyPhoto ? "Подпись (необязательно)" : "Напишите текст сторис…"}
-              aria-label={storyPhoto ? "Подпись к сторис" : "Текст сторис"}
-            />
-            <div className="tg-story-composer-row">
-              <div
-                className="tg-story-periods"
-                role="group"
-                aria-label="Срок публикации сторис"
-              >
-                {STORY_PERIODS.map((hours) => (
-                  <button
-                    key={hours}
-                    type="button"
-                    className={storyPeriod === hours ? "on" : ""}
-                    aria-pressed={storyPeriod === hours}
-                    disabled={storyPublishing}
-                    onClick={() => setStoryPeriod(hours)}
-                  >
-                    {hours} ч
-                  </button>
-                ))}
-              </div>
-              <span className="tg-story-count">{storyText.length}/200</span>
-            </div>
-            <input
-              ref={storyFileRef}
-              type="file"
-              accept="image/*"
-              hidden
-              onChange={(event) => {
-                const file = event.target.files?.[0];
-                event.target.value = "";
-                if (file) void pickStoryPhoto(file);
-              }}
-            />
-            <button
-              type="button"
-              className="tg-story-action"
-              onClick={() => storyFileRef.current?.click()}
-            >
-              <ImageIcon size={17} /> {storyPhoto ? "Заменить фото" : "Добавить фото"}
-            </button>
-            <button
-              type="button"
-              className="tg-story-publish"
-              disabled={storyPublishing || (!storyPhoto && !storyText.trim())}
-              onClick={() => void publishStory()}
-            >
-              {storyPublishing ? "Публикуем…" : "Опубликовать"}
-            </button>
-            <button
-              type="button"
-              className="tg-story-action"
-              disabled={storyPublishing}
-              onClick={() => setStoryComposer(false)}
-            >
-              Отмена
-            </button>
-          </div>
-        </div>
+          notify={(message) => onNotify?.(message)}
+        />
       )}
       {currentStory && (
         <div
@@ -1763,6 +1636,20 @@ export function Sidebar({
                   <img
                     src={withBase(`/api/story/${currentStory.id}`)}
                     alt="Сторис"
+                  />
+                  {currentStory.text && (
+                    <p className="tg-story-caption">{currentStory.text}</p>
+                  )}
+                </>
+              ) : currentStory.kind === "video" ? (
+                <>
+                  <video
+                    key={currentStory.id}
+                    src={withBase(`/api/story/${currentStory.id}`)}
+                    autoPlay
+                    playsInline
+                    onEnded={() => stepStory(1)}
+                    className="tg-story-video"
                   />
                   {currentStory.text && (
                     <p className="tg-story-caption">{currentStory.text}</p>

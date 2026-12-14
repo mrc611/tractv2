@@ -587,6 +587,7 @@ export async function snapshot(u: DbUser): Promise<Snapshot> {
           kind: stories.kind,
           periodHours: stories.periodHours,
           text: stories.text,
+          durationSeconds: stories.durationSeconds,
           createdAt: stories.createdAt,
         })
         .from(stories)
@@ -711,8 +712,9 @@ export async function snapshot(u: DbUser): Promise<Snapshot> {
           : c.status,
       createdAt: c.createdAt.toISOString(),
     })),
-    stories: storyRows.map((s) => ({
+    stories: storyRows.map(({ durationSeconds, ...s }) => ({
       ...s,
+      duration: durationSeconds,
       kind: s.kind as Snapshot["stories"][number]["kind"],
       createdAt: s.createdAt.toISOString(),
     })),
