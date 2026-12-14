@@ -11,7 +11,7 @@ import {
   Zap,
   ZapOff,
 } from "lucide-react";
-import { api } from "@/lib/types";
+import { withBase } from "@/lib/base";
 import type { Person } from "@/lib/types";
 import { Avatar } from "./ui";
 
@@ -63,12 +63,30 @@ function probeVideoDuration(file: Blob): Promise<number> {
   });
 }
 
-function blobToDataUrl(blob: Blob): Promise<string> {
+function uploadStory(form: FormData, onProgress: (pct: number) => void): Promise<void> {
   return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result || ""));
-    reader.onerror = reject;
-    reader.readAsDataURL(blob);
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", withBase("/api/story/upload"));
+    xhr.upload.onprogress = (event) => {
+      if (event.lengthComputable)
+        onProgress(Math.round((event.loaded / event.total) * 100));
+    };
+    xhr.onload = () => {
+      if (xhr.status >= 200 && xhr.status < 300) {
+        resolve();
+        return;
+      }
+      let message = "Не удалось опубликовать сторис";
+      try {
+        message =
+          (JSON.parse(xhr.responseText) as { error?: string }).error || message;
+      } catch {
+        /* keep the fallback message */
+      }
+      reject(new Error(message));
+    };
+    xhr.onerror = () => reject(new Error("Ошибка сети при загрузке"));
+    xhr.send(form);
   });
 }
 
@@ -100,6 +118,7 @@ export function StoryCamera({
   const [caption, setCaption] = useState("");
   const [period, setPeriod] = useState<number>(24);
   const [publishing, setPublishing] = useState(false);
+  const [uploadPct, setUploadPct] = useState(0);
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -384,26 +403,38 @@ export function StoryCamera({
     setStage("camera");
   };
 
+  // The raw binary goes to /api/story/upload (no base64): the server probes
+  // it and transcodes to the delivery spec in the background, so publish()
+  // returns as soon as the upload lands and the story shows its poster
+  // while the encode finishes.
   const publish = async () => {
     if (!captured || publishing) return;
     setPublishing(true);
+    setUploadPct(0);
     try {
-      const media =
+      const blob =
         captured.kind === "photo"
-          ? captured.dataUrl
-          : await blobToDataUrl(captured.blob);
-      await api("story-create", {
-        kind: captured.kind,
-        media,
-        text: caption.trim().slice(0, 200),
-        periodHours: period,
-        ...(captured.kind === "video" ? { duration: captured.duration } : {}),
-      });
+          ? await (await fetch(captured.dataUrl)).blob()
+          : captured.blob;
+      const form = new FormData();
+      const ext = blob.type.includes("mp4")
+        ? "mp4"
+        : blob.type.includes("webm")
+          ? "webm"
+          : blob.type.includes("png")
+            ? "png"
+            : "jpg";
+      form.append("file", blob, `story.${ext}`);
+      form.append("kind", captured.kind);
+      form.append("text", caption.trim().slice(0, 200));
+      form.append("periodHours", String(period));
+      await uploadStory(form, setUploadPct);
       onPublished();
     } catch (e) {
       notify((e as Error).message);
     } finally {
       setPublishing(false);
+      setUploadPct(0);
     }
   };
 
@@ -652,7 +683,11 @@ export function StoryCamera({
                 <button
                   type="button"
                   className="tg-cam-publish"
-                  aria-label="Опубликовать сторис"
+                  aria-label={
+                    publishing
+                      ? `Загрузка ${uploadPct}%`
+                      : "Опубликовать сторис"
+                  }
                   disabled={publishing}
                   onClick={() => void publish()}
                 >

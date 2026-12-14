@@ -430,6 +430,13 @@ export const stories = pgTable(
     text: text("text").notNull().default(""),
     // Playback length in seconds for video stories (0 for photo/text).
     durationSeconds: integer("duration_seconds").notNull().default(0),
+    // Uploads are transcoded asynchronously (see /api/story/upload): a story
+    // is visible with its poster while processing, then flips to ready.
+    // Legacy rows written by the JSON story-create action keep their bytes
+    // in `data` with status ready.
+    status: text("status").notNull().default("ready"),
+    filePath: text("file_path"),
+    posterPath: text("poster_path"),
     mime: text("mime"),
     data: bytea("data"),
     createdAt: timestamp("created_at", { withTimezone: true })

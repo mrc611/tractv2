@@ -58,8 +58,11 @@ services:
       TURN_AUTH_SECRET: ${TURN_AUTH_SECRET:-}
       TELEGRAM_BOT_SECRET: ${TELEGRAM_BOT_SECRET:-}
       TRACT_PUBLIC_URL: ${TRACT_PUBLIC_URL:-}
+      STORY_FILES_DIR: /app/data/stories
     ports:
       - "${APP_BIND_ADDRESS:-0.0.0.0}:${APP_PORT:-3000}:3000"
+    volumes:
+      - tract-stories:/app/data/stories
     healthcheck:
       test:
         - CMD
@@ -157,6 +160,8 @@ services:
 volumes:
   tract-postgres:
     name: tract-postgres
+  tract-stories:
+    name: tract-stories
 
 networks:
   tract-internal:

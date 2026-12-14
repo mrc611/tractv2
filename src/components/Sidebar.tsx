@@ -1630,7 +1630,26 @@ export function Sidebar({
               onClick={() => stepStory(1)}
             />
             <div className="tg-story-media">
-              {currentStory.kind === "photo" ? (
+              {currentStory.kind === "text" ? (
+                <div className="tg-story-textbody">{currentStory.text}</div>
+              ) : currentStory.status === "processing" ? (
+                currentStory.hasPoster ? (
+                  <>
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={withBase(
+                        `/api/story/${currentStory.id}?poster=1`,
+                      )}
+                      alt="Сторис обрабатывается"
+                    />
+                    {currentStory.text && (
+                      <p className="tg-story-caption">{currentStory.text}</p>
+                    )}
+                  </>
+                ) : (
+                  <div className="tg-story-textbody">Обработка…</div>
+                )
+              ) : currentStory.kind === "photo" ? (
                 <>
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img
@@ -1641,7 +1660,7 @@ export function Sidebar({
                     <p className="tg-story-caption">{currentStory.text}</p>
                   )}
                 </>
-              ) : currentStory.kind === "video" ? (
+              ) : (
                 <>
                   <video
                     key={currentStory.id}
@@ -1655,8 +1674,6 @@ export function Sidebar({
                     <p className="tg-story-caption">{currentStory.text}</p>
                   )}
                 </>
-              ) : (
-                <div className="tg-story-textbody">{currentStory.text}</div>
               )}
             </div>
           </div>

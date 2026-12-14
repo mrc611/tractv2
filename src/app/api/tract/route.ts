@@ -72,6 +72,7 @@ import {
   value,
   visibleAvatar,
 } from "@/lib/server";
+import { removeStoryFiles } from "@/lib/story-media";
 export const dynamic = "force-dynamic";
 // SDP is a line protocol: the final CRLF is required by WebRTC parsers.
 function sessionDescription(input: unknown) {
@@ -2096,9 +2097,15 @@ async function handlePost(
     if (action === "story-delete") {
       await limit("story-delete:" + uid, 60);
       const id = value(b.id, 160);
+      const [doomed] = await db
+        .select({ filePath: stories.filePath, posterPath: stories.posterPath })
+        .from(stories)
+        .where(and(eq(stories.id, id), eq(stories.userId, uid)))
+        .limit(1);
       await db
         .delete(stories)
         .where(and(eq(stories.id, id), eq(stories.userId, uid)));
+      if (doomed) await removeStoryFiles([doomed.filePath, doomed.posterPath]);
       publish(me.workspace);
       return json({ ok: true });
     }

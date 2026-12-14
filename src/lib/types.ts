@@ -94,6 +94,11 @@ export type Story = {
   text: string;
   // Playback length in seconds for video stories (0 for photo/text).
   duration?: number;
+  // Server transcode state for uploaded media; absent on legacy rows.
+  status?: "processing" | "ready" | "failed";
+  // A poster frame exists at /api/story/<id>?poster=1 (shown while the
+  // video itself is still processing or loading).
+  hasPoster?: boolean;
   createdAt: string;
 };
 export type Snapshot = {

@@ -57,7 +57,7 @@ RUN ln -sfn /app/node_modules/drizzle-orm /usr/local/lib/node_modules/drizzle-or
 COPY --chown=tract:tract package.json drizzle.config.ts ./
 COPY --chown=tract:tract tsconfig.json ./tsconfig.json
 COPY --chown=tract:tract src/db ./src/db
-COPY --chown=tract:tract src/lib/password.ts src/lib/server-errors.ts src/lib/changelog.ts src/lib/channels.ts ./src/lib/
+COPY --chown=tract:tract src/lib/password.ts src/lib/server-errors.ts src/lib/changelog.ts src/lib/channels.ts src/lib/story-media.ts ./src/lib/
 COPY --chown=tract:tract scripts/initialize.ts ./scripts/initialize.ts
 COPY --chown=tract:tract scripts/ensure-tract-channel.ts ./scripts/ensure-tract-channel.ts
 COPY --chown=tract:tract scripts/migrate-logins.ts ./scripts/migrate-logins.ts
@@ -67,7 +67,9 @@ COPY --chown=tract:tract scripts/migrate-recovery.ts ./scripts/migrate-recovery.
 COPY --chown=tract:tract scripts/drop-legacy-secret-relay.mjs ./scripts/drop-legacy-secret-relay.mjs
 COPY --chown=tract:tract scripts/drop-legacy-schema-columns.mjs ./scripts/drop-legacy-schema-columns.mjs
 COPY --chown=tract:tract scripts/container-start.sh ./scripts/container-start.sh
-RUN chmod 0555 ./scripts/container-start.sh
+RUN chmod 0555 ./scripts/container-start.sh \
+ && mkdir -p /app/data/stories \
+ && chown -R tract:tract /app/data
 USER tract
 EXPOSE 3000
 STOPSIGNAL SIGTERM

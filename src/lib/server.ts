@@ -34,6 +34,7 @@ import {
 } from "drizzle-orm";
 import { randomBytes, randomUUID, createHash } from "node:crypto";
 import { cookies, headers } from "next/headers";
+import { removeStoryFiles } from "./story-media";
 import { ApiError } from "./server-errors";
 import { checkPassword, hashPassword } from "./password";
 import type { Person, Snapshot } from "./types";
@@ -327,7 +328,15 @@ export async function snapshot(u: DbUser): Promise<Snapshot> {
       .delete(calls)
       .where(lt(calls.createdAt, new Date(now - 90 * 86400000)));
     // Stories expire after their own period (6/12/24 h); rows past the
-    // widest window are removed for everyone.
+    // widest window are removed for everyone, files along with them.
+    const staleStories = await db
+      .select({ filePath: stories.filePath, posterPath: stories.posterPath })
+      .from(stories)
+      .where(lt(stories.createdAt, new Date(now - 172800000)));
+    if (staleStories.length)
+      await removeStoryFiles(
+        staleStories.flatMap((s) => [s.filePath, s.posterPath]),
+      );
     await db
       .delete(stories)
       .where(lt(stories.createdAt, new Date(now - 172800000)));
@@ -588,6 +597,8 @@ export async function snapshot(u: DbUser): Promise<Snapshot> {
           periodHours: stories.periodHours,
           text: stories.text,
           durationSeconds: stories.durationSeconds,
+          status: stories.status,
+          posterPath: stories.posterPath,
           createdAt: stories.createdAt,
         })
         .from(stories)
@@ -601,7 +612,9 @@ export async function snapshot(u: DbUser): Promise<Snapshot> {
         .limit(200)
     : [];
   const storyRows = storyRowsRaw.filter(
-    (s) => s.createdAt.getTime() + s.periodHours * 3600000 > Date.now(),
+    (s) =>
+      s.status !== "failed" &&
+      s.createdAt.getTime() + s.periodHours * 3600000 > Date.now(),
   );
   return {
     me: {
@@ -712,9 +725,11 @@ export async function snapshot(u: DbUser): Promise<Snapshot> {
           : c.status,
       createdAt: c.createdAt.toISOString(),
     })),
-    stories: storyRows.map(({ durationSeconds, ...s }) => ({
+    stories: storyRows.map(({ durationSeconds, posterPath, status, ...s }) => ({
       ...s,
       duration: durationSeconds,
+      status: (status || "ready") as Snapshot["stories"][number]["status"],
+      hasPoster: !!posterPath,
       kind: s.kind as Snapshot["stories"][number]["kind"],
       createdAt: s.createdAt.toISOString(),
     })),
