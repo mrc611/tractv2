@@ -504,7 +504,7 @@ kbd {
   line-height: 27px;
   padding: 0 10px;
   border-radius: 7px;
-  color: #94a0af;
+  color: #9fb3a8;
   white-space: nowrap;
 }
 .filter-row > button:hover {
@@ -628,7 +628,7 @@ kbd {
   letter-spacing: -0.25px;
 }
 .chat-row-head strong > svg {
-  color: #89c7ac;
+  color: #7fe0c2;
   display: inline;
   margin-right: 1px;
   vertical-align: -1px;
@@ -638,16 +638,16 @@ kbd {
   align-items: center;
   gap: 2px;
   font-size: 10px;
-  color: #8290a0;
+  color: #8fa89e;
   font-variant-numeric: tabular-nums;
   line-height: 1.4;
   white-space: nowrap;
 }
 .row-time svg {
-  color: #7bafd9;
+  color: #7fe0c2;
 }
 .selected .row-time {
-  color: #a1b7ce;
+  color: #9fd9c8;
 }
 .chat-row-preview {
   min-height: 17px;
@@ -657,7 +657,7 @@ kbd {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: #909caa;
+  color: #8fa89e;
   font-size: 15px;
   line-height: 1.45;
   letter-spacing: -0.16px;
@@ -2243,7 +2243,7 @@ html[data-tract-theme="light"] .photo-content.photo-missing::after {
 }
 .segmented-tabs button.selected {
   background: #30423d;
-  color: #c6dffa;
+  color: #7fe0c2;
   box-shadow: 0 1px 3px #0002;
 }
 .info-note {
