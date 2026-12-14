@@ -595,7 +595,7 @@ kbd {
   background: color-mix(in srgb, var(--accent) 8%, transparent);
 }
 .chat-row.selected {
-  background: color-mix(in srgb, var(--accent) 30%, transparent);
+  background: transparent;
   border-color: color-mix(in srgb, var(--accent) 55%, transparent);
   box-shadow: inset 3px 0 0 #57e0b8;
 }
@@ -9328,7 +9328,7 @@ html[data-keyboard="open"] .post-editor {
     background: color-mix(in srgb, var(--accent) 10%, transparent);
   }
   .chat-row.selected {
-    background: color-mix(in srgb, var(--accent) 32%, transparent);
+    background: transparent;
     border: 0;
     box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent);
   }
