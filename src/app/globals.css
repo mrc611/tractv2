@@ -56,11 +56,11 @@
   --text: #eaf3fb;
   --muted: #adbed2;
   --dim: #96abc4;
-  --blue: #57e0b8;
-  --accent: #57e0b8;
-  --accent-hover: #7aecd0;
+  --blue: #b7fff9;
+  --accent: #b7fff9;
+  --accent-hover: #cefffc;
   --accent-ink: #07231c;
-  --accent-wash: rgba(87, 224, 184, 0.16);
+  --accent-wash: rgba(183, 255, 249, 0.16);
   --green: #4ecfa5;
   --danger: #ffa1a7;
   --sent: #123f36;
@@ -137,7 +137,7 @@ button:disabled {
 }
 button:focus-visible,
 a:focus-visible {
-  outline: 2px solid #57e0b8;
+  outline: 2px solid var(--accent);
   outline-offset: 3px;
 }
 html,
@@ -197,8 +197,8 @@ button svg {
   vertical-align: middle;
 }
 ::selection {
-  background: #57e0b8;
-  color: #07231c;
+  background: var(--accent);
+  color: var(--accent-ink);
 }
 * {
   scrollbar-width: thin;
@@ -512,8 +512,8 @@ kbd {
 }
 .filter-row > button.active,
 .filter-options.active {
-  background: #57e0b8;
-  color: #07231c;
+  background: var(--accent);
+  color: var(--accent-ink);
 }
 .filter-row > button span {
   margin-left: 6px;
@@ -524,7 +524,7 @@ kbd {
   height: 15px;
   min-width: 18px;
   background: #07231c;
-  color: #57e0b8;
+  color: #b7fff9;
   border-radius: 4px;
   padding: 0 3px;
   line-height: 15px;
@@ -597,7 +597,7 @@ kbd {
 .chat-row.selected {
   background: transparent;
   border-color: color-mix(in srgb, var(--accent) 55%, transparent);
-  box-shadow: inset 3px 0 0 #57e0b8;
+  box-shadow: inset 3px 0 0 var(--accent);
 }
 .chat-row.selected + .chat-row {
   margin-top: 2px;
@@ -2471,7 +2471,7 @@ html[data-tract-theme="light"] .photo-content.photo-missing::after {
   box-shadow: 0 1px 3px rgba(0,0,0,0.3);
 }
 .toggle.on {
-  background: var(--accent, #57e0b8);
+  background: var(--accent, #b7fff9);
 }
 .toggle.on span {
   background: #fff;
@@ -5291,7 +5291,7 @@ html[data-tract-theme="light"] .photo-content.photo-missing::after {
 .auth-submit {
   box-shadow:
     inset 0 1px 0 #ffffff38,
-    0 10px 26px #57e0b833;
+    0 10px 26px color-mix(in srgb, var(--accent) 20%, transparent);
   transition:
     transform 0.12s ease,
     box-shadow 0.2s ease,
@@ -9277,8 +9277,8 @@ html[data-keyboard="open"] .post-editor {
     color: #ffffff;
   }
   .desk-tab.active {
-    background: #57e0b8;
-    color: #07231c;
+    background: var(--accent);
+    color: var(--accent-ink);
   }
   .sidebar-top {
     padding: 8px 8px 6px;
@@ -9298,7 +9298,7 @@ html[data-keyboard="open"] .post-editor {
     color: #a7bacd;
   }
   .search-box:focus-within {
-    box-shadow: 0 0 0 2px #57e0b84d;
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 30%, transparent);
   }
   .search-box input {
     font-size: 14px;
@@ -9356,13 +9356,13 @@ html[data-keyboard="open"] .post-editor {
     min-width: 20px;
     height: 20px;
     border-radius: 10px;
-    background: #57e0b8;
-    color: #07231c;
+    background: var(--accent);
+    color: var(--accent-ink);
     font-size: 12px;
   }
   .selected .unread-badge {
     background: #ffffff;
-    color: #57e0b8;
+    color: #0b8577;
   }
   .sidebar-footer {
     background: transparent;
@@ -9455,7 +9455,7 @@ html[data-keyboard="open"] .post-editor {
   }
   .message-author {
     font-size: 15px;
-    color: #57e0b8;
+    color: var(--accent);
     margin-bottom: 2px;
   }
   .message-meta,
@@ -9475,7 +9475,7 @@ html[data-keyboard="open"] .post-editor {
     border-radius: 12px;
   }
   .composer:focus-within {
-    box-shadow: 0 0 0 2px #57e0b84d;
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 30%, transparent);
   }
   .composer textarea {
     font-size: 15px;
