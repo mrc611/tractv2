@@ -28,13 +28,14 @@ import {
   Plus,
   Check,
   Menu,
+  Megaphone,
+  X,
   MessageCircle,
   WifiOff,
   Signal,
   Image as ImageIcon,
   Trash2,
   CheckCheck,
-  X,
 } from "lucide-react";
 import {
   Avatar,
@@ -49,7 +50,12 @@ import { withBase } from "@/lib/base";
 import { isDraftChatId } from "@/lib/secret-store";
 import { stripRichText } from "@/lib/rich-text";
 import { api, preview, subscriberLabel, time } from "@/lib/types";
-import { TGHeader, TGPillTabs, TGSwipeableRow } from "./tg-ios-kit";
+import {
+  TGHeader,
+  TGPillTabs,
+  TGSwipeableRow,
+  useTGMobileViewport,
+} from "./tg-ios-kit";
 import { tapHaptic } from "@/lib/haptics";
 export type Section = "chats" | "calls" | "contacts" | "saved";
 export function Rail({
@@ -157,6 +163,7 @@ export function Sidebar({
   active,
   onSelect,
   onNew,
+  onCompose,
   onPerson,
   onContact,
   onDataChanged,
@@ -190,6 +197,7 @@ export function Sidebar({
   active: string;
   onSelect: (id: string) => void;
   onNew: () => void;
+  onCompose?: (kind: "direct" | "group" | "secret" | "channel") => void;
   onPerson: (p: Person) => void;
   onContact: (p: Person) => void;
   onDataChanged?: () => void;
@@ -224,6 +232,8 @@ export function Sidebar({
     [peek, setPeek] = useState<Chat | null>(null),
     [callFilter, setCallFilter] = useState<"all" | "missed">("all"),
     [navMenu, setNavMenu] = useState(false),
+    [composeOpen, setComposeOpen] = useState(false),
+    [composeSearch, setComposeSearch] = useState(""),
     [revealed, setRevealed] = useState<string | null>(null),
     [storyComposer, setStoryComposer] = useState(false),
     [storyText, setStoryText] = useState(""),
@@ -232,6 +242,49 @@ export function Sidebar({
     [storyViewerUser, setStoryViewerUser] = useState<string | null>(null),
     [storyPeriod, setStoryPeriod] = useState<number>(24),
     [storyIndex, setStoryIndex] = useState(0);
+  const mobile = useTGMobileViewport(),
+    composeListRef = useRef<HTMLDivElement | null>(null);
+  const closeCompose = () => {
+    setComposeOpen(false);
+    setComposeSearch("");
+  };
+  const pickCompose = (kind: "direct" | "group" | "secret" | "channel") => {
+    closeCompose();
+    if (onCompose) onCompose(kind);
+    else onNew();
+  };
+  const composeContacts = useMemo(() => {
+    const q = composeSearch.trim().toLowerCase().replace(/^@/, "");
+    return data.people
+      .filter(
+        (p) =>
+          p.id !== data.me.id &&
+          (data.me.role === "admin" || data.contactIds.includes(p.id)),
+      )
+      .filter(
+        (p) =>
+          !q ||
+          p.name.toLowerCase().includes(q) ||
+          (p.handle || "").toLowerCase().includes(q),
+      )
+      .sort((a, b) => a.name.localeCompare(b.name, "ru"));
+  }, [data.people, data.me.id, data.me.role, data.contactIds, composeSearch]);
+  const composeGroups = useMemo(() => {
+    const groups: [string, Person[]][] = [];
+    for (const p of composeContacts) {
+      const first = (p.name.trim()[0] || "#").toUpperCase();
+      const key = /[\p{L}0-9]/u.test(first) && first !== "Ё" ? first : first === "Ё" ? "Е" : "#";
+      const last = groups[groups.length - 1];
+      if (last && last[0] === key) last[1].push(p);
+      else groups.push([key, [p]]);
+    }
+    return groups;
+  }, [composeContacts]);
+  const scrollToLetter = (letter: string) => {
+    composeListRef.current
+      ?.querySelector(`[data-letter="${CSS.escape(letter)}"]`)
+      ?.scrollIntoView({ block: "start" });
+  };
   const pressTimer = useRef<number | null>(null);
   const storyFileRef = useRef<HTMLInputElement>(null);
   const clearPress = () => {
@@ -502,22 +555,29 @@ export function Sidebar({
     return { contactGroups, contactLetters };
   }, [data.people, data.me.id, data.contactIds, mode, q]);
   const listRef = useRef<HTMLDivElement>(null);
+  // Chats that actually render as rows: everything except the saved cloud
+  // and the Messenger-style invisible never-written conversations
+  // (device-local drafts, empty direct rooms incl. legacy ones, untouched
+  // local secret chats). The «Все» badge counts exactly these, so the
+  // number never exceeds the visible rows.
+  const visibleChats = useMemo(() => {
+    if (mode !== "chats") return [];
+    return data.chats.filter(
+      (c) =>
+        c.kind !== "saved" &&
+        !isDraftChatId(c.id) &&
+        !(c.kind === "direct" &&
+          c.hasMessages === false &&
+          !data.messages.some((m) => m.chatId === c.id)) &&
+        !(c.kind === "secret" &&
+          !data.messages.some((m) => m.chatId === c.id)),
+    );
+  }, [data.chats, data.messages, mode]);
   const filtered = useMemo(() => {
     if (mode !== "chats") return [];
-    return data.chats
+    return visibleChats
       .filter(
         (c) =>
-          c.kind !== "saved" &&
-          // Messenger-style invisibility for never-written conversations:
-          // device-local drafts, empty direct rooms (opened and left
-          // without sending, incl. legacy ones) and untouched local secret
-          // chats do not clutter the chat list.
-          !isDraftChatId(c.id) &&
-          !(c.kind === "direct" &&
-            c.hasMessages === false &&
-            !data.messages.some((m) => m.chatId === c.id)) &&
-          !(c.kind === "secret" &&
-            !data.messages.some((m) => m.chatId === c.id)) &&
           (!q ||
             c.name.toLowerCase().includes(q) ||
             data.messages.some(
@@ -542,7 +602,17 @@ export function Sidebar({
           new Date(last.get(b.id)?.createdAt || b.createdAt).getTime() -
           new Date(last.get(a.id)?.createdAt || a.createdAt).getTime(),
       );
-  }, [data.chats, data.messages, mode, q, filter, last]);
+  }, [visibleChats, data.messages, mode, q, filter, last]);
+  const askDeleteChat = (c: Chat) =>
+    setConfirmDelete({
+      kind: "chat",
+      title: "Удалить чат",
+      text:
+        c.kind === "secret"
+          ? `Секретный чат с ${c.name} исчезнет на этом устройстве и у собеседника без возможности восстановления?`
+          : `Удалить чат с ${c.name} без возможности восстановления?`,
+      ids: [c.id],
+    });
   const swipeRow = (
     id: string,
     label: string,
@@ -681,7 +751,20 @@ export function Sidebar({
         {rowBody}
       </button>
     );
-    return c.kind === "secret" ? row : swipeRow(
+    // Secret chats get the same swipe delete as every other row (mute is a
+    // server action and makes no sense without a server row, so it is the
+    // only action omitted); deleting goes through the relay in act().
+    if (c.kind === "secret") {
+      return swipeRow(c.id, "Удалить", () => askDeleteChat(c), row, [
+        {
+          label: "Удалить",
+          tone: "danger",
+          icon: <Trash2 size={18} />,
+          onAction: () => askDeleteChat(c),
+        },
+      ]);
+    }
+    return swipeRow(
       c.id,
       c.muted ? "Включить звук" : "Убрать звук",
       () => onMuteChat(c.id),
@@ -697,13 +780,7 @@ export function Sidebar({
           label: "Удалить",
           tone: "danger",
           icon: <Trash2 size={18} />,
-          onAction: () =>
-            setConfirmDelete({
-              kind: "chat",
-              title: "Удалить чат",
-              text: `Удалить чат с ${c.name} без возможности восстановления?`,
-              ids: [c.id],
-            }),
+          onAction: () => askDeleteChat(c),
         },
       ],
     );
@@ -840,25 +917,70 @@ export function Sidebar({
                 type="button"
                 className="tg-circle-btn"
                 aria-label="Секретные чаты"
-                onClick={() => onNotify?.("Функционал в разработке")}
+                aria-pressed={filter === "secret"}
+                onClick={() => setFilter(filter === "secret" ? "all" : "secret")}
               >
                 <ShieldCheck size={18} />
               </button>
-              <button
-                type="button"
-                className="tg-circle-btn"
-                aria-label="Добавить сторис"
-                onClick={() => setStoryComposer(true)}
-              >
-                <Plus size={18} />
-              </button>
-              <IconButton
-                icon={SquarePen}
-                label="Новый чат"
-                onClick={onNew}
-                className="compose-new"
-                size={18}
-              />
+              <span className="tg-compose-wrap">
+                <button
+                  type="button"
+                  className="tg-circle-btn"
+                  aria-label="Новый чат"
+                  aria-haspopup="menu"
+                  aria-expanded={composeOpen}
+                  onClick={() => (onCompose ? setComposeOpen(true) : onNew())}
+                >
+                  <Plus size={18} />
+                </button>
+                <IconButton
+                  icon={SquarePen}
+                  label="Новый чат"
+                  onClick={() => (onCompose ? setComposeOpen(true) : onNew())}
+                  className="compose-new"
+                  size={18}
+                />
+                {composeOpen && !mobile && (
+                  <>
+                    <button
+                      type="button"
+                      className="tg-compose-backdrop"
+                      aria-label="Закрыть меню"
+                      onClick={closeCompose}
+                    />
+                    <div
+                      className="tg-compose-menu"
+                      role="menu"
+                      aria-label="Новый чат"
+                    >
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => pickCompose("group")}
+                      >
+                        <UsersRound size={20} />
+                        Создать группу
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => pickCompose("secret")}
+                      >
+                        <LockKeyhole size={20} />
+                        Создать секретный чат
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => pickCompose("channel")}
+                      >
+                        <Megaphone size={20} />
+                        Создать канал
+                      </button>
+                    </div>
+                  </>
+                )}
+              </span>
             </>
           ) : (
             <IconButton
@@ -896,7 +1018,7 @@ export function Sidebar({
           <TGPillTabs
             label="Фильтры чатов"
             options={[
-              { id: "all", label: "Все", count: data.chats.filter((c) => c.kind !== "saved").length },
+              { id: "all", label: "Все", count: visibleChats.length || undefined },
               {
                 id: "direct",
                 label: "Личные",
@@ -1650,6 +1772,105 @@ export function Sidebar({
                 <div className="tg-story-textbody">{currentStory.text}</div>
               )}
             </div>
+          </div>
+        </div>
+      )}
+      {composeOpen && mobile && (
+        <div
+          className="tg-compose-sheet"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Написать сообщение"
+        >
+          <div className="tg-compose-sheet-head">
+            <span className="tg-compose-head-btn" aria-hidden="true">
+              <Menu size={20} />
+            </span>
+            <strong>Написать сообщение</strong>
+            <button
+              type="button"
+              className="tg-compose-head-btn"
+              aria-label="Закрыть"
+              onClick={closeCompose}
+            >
+              <X size={20} />
+            </button>
+          </div>
+          <div className="tg-compose-sheet-search">
+            <SearchBox
+              value={composeSearch}
+              onChange={setComposeSearch}
+              placeholder="Поиск"
+            />
+          </div>
+          <div className="tg-compose-actions">
+            <button type="button" onClick={() => pickCompose("group")}>
+              <UsersRound size={24} />
+              Создать группу
+            </button>
+            <button type="button" onClick={() => pickCompose("direct")}>
+              <UserRoundPlus size={24} />
+              Создать контакт
+            </button>
+            <button type="button" onClick={() => pickCompose("secret")}>
+              <LockKeyhole size={24} />
+              Создать секретный чат
+            </button>
+            <button type="button" onClick={() => pickCompose("channel")}>
+              <Megaphone size={24} />
+              Создать канал
+            </button>
+          </div>
+          <div className="tg-compose-listwrap">
+            <div className="tg-compose-list" ref={composeListRef}>
+              {composeGroups.map(([letter, people]) => (
+                <div key={letter} data-letter={letter}>
+                  <div className="tg-compose-letter">{letter}</div>
+                  {people.map((p) => (
+                    <button
+                      type="button"
+                      className="tg-compose-person"
+                      key={p.id}
+                      onClick={() => {
+                        closeCompose();
+                        onContact(p);
+                      }}
+                    >
+                      <Avatar
+                        name={p.name}
+                        src={p.avatar}
+                        size={46}
+                        online={p.online}
+                      />
+                      <span className="row-copy">
+                        <strong>{p.name}</strong>
+                        <small>{p.online ? "в сети" : "был(а) недавно"}</small>
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              ))}
+              {!composeContacts.length && (
+                <Empty
+                  icon={Search}
+                  title="Контакт не найден"
+                  text="Попробуйте изменить запрос."
+                />
+              )}
+            </div>
+            {composeGroups.length > 1 && (
+              <nav className="tg-compose-rail" aria-label="Буквы">
+                {composeGroups.map(([letter]) => (
+                  <button
+                    type="button"
+                    key={letter}
+                    onClick={() => scrollToLetter(letter)}
+                  >
+                    {letter}
+                  </button>
+                ))}
+              </nav>
+            )}
           </div>
         </div>
       )}

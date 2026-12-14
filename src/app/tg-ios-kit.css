@@ -2751,6 +2751,10 @@ html[data-tract-theme="light"]
 }
 :root:not([data-tract-theme="light"]) .sidebar .contact-letter {
   color: #8e8e93;
+  /* The sticky letter header sits on the list, so its fill must be the list
+     background (#1a252b), not var(--sidebar) (#101b19) from globals.css —
+     otherwise every letter renders as a dark band over the rows. */
+  background: #1a252b;
 }
 .sidebar .contacts-view .invite-row {
   min-height: 56px;
@@ -3543,4 +3547,228 @@ html[data-tract-theme="light"] .tg-story-publish {
 html[data-tract-theme="light"] .tg-tabs .tg-tab-indicator {
   background: color-mix(in srgb, var(--accent) 20%, transparent);
   box-shadow: inset 0 1px 0 #ffffff1f;
+}
+
+/* Compose entry point: desktop popover menu from the pen button, and the
+   mobile "Написать сообщение" sheet with action rows, a letter-grouped
+   contact list and an alphabet rail (Telegram layout). */
+.tg-compose-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.tg-compose-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 118;
+  border: 0;
+  background: transparent;
+  cursor: default;
+}
+.tg-compose-menu {
+  position: absolute;
+  top: calc(100% + 10px);
+  right: 0;
+  z-index: 120;
+  min-width: 256px;
+  padding: 6px;
+  border-radius: 14px;
+  background: #26353b;
+  box-shadow: 0 16px 48px rgba(0, 0, 0, 0.55);
+  animation: tg-compose-in 0.16s ease-out;
+}
+@keyframes tg-compose-in {
+  from { opacity: 0; transform: translateY(-4px) scale(0.99); }
+  to { opacity: 1; transform: none; }
+}
+.tg-compose-menu button {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 11px 12px;
+  border: 0;
+  border-radius: 9px;
+  background: none;
+  color: #ffffff;
+  font: inherit;
+  font-size: 15.5px;
+  text-align: left;
+  cursor: pointer;
+}
+.tg-compose-menu button:hover {
+  background: rgba(255, 255, 255, 0.08);
+}
+.tg-compose-menu button:active {
+  background: rgba(255, 255, 255, 0.14);
+}
+html[data-tract-theme="light"] .tg-compose-menu {
+  background: #ffffff;
+  box-shadow: 0 16px 48px rgba(60, 60, 67, 0.22);
+}
+html[data-tract-theme="light"] .tg-compose-menu button {
+  color: #111114;
+}
+html[data-tract-theme="light"] .tg-compose-menu button:hover {
+  background: #e8e8ed;
+}
+
+.tg-compose-sheet {
+  position: fixed;
+  inset: 0;
+  z-index: 130;
+  display: flex;
+  flex-direction: column;
+  background: #1a252b;
+  color: #ffffff;
+  animation: tg-compose-sheet-in 0.24s ease-out;
+}
+@keyframes tg-compose-sheet-in {
+  from { transform: translateY(24px); opacity: 0.6; }
+  to { transform: none; opacity: 1; }
+}
+.tg-compose-sheet-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: calc(env(safe-area-inset-top) + 10px) 14px 6px;
+}
+.tg-compose-sheet-head strong {
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+.tg-compose-head-btn {
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  flex: none;
+  border: 0;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.09);
+  color: #ffffff;
+}
+button.tg-compose-head-btn {
+  cursor: pointer;
+}
+button.tg-compose-head-btn:active {
+  background: rgba(255, 255, 255, 0.18);
+}
+.tg-compose-sheet-search {
+  padding: 8px 16px 4px;
+}
+.tg-compose-sheet-search .search-box {
+  background: rgba(255, 255, 255, 0.09);
+  border: 0;
+  border-radius: 12px;
+  min-height: 44px;
+}
+.tg-compose-actions {
+  padding: 10px 0 6px;
+}
+.tg-compose-actions button {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  width: 100%;
+  padding: 13px 20px;
+  border: 0;
+  border-bottom: 0.5px solid rgba(255, 255, 255, 0.08);
+  background: none;
+  color: #ffffff;
+  font: inherit;
+  font-size: 17px;
+  text-align: left;
+  cursor: pointer;
+}
+.tg-compose-actions button:active {
+  background: rgba(255, 255, 255, 0.08);
+}
+.tg-compose-listwrap {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+.tg-compose-list {
+  flex: 1;
+  min-width: 0;
+  overflow-y: auto;
+  padding: 4px 0 calc(env(safe-area-inset-bottom) + 16px);
+  scroll-padding-top: 8px;
+}
+.tg-compose-letter {
+  padding: 16px 20px 4px;
+  color: #8ba0b4;
+  font-size: 13px;
+  font-weight: 500;
+}
+.tg-compose-person {
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  width: 100%;
+  padding: 7px 20px;
+  border: 0;
+  background: none;
+  color: #ffffff;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.tg-compose-person:active {
+  background: rgba(255, 255, 255, 0.08);
+}
+.tg-compose-rail {
+  position: absolute;
+  right: 5px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  max-height: 92%;
+  overflow: hidden;
+}
+.tg-compose-rail button {
+  padding: 1.5px 5px;
+  border: 0;
+  background: none;
+  color: #8ba0b4;
+  font: inherit;
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1.25;
+  cursor: pointer;
+}
+.tg-compose-rail button:active {
+  color: var(--accent);
+}
+html[data-tract-theme="light"] .tg-compose-sheet {
+  background: #f2f2f7;
+  color: #111114;
+}
+html[data-tract-theme="light"] .tg-compose-head-btn {
+  background: #ffffff;
+  color: #111114;
+  box-shadow: 0 1px 4px rgba(60, 60, 67, 0.14);
+}
+html[data-tract-theme="light"] .tg-compose-sheet-search .search-box {
+  background: #ffffff;
+}
+html[data-tract-theme="light"] .tg-compose-actions button {
+  color: #111114;
+  border-bottom-color: #d9d9de;
+}
+html[data-tract-theme="light"] .tg-compose-person {
+  color: #111114;
+}
+html[data-tract-theme="light"] .tg-compose-letter {
+  color: #8e8e93;
+}
+html[data-tract-theme="light"] .tg-compose-rail button {
+  color: #8e8e93;
 }

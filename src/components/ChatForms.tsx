@@ -39,6 +39,7 @@ export function ChatForm({
   onDone,
   action,
   initialKind = "direct",
+  onSecretPick,
 }: {
   data: Snapshot;
   edit?: Chat;
@@ -46,6 +47,7 @@ export function ChatForm({
   onDone: (id: string) => void;
   action: Action;
   initialKind?: Chat["kind"];
+  onSecretPick?: (person: Person) => void;
 }) {
   const [kind, setKind] = useState<Chat["kind"]>(
       edit ? (edit.kind === "channel" ? "channel" : "group") : initialKind,
@@ -165,14 +167,16 @@ export function ChatForm({
           ? edit.kind === "channel"
             ? "Настройки канала"
             : "Настройки группы"
-          : "Новый чат"
+          : kind === "secret"
+            ? "Новый секретный чат"
+            : "Новый чат"
       }
       kicker={edit ? "УПРАВЛЕНИЕ ЧАТОМ" : undefined}
       onClose={onClose}
       className={edit ? "" : "tg-new-chat-dialog"}
     >
       <form onSubmit={submit} className={`dialog-body form-stack${edit ? "" : " tg-new-chat-form"}`}>
-        {!edit && (
+        {!edit && kind !== "secret" && (
           <div className="segmented-tabs">
             {(
               [
@@ -204,7 +208,7 @@ export function ChatForm({
             ))}
           </div>
         )}
-        {!edit && (
+        {!edit && kind !== "secret" && (
           <p className="info-note">
             Каналы находятся в разработке — создание временно недоступно.
             Существующие каналы продолжают работать.
@@ -283,6 +287,10 @@ export function ChatForm({
                   : undefined
               }
               onClick={() => {
+                if (kind === "secret") {
+                  onSecretPick?.(p);
+                  return;
+                }
                 if (kind === "direct") {
                   openDirect(p);
                   return;
