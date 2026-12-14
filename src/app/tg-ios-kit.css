@@ -70,6 +70,44 @@
   background: var(--border);
   pointer-events: none;
 }
+/* Swipe actions live BEHIND the front row at every width. These rules used
+   to exist only inside the mobile media query, so on desktop the strip
+   rendered in normal flow as a stray bar above each chat row. */
+.tg-row-actions {
+  position: absolute;
+  inset: 0 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 8px;
+  background: transparent;
+}
+.tg-row-action-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  transform-origin: right center;
+}
+.tg-row-action-wrap .tg-row-action {
+  position: static;
+  width: 100%;
+  height: 52px;
+  border-radius: 18px;
+  display: grid;
+  place-items: center;
+  color: #fff;
+  padding: 0;
+  font-size: 0;
+}
+.tg-row-action-wrap .tg-row-action.warn { background: #c98a2e; }
+.tg-row-action-wrap .tg-row-action.danger { background: #e5484d; }
+.tg-row-action-label {
+  font-size: 11px;
+  line-height: 1.1;
+  color: #9aa1aa;
+  white-space: nowrap;
+}
 
 .thread-content.tg-thread-content:has(.message-group) {
   justify-content: flex-end;
