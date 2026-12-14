@@ -514,7 +514,7 @@ html[data-tract-theme="dark"] { color-scheme: dark; }
   }
   :where(html:not([data-tract-theme="dark"])) .chat-row:not(.selected):hover { background: #e8e8ed; }
   :where(html:not([data-tract-theme="dark"])) .chat-row.selected {
-    background: #dcecff;
+    background: transparent;
     border-color: transparent;
     box-shadow: none;
   }
