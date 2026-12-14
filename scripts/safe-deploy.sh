@@ -26,4 +26,3 @@ echo "Deploying application (database stays running)..."
 
 echo "Deploy finished."
 docker compose ps
-SH
