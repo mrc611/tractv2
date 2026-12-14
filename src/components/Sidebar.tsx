@@ -411,22 +411,29 @@ export function Sidebar({
     return { contactGroups, contactLetters };
   }, [data.people, data.me.id, data.contactIds, mode, q]);
   const listRef = useRef<HTMLDivElement>(null);
+  // Chats that actually render as rows: everything except the saved cloud
+  // and the Messenger-style invisible never-written conversations
+  // (device-local drafts, empty direct rooms incl. legacy ones, untouched
+  // local secret chats). The «Все» badge counts exactly these, so the
+  // number never exceeds the visible rows.
+  const visibleChats = useMemo(() => {
+    if (mode !== "chats") return [];
+    return data.chats.filter(
+      (c) =>
+        c.kind !== "saved" &&
+        !isDraftChatId(c.id) &&
+        !(c.kind === "direct" &&
+          c.hasMessages === false &&
+          !data.messages.some((m) => m.chatId === c.id)) &&
+        !(c.kind === "secret" &&
+          !data.messages.some((m) => m.chatId === c.id)),
+    );
+  }, [data.chats, data.messages, mode]);
   const filtered = useMemo(() => {
     if (mode !== "chats") return [];
-    return data.chats
+    return visibleChats
       .filter(
         (c) =>
-          c.kind !== "saved" &&
-          // Messenger-style invisibility for never-written conversations:
-          // device-local drafts, empty direct rooms (opened and left
-          // without sending, incl. legacy ones) and untouched local secret
-          // chats do not clutter the chat list.
-          !isDraftChatId(c.id) &&
-          !(c.kind === "direct" &&
-            c.hasMessages === false &&
-            !data.messages.some((m) => m.chatId === c.id)) &&
-          !(c.kind === "secret" &&
-            !data.messages.some((m) => m.chatId === c.id)) &&
           (!q ||
             c.name.toLowerCase().includes(q) ||
             data.messages.some(
@@ -451,7 +458,17 @@ export function Sidebar({
           new Date(last.get(b.id)?.createdAt || b.createdAt).getTime() -
           new Date(last.get(a.id)?.createdAt || a.createdAt).getTime(),
       );
-  }, [data.chats, data.messages, mode, q, filter, last]);
+  }, [visibleChats, data.messages, mode, q, filter, last]);
+  const askDeleteChat = (c: Chat) =>
+    setConfirmDelete({
+      kind: "chat",
+      title: "Удалить чат",
+      text:
+        c.kind === "secret"
+          ? `Секретный чат с ${c.name} исчезнет на этом устройстве и у собеседника без возможности восстановления?`
+          : `Удалить чат с ${c.name} без возможности восстановления?`,
+      ids: [c.id],
+    });
   const swipeRow = (
     id: string,
     label: string,
@@ -590,7 +607,20 @@ export function Sidebar({
         {rowBody}
       </button>
     );
-    return c.kind === "secret" ? row : swipeRow(
+    // Secret chats get the same swipe delete as every other row (mute is a
+    // server action and makes no sense without a server row, so it is the
+    // only action omitted); deleting goes through the relay in act().
+    if (c.kind === "secret") {
+      return swipeRow(c.id, "Удалить", () => askDeleteChat(c), row, [
+        {
+          label: "Удалить",
+          tone: "danger",
+          icon: <Trash2 size={18} />,
+          onAction: () => askDeleteChat(c),
+        },
+      ]);
+    }
+    return swipeRow(
       c.id,
       c.muted ? "Включить звук" : "Убрать звук",
       () => onMuteChat(c.id),
@@ -606,13 +636,7 @@ export function Sidebar({
           label: "Удалить",
           tone: "danger",
           icon: <Trash2 size={18} />,
-          onAction: () =>
-            setConfirmDelete({
-              kind: "chat",
-              title: "Удалить чат",
-              text: `Удалить чат с ${c.name} без возможности восстановления?`,
-              ids: [c.id],
-            }),
+          onAction: () => askDeleteChat(c),
         },
       ],
     );
@@ -832,7 +856,7 @@ export function Sidebar({
           <TGPillTabs
             label="Фильтры чатов"
             options={[
-              { id: "all", label: "Все", count: data.chats.filter((c) => c.kind !== "saved").length },
+              { id: "all", label: "Все", count: visibleChats.length || undefined },
               {
                 id: "direct",
                 label: "Личные",

@@ -1823,6 +1823,12 @@ export default function Messenger({
         (secretTarget?.kind === "secret" || isPendingSecret)
       ) {
         const meId = dataRef.current.me.id;
+        // Local first: relay delivery is best-effort and api() has no
+        // timeout, so awaiting it would leave the chat undeleted whenever a
+        // secret-send hangs on a flaky mobile network. Drop the local copy
+        // immediately, then fan the delete out in the background — the peer
+        // picks the envelope up on their next poll anyway.
+        let relayPeer: Person | undefined;
         if (isPendingSecret) {
           // Never messaged: the peer never learned about this chat, so
           // there is nobody to notify — it just stops being re-injected.
@@ -1830,15 +1836,9 @@ export default function Messenger({
         } else {
           const peerId = (secretTarget ?? pendingSecret.current?.chat)
             ?.memberIds.find((id) => id !== meId);
-          const peerPerson = peerId
+          relayPeer = peerId
             ? dataRef.current.people.find((p) => p.id === peerId)
             : undefined;
-          if (peerId && peerPerson)
-            await deliverSecret({
-              peer: peerPerson,
-              kind: "chat-delete",
-              chatId: cid,
-            }).catch(() => false);
           removeLocalChat(meId, cid);
         }
         setData((current) => mergeSecret(current));
@@ -1849,6 +1849,12 @@ export default function Messenger({
               )?.id || ""
             : id,
         );
+        if (relayPeer)
+          void deliverSecret({
+            peer: relayPeer,
+            kind: "chat-delete",
+            chatId: cid,
+          }).catch(() => false);
         return { ok: true };
       }
       pending.current++;
