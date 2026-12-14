@@ -29,7 +29,7 @@ import {
 import { createPortal } from "react-dom";
 import { X } from "lucide-react";
 import { swipeActionAt } from "@/lib/action-swipe";
-import { haptic, startHapticHold, stopHapticHold, tapHaptic } from "@/lib/haptics";
+import { haptic, tapHaptic } from "@/lib/haptics";
 import { animateX, bindHorizontalSwipe, swipeMotionEnabled } from "@/lib/swipe";
 
 export const TG_SPRING = { type: "spring", stiffness: 420, damping: 32, mass: 0.8 } as const;
@@ -816,18 +816,7 @@ export function TGExpandableProfileHeader({
     let pull = 0;
     let lastPull = 0;
     let lastAt = 0;
-    let holding = false;
-    // Steady vibration for as long as the finger keeps pulling.
-    const holdOn = () => {
-      if (holding) return;
-      holding = true;
-      startHapticHold();
-    };
-    const holdOff = () => {
-      if (!holding) return;
-      holding = false;
-      stopHapticHold();
-    };
+    let lastHapticPull = 0;
     const morph = (distance: number) => {
       // Once expanded the header is already full width; a further pull only
       // measures the distance to the photo viewer.
@@ -856,7 +845,7 @@ export function TGExpandableProfileHeader({
       lastPull = 0;
       lastAt = 0;
       releaseSpeed.current = 0;
-      holdOff();
+      lastHapticPull = 0;
     };
     const move = (event: TouchEvent) => {
       if (!start || event.touches.length !== 1) return;
@@ -866,7 +855,6 @@ export function TGExpandableProfileHeader({
       if (dy < -8 || (dx > 8 && dx > Math.abs(dy))) {
         start = undefined;
         pull = 0;
-        holdOff();
         settle();
         return;
       }
@@ -880,7 +868,10 @@ export function TGExpandableProfileHeader({
       lastAt = now;
       pull = dy;
       container.classList.add("tg-hero-pulling");
-      holdOn();
+      if (Math.abs(pull - lastHapticPull) >= 12) {
+        lastHapticPull = pull;
+        haptic();
+      }
       morph(pull);
     };
     const end = (event: TouchEvent) => {
@@ -889,7 +880,6 @@ export function TGExpandableProfileHeader({
       start = undefined;
       pull = 0;
       lastAt = 0;
-      holdOff();
       container.classList.remove("tg-hero-pulling");
       if (distance >= OPEN_AT && callbacks.current.onPhoto) {
         settleToCss();
@@ -907,7 +897,6 @@ export function TGExpandableProfileHeader({
       start = undefined;
       pull = 0;
       lastAt = 0;
-      holdOff();
       settle();
     };
     scroll.addEventListener("touchstart", begin, { passive: true });
@@ -915,7 +904,6 @@ export function TGExpandableProfileHeader({
     scroll.addEventListener("touchend", end);
     scroll.addEventListener("touchcancel", cancel);
     return () => {
-      holdOff();
       scroll.removeEventListener("touchstart", begin);
       scroll.removeEventListener("touchmove", move);
       scroll.removeEventListener("touchend", end);
