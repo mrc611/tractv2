@@ -9385,13 +9385,8 @@ html[data-keyboard="open"] .post-editor {
     background: transparent;
   }
   .conversation-header {
-    height: 58px;
-    flex-shrink: 0;
-    background: #1a252b;
-    border: 0;
-    border-radius: 12px;
-    padding: 0 16px;
-    box-shadow: 0 2px 18px #00000040;
+    /* Web version: no chat header bar — the message list starts at the top. */
+    display: none;
   }
   .chat-identity strong {
     font-size: 16px;
