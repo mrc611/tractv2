@@ -55,8 +55,8 @@ export function Avatar({
             <svg viewBox="0 0 54 54" fill="none" aria-hidden="true">
               <defs>
                 <linearGradient id={gradient} x1="0" y1="0" x2="1" y2="1">
-                  <stop stopColor="#477e71" />
-                  <stop offset="1" stopColor="#244d49" />
+                  <stop stopColor="#477e79" />
+                  <stop offset="1" stopColor="#244d4a" />
                 </linearGradient>
               </defs>
               <rect width="54" height="54" fill={`url(#${gradient})`} />
@@ -65,10 +65,10 @@ export function Avatar({
               <path d="m8 30 10-14 10 14-7-3-4-5-4 6Z" fill="#f7e9ce" />
               <path
                 d="M-1 44 18 22l-4 16 9-4 8 8 9-14 18 22v6H-1Z"
-                fill="#6a9a86"
+                fill="#6a9a96"
               />
-              <path d="M-2 44 12 35l9 5 10-6 12 9 13-2v15H-2Z" fill="#315f55" />
-              <path d="m0 48 15-7 13 4 10-5 17 8v7H0Z" fill="#24483f" />
+              <path d="M-2 44 12 35l9 5 10-6 12 9 13-2v15H-2Z" fill="#315f5b" />
+              <path d="m0 48 15-7 13 4 10-5 17 8v7H0Z" fill="#244845" />
             </svg>
           ) : kind === "weekend" ? (
             <svg viewBox="0 0 54 54" aria-hidden="true">
