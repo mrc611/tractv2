@@ -1544,6 +1544,7 @@ html[data-tract-theme="dark"] { color-scheme: dark; }
   .tg-tabs { top: calc(var(--app-h) - 76px - env(safe-area-inset-bottom)); }
   .sidebar .chat-row.selected { background: transparent; box-shadow: none; }
   .sidebar .chat-row { border-radius: 0; }
+  .sidebar .chat-row:hover { background: transparent; }
   .sidebar .chat-row:active { background: var(--accent-wash); }
   .tg-new-chat-dialog .dialog-heading { min-height: 72px; }
   .tg-new-chat-dialog .dialog-heading h2 { font-size: 20px; letter-spacing: -0.02em; }

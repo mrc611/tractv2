@@ -6365,6 +6365,7 @@ textarea:-webkit-autofill {
 
 /* ---------- mobile shell ---------- */
 @media (max-width: 760px) {
+  .chat-row:not(.selected):hover { background: transparent; }
   .messenger.mobile-conversation > .sidebar {
     filter: none;
     background: var(--sidebar);
