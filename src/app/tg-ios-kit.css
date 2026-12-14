@@ -2751,6 +2751,10 @@ html[data-tract-theme="light"]
 }
 :root:not([data-tract-theme="light"]) .sidebar .contact-letter {
   color: #8e8e93;
+  /* The sticky letter header sits on the list, so its fill must be the list
+     background (#1a252b), not var(--sidebar) (#101b19) from globals.css —
+     otherwise every letter renders as a dark band over the rows. */
+  background: #1a252b;
 }
 .sidebar .contacts-view .invite-row {
   min-height: 56px;
