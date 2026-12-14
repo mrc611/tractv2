@@ -14,6 +14,7 @@ import {
   messageHidden,
   messageViews,
   userDevices,
+  stories,
 } from "@/db/schema";
 import {
   and,
@@ -29,6 +30,7 @@ import {
   like,
   isNotNull,
   notExists,
+  gte,
 } from "drizzle-orm";
 import { randomBytes, randomUUID, createHash } from "node:crypto";
 import { cookies, headers } from "next/headers";
@@ -324,6 +326,11 @@ export async function snapshot(u: DbUser): Promise<Snapshot> {
     await db
       .delete(calls)
       .where(lt(calls.createdAt, new Date(now - 90 * 86400000)));
+    // Stories expire after their own period (6/12/24 h); rows past the
+    // widest window are removed for everyone.
+    await db
+      .delete(stories)
+      .where(lt(stories.createdAt, new Date(now - 172800000)));
   }
   // Photos and voice messages remain available until the message is deleted.
   // Only generic file attachments are pruned from the server after an hour.
@@ -564,6 +571,37 @@ export async function snapshot(u: DbUser): Promise<Snapshot> {
     avatar: visibleAvatar(p, u.id, contactSet),
   }));
   const [meWithDevices] = await publicUsersWithDevices([u]);
+  // Active stories of contacts (admins see the whole workspace). Metadata
+  // only — photo bytes are served per story from /api/story/[id].
+  const storyUserIds =
+    u.role === "admin"
+      ? visibleRows.map((p) => p.id)
+      : [u.id, ...contactSet];
+  // Each story carries its own publication lifetime (6/12/24 h, Telegram
+  // style); fetch the widest window (48 h) and keep only unexpired rows.
+  const storyRowsRaw = storyUserIds.length
+    ? await db
+        .select({
+          id: stories.id,
+          userId: stories.userId,
+          kind: stories.kind,
+          periodHours: stories.periodHours,
+          text: stories.text,
+          createdAt: stories.createdAt,
+        })
+        .from(stories)
+        .where(
+          and(
+            inArray(stories.userId, storyUserIds),
+            gte(stories.createdAt, new Date(Date.now() - 172800000)),
+          ),
+        )
+        .orderBy(desc(stories.createdAt))
+        .limit(200)
+    : [];
+  const storyRows = storyRowsRaw.filter(
+    (s) => s.createdAt.getTime() + s.periodHours * 3600000 > Date.now(),
+  );
   return {
     me: {
       ...meWithDevices,
@@ -672,6 +710,11 @@ export async function snapshot(u: DbUser): Promise<Snapshot> {
             : "cancelled"
           : c.status,
       createdAt: c.createdAt.toISOString(),
+    })),
+    stories: storyRows.map((s) => ({
+      ...s,
+      kind: s.kind as Snapshot["stories"][number]["kind"],
+      createdAt: s.createdAt.toISOString(),
     })),
   };
 }

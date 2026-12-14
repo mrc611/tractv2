@@ -413,6 +413,29 @@ export const seedPosts = pgTable("tract_seed_posts", {
     .defaultNow(),
 });
 
+// Stories: 24-hour photo/text posts shown as avatar rings on the chats tab.
+// Photo bytes live out of line (like avatars) and are served from
+// /api/story/[id]; the snapshot carries only metadata so polling stays cheap.
+// Rows older than a day are pruned during snapshot sweeps.
+export const stories = pgTable(
+  "tract_stories",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    kind: text("kind").notNull(),
+    // Publication lifetime in hours (Telegram: 6/12/24, 24 by default).
+    periodHours: integer("period_hours").notNull().default(24),
+    text: text("text").notNull().default(""),
+    mime: text("mime"),
+    data: bytea("data"),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [index("tract_stories_user_created").on(t.userId, t.createdAt)],
+);
 export const appKeys = pgTable("tract_app_keys", {
   id: text("id").primaryKey(),
   publicKey: text("public_key").notNull(),

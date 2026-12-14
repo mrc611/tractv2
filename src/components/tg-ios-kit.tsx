@@ -29,7 +29,12 @@ import {
 import { createPortal } from "react-dom";
 import { X } from "lucide-react";
 import { swipeActionAt } from "@/lib/action-swipe";
-import { haptic, tapHaptic } from "@/lib/haptics";
+import {
+  haptic,
+  startHapticHold,
+  stopHapticHold,
+  tapHaptic,
+} from "@/lib/haptics";
 import { animateX, bindHorizontalSwipe, swipeMotionEnabled } from "@/lib/swipe";
 
 export const TG_SPRING = { type: "spring", stiffness: 420, damping: 32, mass: 0.8 } as const;
@@ -816,7 +821,7 @@ export function TGExpandableProfileHeader({
     let pull = 0;
     let lastPull = 0;
     let lastAt = 0;
-    let lastHapticPull = 0;
+    let holding = false;
     const morph = (distance: number) => {
       // Once expanded the header is already full width; a further pull only
       // measures the distance to the photo viewer.
@@ -833,6 +838,8 @@ export function TGExpandableProfileHeader({
       element.style.borderRadius = `${HERO_RADIUS * (1 - progress)}px`;
     };
     const settle = () => {
+      holding = false;
+      stopHapticHold();
       container.classList.remove("tg-hero-pulling");
       settleToCss();
     };
@@ -845,7 +852,8 @@ export function TGExpandableProfileHeader({
       lastPull = 0;
       lastAt = 0;
       releaseSpeed.current = 0;
-      lastHapticPull = 0;
+      holding = false;
+      stopHapticHold();
     };
     const move = (event: TouchEvent) => {
       if (!start || event.touches.length !== 1) return;
@@ -868,19 +876,29 @@ export function TGExpandableProfileHeader({
       lastAt = now;
       pull = dy;
       container.classList.add("tg-hero-pulling");
-      if (Math.abs(pull - lastHapticPull) >= 12) {
-        lastHapticPull = pull;
-        haptic();
+      // A steady light buzz for the whole pull: discrete 12 ms ticks every
+      // 12 px were too weak to feel and got collapsed by haptic()'s dedupe.
+      // On iOS the switch tick is scripted here, so 26.5+ stays silent during
+      // the drag (WebKit only ticks real taps) — the release tick below is
+      // the best a web app can do there.
+      if (!holding) {
+        holding = true;
+        startHapticHold();
       }
       morph(pull);
     };
     const end = (event: TouchEvent) => {
       if (event.touches.length) return;
       const distance = pull;
+      const wasHolding = holding;
       start = undefined;
       pull = 0;
       lastAt = 0;
+      holding = false;
+      stopHapticHold();
       container.classList.remove("tg-hero-pulling");
+      // Committing to the expanded header (or the photo) gets one firm tick.
+      if (wasHolding && distance >= EXPAND_AT) haptic(20);
       if (distance >= OPEN_AT && callbacks.current.onPhoto) {
         settleToCss();
         callbacks.current.onPhoto();
@@ -904,6 +922,7 @@ export function TGExpandableProfileHeader({
     scroll.addEventListener("touchend", end);
     scroll.addEventListener("touchcancel", cancel);
     return () => {
+      stopHapticHold();
       scroll.removeEventListener("touchstart", begin);
       scroll.removeEventListener("touchmove", move);
       scroll.removeEventListener("touchend", end);

@@ -33,6 +33,7 @@ import {
   securityEvents,
   rateLimits,
   userDevices,
+  stories,
 } from "@/db/schema";
 import { TRACT_CHANNEL_ID } from "@/lib/channels";
 import {
@@ -44,6 +45,7 @@ import {
   or,
   sql,
   lte,
+  lt,
   isNull,
   desc,
   gt,
@@ -2019,6 +2021,52 @@ async function handlePost(
             ? and(mine, finished)
             : and(inArray(calls.id, ids), mine, finished),
         );
+      return json({ ok: true });
+    }
+    if (action === "story-create") {
+      await limit("story-create:" + uid, 60);
+      const kind = value(b.kind, 12);
+      if (!["photo", "text"].includes(kind)) fail("Неверный тип сторис");
+      // Telegram publication terms: 6, 12 or 24 hours (24 by default).
+      const periodHours = [6, 12, 24].includes(Number(b.periodHours))
+        ? Number(b.periodHours)
+        : 24;
+      // Telegram's base caption limit is 200 characters.
+      const text =
+        typeof b.text === "string" ? b.text.trim().slice(0, 200) : "";
+      let mime: string | null = null;
+      let data: Buffer | null = null;
+      if (kind === "photo") {
+        const media = mediaData(b.media);
+        const comma = media.indexOf(",");
+        const mimeType = media.slice(5, comma).replace(/;base64$/i, "").toLowerCase();
+        if (!["image/png", "image/jpeg", "image/webp", "image/gif"].includes(mimeType))
+          fail("Формат файла не поддерживается");
+        mime = mimeType;
+        data = Buffer.from(media.slice(comma + 1), "base64");
+        if (!data.length || data.length > 4500000)
+          fail("Фото слишком большое");
+      } else if (!text) {
+        fail("Введите текст сторис");
+      }
+      const id = randomUUID();
+      // Opportunistic cleanup; the snapshot sweep does the same every minute.
+      await db
+        .delete(stories)
+        .where(lt(stories.createdAt, new Date(Date.now() - 172800000)));
+      await db
+        .insert(stories)
+        .values({ id, userId: uid, kind, periodHours, text, mime, data });
+      publish(me.workspace);
+      return json({ id });
+    }
+    if (action === "story-delete") {
+      await limit("story-delete:" + uid, 60);
+      const id = value(b.id, 160);
+      await db
+        .delete(stories)
+        .where(and(eq(stories.id, id), eq(stories.userId, uid)));
+      publish(me.workspace);
       return json({ ok: true });
     }
     if (action === "call-start") {

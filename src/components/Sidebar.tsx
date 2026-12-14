@@ -34,6 +34,7 @@ import {
   Image as ImageIcon,
   Trash2,
   CheckCheck,
+  X,
 } from "lucide-react";
 import {
   Avatar,
@@ -43,7 +44,8 @@ import {
   Empty,
   formatDuration,
 } from "./ui";
-import type { Snapshot, Chat, Person, Call } from "@/lib/types";
+import type { Snapshot, Chat, Person, Call, Story } from "@/lib/types";
+import { withBase } from "@/lib/base";
 import { isDraftChatId } from "@/lib/secret-store";
 import { stripRichText } from "@/lib/rich-text";
 import { api, preview, subscriberLabel, time } from "@/lib/types";
@@ -123,6 +125,24 @@ export function Rail({
     </nav>
   );
 }
+function storyTimeAgo(iso: string) {
+  const mins = Math.max(
+    0,
+    Math.floor((Date.now() - new Date(iso).getTime()) / 60000),
+  );
+  if (mins < 1) return "только что";
+  if (mins < 60) return `${mins} мин назад`;
+  return `${Math.floor(mins / 60)} ч назад`;
+}
+// Telegram story parameters: publication terms of 6/12/24 hours (24 by
+// default), a photo segment shows for about 5 seconds, captions are capped
+// at 200 characters, and video segments run up to 60 seconds (video stories
+// are not supported yet). Text stories get reading time scaled by length.
+const STORY_PERIODS = [6, 12, 24] as const;
+function storyDurationMs(story: Story) {
+  if (story.kind === "photo") return 5000;
+  return Math.min(15000, Math.max(5000, 5000 + story.text.length * 25));
+}
 type RemoteChannel = {
   id: string;
   name: string;
@@ -141,6 +161,7 @@ export function Sidebar({
   onContact,
   onDataChanged,
   onCall,
+  onNotify,
   onPinChat,
   onDeleteChat,
   onDeleteCalls,
@@ -173,6 +194,7 @@ export function Sidebar({
   onContact: (p: Person) => void;
   onDataChanged?: () => void;
   onCall: (c: Call) => void;
+  onNotify?: (message: string) => void;
   onPinChat: (id: string) => void;
   onDeleteChat: (id: string) => void;
   onDeleteCalls?: (ids: string[]) => void;
@@ -202,8 +224,16 @@ export function Sidebar({
     [peek, setPeek] = useState<Chat | null>(null),
     [callFilter, setCallFilter] = useState<"all" | "missed">("all"),
     [navMenu, setNavMenu] = useState(false),
-    [revealed, setRevealed] = useState<string | null>(null);
+    [revealed, setRevealed] = useState<string | null>(null),
+    [storyComposer, setStoryComposer] = useState(false),
+    [storyText, setStoryText] = useState(""),
+    [storyPhoto, setStoryPhoto] = useState<string | null>(null),
+    [storyPublishing, setStoryPublishing] = useState(false),
+    [storyViewerUser, setStoryViewerUser] = useState<string | null>(null),
+    [storyPeriod, setStoryPeriod] = useState<number>(24),
+    [storyIndex, setStoryIndex] = useState(0);
   const pressTimer = useRef<number | null>(null);
+  const storyFileRef = useRef<HTMLInputElement>(null);
   const clearPress = () => {
     if (pressTimer.current !== null) {
       window.clearTimeout(pressTimer.current);
@@ -246,6 +276,121 @@ export function Sidebar({
     () => new Map(data.people.map((p) => [p.id, p])),
     [data.people],
   );
+  // Stories grouped by author (oldest first for viewing); the header tray
+  // shows the three authors whose latest story is newest.
+  const storiesByUser = useMemo(() => {
+    const map = new Map<string, Story[]>();
+    for (const story of data.stories ?? []) {
+      const list = map.get(story.userId);
+      if (list) list.push(story);
+      else map.set(story.userId, [story]);
+    }
+    for (const list of map.values())
+      list.sort(
+        (a, b) =>
+          new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime(),
+      );
+    return map;
+  }, [data.stories]);
+  const storyAuthors = useMemo(
+    () =>
+      [...storiesByUser.entries()]
+        .sort(
+          (a, b) =>
+            new Date(b[1].at(-1)!.createdAt).getTime() -
+            new Date(a[1].at(-1)!.createdAt).getTime(),
+        )
+        .slice(0, 3),
+    [storiesByUser],
+  );
+  // `people` excludes me, so my own stories resolve through `me` instead.
+  const storyAuthor = (userId: string) =>
+    userId === data.me.id ? data.me : persons.get(userId);
+  const viewerStories = storyViewerUser
+    ? (storiesByUser.get(storyViewerUser) ?? [])
+    : [];
+  const safeStoryIndex = Math.min(
+    storyIndex,
+    Math.max(0, viewerStories.length - 1),
+  );
+  const currentStory = viewerStories[safeStoryIndex];
+  const openStory = (userId: string) => {
+    setStoryViewerUser(userId);
+    setStoryIndex(0);
+  };
+  const stepStory = (dir: 1 | -1) => {
+    const next = safeStoryIndex + dir;
+    if (next < 0) return;
+    if (next >= viewerStories.length) {
+      setStoryViewerUser(null);
+      return;
+    }
+    setStoryIndex(next);
+  };
+  // Auto-advance through an author's stories, then close.
+  useEffect(() => {
+    if (!currentStory) return;
+    const timer = window.setTimeout(
+      () => stepStory(1),
+      storyDurationMs(currentStory),
+    );
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentStory?.id, safeStoryIndex, viewerStories.length]);
+  const pickStoryPhoto = async (file: File) => {
+    try {
+      const url = URL.createObjectURL(file);
+      const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+        const image = new Image();
+        image.onload = () => resolve(image);
+        image.onerror = reject;
+        image.src = url;
+      });
+      const scale = Math.min(
+        1,
+        1080 / Math.max(img.naturalWidth, img.naturalHeight, 1),
+      );
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
+      canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
+      canvas.getContext("2d")?.drawImage(img, 0, 0, canvas.width, canvas.height);
+      URL.revokeObjectURL(url);
+      setStoryPhoto(canvas.toDataURL("image/jpeg", 0.82));
+    } catch {
+      onNotify?.("Не удалось открыть фото");
+    }
+  };
+  const publishStory = async () => {
+    setStoryPublishing(true);
+    try {
+      await api("story-create", {
+        kind: storyPhoto ? "photo" : "text",
+        ...(storyPhoto ? { media: storyPhoto } : {}),
+        text: storyText.trim().slice(0, 200),
+        periodHours: storyPeriod,
+      });
+      setStoryComposer(false);
+      setStoryPhoto(null);
+      setStoryText("");
+      setStoryPeriod(24);
+      onDataChanged?.();
+      onNotify?.("Сторис опубликована");
+    } catch (e) {
+      onNotify?.((e as Error).message);
+    } finally {
+      setStoryPublishing(false);
+    }
+  };
+  const deleteCurrentStory = async () => {
+    if (!currentStory) return;
+    try {
+      await api("story-delete", { id: currentStory.id });
+      onDataChanged?.();
+      onNotify?.("Сторис удалена");
+    } catch (e) {
+      onNotify?.((e as Error).message);
+    }
+  };
   const q = search.toLowerCase().trim();
   // Live discovery on nearly every keystroke: people matched by handle or
   // name and channels matched by name are fetched from the server (briefly
@@ -663,6 +808,24 @@ export function Sidebar({
         }
         compactTitle={
           <span className="tg-chats-title">
+            {mode === "chats" && storyAuthors.length > 0 && (
+              <span className="tg-story-tray" aria-label="Сторис">
+                {storyAuthors.map(([userId]) => {
+                  const person = storyAuthor(userId);
+                  return person ? (
+                    <button
+                      key={userId}
+                      type="button"
+                      className="tg-story-ring"
+                      aria-label={`Сторис: ${person.name}`}
+                      onClick={() => openStory(userId)}
+                    >
+                      <Avatar name={person.name} src={person.avatar} size={32} />
+                    </button>
+                  ) : null;
+                })}
+              </span>
+            )}
             {mode === "chats"
               ? "Чаты"
               : mode === "contacts"
@@ -677,16 +840,15 @@ export function Sidebar({
                 type="button"
                 className="tg-circle-btn"
                 aria-label="Секретные чаты"
-                aria-pressed={filter === "secret"}
-                onClick={() => setFilter(filter === "secret" ? "all" : "secret")}
+                onClick={() => onNotify?.("Функционал в разработке")}
               >
                 <ShieldCheck size={18} />
               </button>
               <button
                 type="button"
                 className="tg-circle-btn"
-                aria-label="Новый чат"
-                onClick={onNew}
+                aria-label="Добавить сторис"
+                onClick={() => setStoryComposer(true)}
               >
                 <Plus size={18} />
               </button>
@@ -1306,6 +1468,188 @@ export function Sidebar({
             >
               Отмена
             </button>
+          </div>
+        </div>
+      )}
+      {storyComposer && (
+        <div
+          className="tg-confirm-backdrop"
+          onClick={() => {
+            if (!storyPublishing) setStoryComposer(false);
+          }}
+        >
+          <div
+            className="tg-story-composer"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Новая сторис"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <strong>Новая сторис</strong>
+            <div className="tg-story-preview">
+              {storyPhoto ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img src={storyPhoto} alt="Фото сторис" />
+              ) : (
+                <span>{storyText.trim() || "Текст сторис"}</span>
+              )}
+            </div>
+            <textarea
+              value={storyText}
+              onChange={(event) => setStoryText(event.target.value.slice(0, 200))}
+              maxLength={200}
+              placeholder={storyPhoto ? "Подпись (необязательно)" : "Напишите текст сторис…"}
+              aria-label={storyPhoto ? "Подпись к сторис" : "Текст сторис"}
+            />
+            <div className="tg-story-composer-row">
+              <div
+                className="tg-story-periods"
+                role="group"
+                aria-label="Срок публикации сторис"
+              >
+                {STORY_PERIODS.map((hours) => (
+                  <button
+                    key={hours}
+                    type="button"
+                    className={storyPeriod === hours ? "on" : ""}
+                    aria-pressed={storyPeriod === hours}
+                    disabled={storyPublishing}
+                    onClick={() => setStoryPeriod(hours)}
+                  >
+                    {hours} ч
+                  </button>
+                ))}
+              </div>
+              <span className="tg-story-count">{storyText.length}/200</span>
+            </div>
+            <input
+              ref={storyFileRef}
+              type="file"
+              accept="image/*"
+              hidden
+              onChange={(event) => {
+                const file = event.target.files?.[0];
+                event.target.value = "";
+                if (file) void pickStoryPhoto(file);
+              }}
+            />
+            <button
+              type="button"
+              className="tg-story-action"
+              onClick={() => storyFileRef.current?.click()}
+            >
+              <ImageIcon size={17} /> {storyPhoto ? "Заменить фото" : "Добавить фото"}
+            </button>
+            <button
+              type="button"
+              className="tg-story-publish"
+              disabled={storyPublishing || (!storyPhoto && !storyText.trim())}
+              onClick={() => void publishStory()}
+            >
+              {storyPublishing ? "Публикуем…" : "Опубликовать"}
+            </button>
+            <button
+              type="button"
+              className="tg-story-action"
+              disabled={storyPublishing}
+              onClick={() => setStoryComposer(false)}
+            >
+              Отмена
+            </button>
+          </div>
+        </div>
+      )}
+      {currentStory && (
+        <div
+          className="tg-story-viewer-backdrop"
+          onClick={() => setStoryViewerUser(null)}
+        >
+          <div
+            className="tg-story-viewer"
+            role="dialog"
+            aria-modal="true"
+            aria-label={`Сторис: ${storyAuthor(currentStory.userId)?.name || ""}`}
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="tg-story-progress" aria-hidden="true">
+              {viewerStories.map((story, index) => (
+                <i
+                  key={story.id}
+                  className={
+                    index < safeStoryIndex
+                      ? "done"
+                      : index === safeStoryIndex
+                        ? "current"
+                        : ""
+                  }
+                >
+                  {index === safeStoryIndex && (
+                    <b
+                      key={story.id}
+                      style={{ animationDuration: `${storyDurationMs(story)}ms` }}
+                    />
+                  )}
+                </i>
+              ))}
+            </div>
+            <div className="tg-story-head">
+              <Avatar
+                name={storyAuthor(currentStory.userId)?.name || "Пользователь"}
+                src={storyAuthor(currentStory.userId)?.avatar}
+                size={38}
+              />
+              <span className="tg-story-head-copy">
+                <strong>{storyAuthor(currentStory.userId)?.name || "Пользователь"}</strong>
+                <small>{storyTimeAgo(currentStory.createdAt)}</small>
+              </span>
+              <span className="tg-story-head-spacer" />
+              {currentStory.userId === data.me.id && (
+                <button
+                  type="button"
+                  className="tg-story-icon-btn"
+                  aria-label="Удалить сторис"
+                  onClick={() => void deleteCurrentStory()}
+                >
+                  <Trash2 size={17} />
+                </button>
+              )}
+              <button
+                type="button"
+                className="tg-story-icon-btn"
+                aria-label="Закрыть сторис"
+                onClick={() => setStoryViewerUser(null)}
+              >
+                <X size={18} />
+              </button>
+            </div>
+            <button
+              type="button"
+              className="tg-story-tap left"
+              aria-label="Предыдущая сторис"
+              onClick={() => stepStory(-1)}
+            />
+            <button
+              type="button"
+              className="tg-story-tap right"
+              aria-label="Следующая сторис"
+              onClick={() => stepStory(1)}
+            />
+            <div className="tg-story-media">
+              {currentStory.kind === "photo" ? (
+                <>
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={withBase(`/api/story/${currentStory.id}`)}
+                    alt="Сторис"
+                  />
+                  {currentStory.text && (
+                    <p className="tg-story-caption">{currentStory.text}</p>
+                  )}
+                </>
+              ) : (
+                <div className="tg-story-textbody">{currentStory.text}</div>
+              )}
+            </div>
           </div>
         </div>
       )}

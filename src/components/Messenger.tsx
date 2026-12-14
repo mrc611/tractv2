@@ -2984,6 +2984,7 @@ export default function Messenger({
             onContact={direct}
             onDataChanged={() => void sync().catch(() => {})}
             onCall={callFromLog}
+            onNotify={(message) => notify(message)}
             onPinChat={(chatId) => void doAct("chat-pin", { chatId })}
             onDeleteChat={(chatId) => void doAct("chat-delete", { chatId })}
             onDeleteCalls={(ids) => void doAct("call-delete", { ids })}

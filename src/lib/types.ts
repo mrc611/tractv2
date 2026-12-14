@@ -83,6 +83,17 @@ export type Call = {
   createdAt: string;
   duration: number;
 };
+export type Story = {
+  id: string;
+  userId: string;
+  kind: "photo" | "text";
+  // Publication lifetime in hours (Telegram offers 6/12/24; 24 is default).
+  periodHours: number;
+  // Caption for photo stories, body for text stories. Photo bytes are served
+  // from /api/story/<id> and never ride along in the snapshot.
+  text: string;
+  createdAt: string;
+};
 export type Snapshot = {
   me: Me;
   people: Person[];
@@ -91,6 +102,7 @@ export type Snapshot = {
   chats: Chat[];
   messages: Message[];
   calls: Call[];
+  stories: Story[];
 };
 export type Action = (
   action: string,
