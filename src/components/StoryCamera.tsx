@@ -30,10 +30,15 @@ type Captured =
   | { kind: "video"; blob: Blob; url: string; duration: number };
 
 type View = {
-  // 90 when the platform hands us frames that are not rotated to the
-  // display orientation (see iosStandaloneFrames).
-  rotate: 0 | 90;
+  // -90 when the platform hands us frames that are not rotated to the
+  // display orientation (see iosStandaloneFrames). The sign matters: the
+  // opposite quarter turn leaves the picture upside down.
+  rotate: 0 | -90;
   fit: "cover" | "contain";
+  // Pre-rotation box in CSS px, derived from the real frame rectangle and
+  // the stream aspect. Viewport units are unreliable in iOS standalone.
+  width?: number;
+  height?: number;
 };
 
 // WebKit serves camera frames rotated by 90° to home-screen web apps
@@ -267,29 +272,48 @@ export function StoryCamera({
     const frameH = frame?.height || video.clientHeight;
     if (!frameW || !frameH) return;
 
-    const framesPortrait = video.videoHeight > video.videoWidth;
-    const displayPortrait = window.innerHeight >= window.innerWidth;
-    const rotate =
-      iosStandaloneFrames() && framesPortrait !== displayPortrait ? 90 : 0;
-
-    // A rotated element is laid out with its sides swapped.
-    const boxW = rotate ? frameH : frameW;
-    const boxH = rotate ? frameW : frameH;
     const streamRatio = video.videoWidth / video.videoHeight;
-    const boxRatio = boxW / boxH;
+    const framesPortrait = video.videoHeight > video.videoWidth;
+    // Compare with the viewfinder, not the window: in standalone the window
+    // metrics and the fullscreen frame can disagree.
+    const displayPortrait = frameH >= frameW;
+    const rotate =
+      iosStandaloneFrames() && framesPortrait !== displayPortrait ? -90 : 0;
+
+    if (rotate) {
+      // The element is turned a quarter, so its pre-rotation box must match
+      // the stream (no object-fit crop) and be big enough for the turned
+      // box — height x width — to cover the frame.
+      const height = Math.max(frameW, frameH / streamRatio);
+      const width = height * streamRatio;
+      setView({ rotate, fit: "cover", width, height });
+      return;
+    }
+
+    const boxRatio = frameW / frameH;
     const visible =
       Math.min(streamRatio, boxRatio) / Math.max(streamRatio, boxRatio);
-    setView({ rotate, fit: visible >= 0.7 ? "cover" : "contain" });
+    setView({
+      rotate: 0,
+      fit: visible >= 0.7 ? "cover" : "contain",
+      width: undefined,
+      height: undefined,
+    });
   }, []);
 
   useEffect(() => {
     if (!cameraMode) return;
+    const video = videoRef.current;
     updateView();
     window.addEventListener("resize", updateView);
     window.addEventListener("orientationchange", updateView);
+    // iOS can reconfigure the camera track on rotation without a metadata
+    // reload; the video element's resize event carries the new dimensions.
+    video?.addEventListener("resize", updateView);
     return () => {
       window.removeEventListener("resize", updateView);
       window.removeEventListener("orientationchange", updateView);
+      video?.removeEventListener("resize", updateView);
     };
   }, [cameraMode, facing, updateView]);
 
@@ -302,8 +326,12 @@ export function StoryCamera({
       if (!video || !video.videoWidth) return false;
       ctx.save();
       ctx.translate(outW / 2, outH / 2);
-      if (view.rotate) ctx.rotate(Math.PI / 2);
+      // Mirror in screen space: scale first in the call order, so the flip
+      // is applied to already-rotated coordinates. The other order would
+      // mirror the local y axis, which is vertical on screen after a
+      // quarter turn.
       if (mirror) ctx.scale(-1, 1);
+      if (view.rotate) ctx.rotate((view.rotate * Math.PI) / 180);
       const boxW = view.rotate ? outH : outW;
       const boxH = view.rotate ? outW : outH;
       const streamRatio = video.videoWidth / video.videoHeight;
@@ -687,6 +715,11 @@ export function StoryCamera({
               data-ready={camReady}
               data-fit={view.fit}
               data-rotate={view.rotate || undefined}
+              style={
+                view.rotate && view.width && view.height
+                  ? { width: view.width, height: view.height }
+                  : undefined
+              }
               autoPlay
               playsInline
               muted

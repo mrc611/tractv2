@@ -3459,23 +3459,23 @@ html[data-tract-theme="light"] .tg-access-key-copy.copied { color: var(--accent)
 /* Stream aspect far from the frame's: cover would crop most of the frame
    away (the face-filling zoom), so the whole stream is shown instead. */
 .tg-cam-video[data-fit="contain"] { object-fit: contain; }
-/* iOS home-screen web apps receive camera frames rotated 90° (WebKit bug):
-   lay the element out with swapped sides and turn it back, so the picture
-   and the frame agree. */
-.tg-cam-video[data-rotate="90"] {
+/* iOS home-screen web apps receive camera frames rotated 90° (WebKit
+   bug): turn the element a quarter the other way. Its width and height are
+   set from the real stream aspect and frame rectangle in JS, so the picture
+   is neither stretched nor dependent on dvh/dvw, which are unreliable in
+   standalone mode. */
+.tg-cam-video[data-rotate] {
   inset: auto;
   top: 50%;
   left: 50%;
-  width: 100vh;
-  height: 100vw;
-  width: 100dvh;
-  height: 100dvw;
   max-width: none;
   max-height: none;
-  transform: translate(-50%, -50%) rotate(90deg);
 }
-.tg-cam-video[data-rotate="90"].mirrored {
-  transform: translate(-50%, -50%) rotate(90deg) scaleX(-1);
+.tg-cam-video[data-rotate="-90"] {
+  transform: translate(-50%, -50%) rotate(-90deg);
+}
+.tg-cam-video[data-rotate="-90"].mirrored {
+  transform: translate(-50%, -50%) scaleX(-1) rotate(-90deg);
 }
 .tg-cam-video[data-ready="false"] { visibility: hidden; }
 .tg-cam-video.mirrored { transform: scaleX(-1); }
