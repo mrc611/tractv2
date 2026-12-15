@@ -1,14 +1,12 @@
 "use client";
-import { type CSSProperties, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   ArrowUp,
   Camera,
   CameraOff,
-  FlipHorizontal,
   Images,
   Radio,
   RotateCcw,
-  RotateCw,
   SwitchCamera,
   X,
   Zap,
@@ -30,90 +28,6 @@ const MAX_VIDEO_BYTES = 25000000;
 type Captured =
   | { kind: "photo"; dataUrl: string }
   | { kind: "video"; blob: Blob; url: string; duration: number };
-
-type View = {
-  // -90 when the platform hands us frames that are not rotated to the
-  // display orientation (see iosStandaloneFrames). The sign matters: the
-  // opposite quarter turn leaves the picture upside down.
-  rotate: 0 | -90;
-  fit: "cover" | "contain";
-  // What the camera and the viewfinder actually reported, kept for the
-  // manual frame calibration and its diagnostics.
-  videoW: number;
-  videoH: number;
-  frameW: number;
-  frameH: number;
-  streamRatio: number;
-};
-
-type Turn = 0 | 90 | 180 | 270;
-
-// A per-camera correction on top of the automatic one. The WebKit bug is
-// not predictable across iOS versions: on some builds the stream reports
-// swapped dimensions, on others the picture is turned while the dimensions
-// look correct. A manual offset is the only reliable escape hatch.
-type Calibration = { turn: Turn; mirror: boolean };
-
-const CALIBRATION_KEY = "tract-cam-frame-v1";
-const CALIBRATION_HINT_KEY = "tract-cam-frame-hint-v1";
-const DEFAULT_CALIBRATION: Calibration = { turn: 0, mirror: false };
-
-function normalizeTurn(deg: number): Turn {
-  return (((deg % 360) + 360) % 360) as Turn;
-}
-
-function calibrationKey(facing: "user" | "environment") {
-  return `${CALIBRATION_KEY}:${facing}`;
-}
-
-function readCalibration(facing: "user" | "environment"): Calibration {
-  if (typeof window === "undefined") return DEFAULT_CALIBRATION;
-  try {
-    const raw = window.localStorage.getItem(calibrationKey(facing));
-    if (!raw) return DEFAULT_CALIBRATION;
-    const data = JSON.parse(raw) as Partial<Calibration>;
-    const turn =
-      data.turn === 90 || data.turn === 180 || data.turn === 270
-        ? data.turn
-        : 0;
-    return { turn, mirror: data.mirror === true };
-  } catch {
-    return DEFAULT_CALIBRATION;
-  }
-}
-
-function iosVersion() {
-  if (typeof navigator === "undefined") return "";
-  const match = navigator.userAgent.match(/\bOS (\d+)[_.](\d+)/);
-  return match ? `${match[1]}.${match[2]}` : "";
-}
-
-function iosDevice() {
-  if (typeof navigator === "undefined") return false;
-  const ua = navigator.userAgent;
-  return (
-    /iPad|iPhone|iPod/.test(ua) ||
-    // iPadOS reports a desktop UA; a touch screen gives it away.
-    (navigator.maxTouchPoints > 1 && /Macintosh/.test(ua))
-  );
-}
-
-// WebKit serves camera frames rotated by 90° to home-screen web apps
-// (standalone), while the same page in Safari is correct — a known iOS/iPadOS
-// bug (webkit.org/b/299591). It shows up as a portrait display receiving
-// landscape frames (or the other way round), so the orientation mismatch is
-// the signal; devices and browsers without the bug never mismatch and are
-// left untouched.
-function iosStandaloneFrames() {
-  if (typeof navigator === "undefined" || typeof window === "undefined")
-    return false;
-  if (!iosDevice()) return false;
-  return (
-    (navigator as Navigator & { standalone?: boolean }).standalone === true ||
-    (typeof window.matchMedia === "function" &&
-      window.matchMedia("(display-mode: standalone)").matches)
-  );
-}
 
 function recorderMime(): string | undefined {
   if (typeof MediaRecorder === "undefined") return undefined;
@@ -193,39 +107,6 @@ export function StoryCamera({
   >(null);
   const [camError, setCamError] = useState<string | null>(null);
   const [camReady, setCamReady] = useState(false);
-  // "cover" fills the fullscreen frame; when the stream's aspect is far
-  // from the frame's, cover would crop away most of the picture (the
-  // face-filling selfie zoom), so we fall back to "contain" (whole frame).
-  const [view, setView] = useState<View>({
-    rotate: 0,
-    fit: "cover",
-    videoW: 0,
-    videoH: 0,
-    frameW: 0,
-    frameH: 0,
-    streamRatio: 1,
-  });
-  const [calibration, setCalibration] = useState<Calibration>(() =>
-    typeof window === "undefined"
-      ? DEFAULT_CALIBRATION
-      : readCalibration("environment"),
-  );
-  const [canTune] = useState(iosDevice);
-  // The rotation differs between iOS builds, so the first time the camera
-  // opens on an iPhone/iPad the calibration panel is shown right away:
-  // one glance tells whether the picture is upright, and the choice is
-  // remembered for this camera. Later visits use the top-bar button.
-  const [tuning, setTuning] = useState(() => {
-    if (!iosDevice()) return false;
-    try {
-      if (window.localStorage.getItem(CALIBRATION_HINT_KEY) === "1")
-        return false;
-    } catch {
-      return false;
-    }
-    const stored = readCalibration("environment");
-    return !stored.turn && !stored.mirror;
-  });
   const [camAttempt, setCamAttempt] = useState(0);
   const [torch, setTorch] = useState(false);
   const [hasTorch, setHasTorch] = useState(false);
@@ -244,7 +125,6 @@ export function StoryCamera({
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
-  const stopPaintingRef = useRef<(() => void) | null>(null);
   const chunksRef = useRef<Blob[]>([]);
   const recTimerRef = useRef<number | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
@@ -255,21 +135,8 @@ export function StoryCamera({
   const needsAudio = mode === "video";
   const cameraMode = stage === "camera";
   // Mirror only a camera that really is the front one, so the preview and
-  // the saved photo agree with what the sensor sees. The manual calibration
-  // can flip this if the browser reports the facing incorrectly.
-  const autoMirror = (actualFacing ?? facing) === "user";
-  const mirror = autoMirror !== calibration.mirror;
-  const turn = normalizeTurn(view.rotate + calibration.turn);
-  const quarter = turn % 180 !== 0;
-  // A quarter turn shows the stream through a box matched to its aspect;
-  // there is nothing left to crop inside object-fit, only the screen crop.
-  const fit = quarter ? "cover" : view.fit;
-  const rotatedBox = (() => {
-    if (!quarter || !view.frameW || !view.streamRatio) return null;
-    const height = Math.max(view.frameW, view.frameH / view.streamRatio);
-    return { width: height * view.streamRatio, height };
-  })();
-  const turnLabel = turn > 180 ? turn - 360 : turn;
+  // the saved photo agree with what the sensor sees.
+  const mirror = (actualFacing ?? facing) === "user";
 
   useLayoutEffect(() => {
     const dialog = dialogRef.current;
@@ -287,7 +154,6 @@ export function StoryCamera({
     return () => {
       aliveRef.current = false;
       if (recTimerRef.current) window.clearInterval(recTimerRef.current);
-      stopPaintingRef.current?.();
       if (recorderRef.current && recorderRef.current.state !== "inactive") {
         try {
           recorderRef.current.stop();
@@ -303,17 +169,12 @@ export function StoryCamera({
     const video = videoRef.current;
     if (!cameraMode || !video || !cameraSupported) return;
     let cancelled = false;
-    // Asking a front camera for exactly 1080x1920 can select a digitally
-    // cropped portrait mode on some devices — the preview then looks
-    // zoomed 2-3x before CSS even applies. 720x1280 is the delivery size
-    // for video and reliably picks the full-field mode; the rear camera
-    // keeps the higher resolution.
-    const portrait =
-      facing === "user" ? { width: 720, height: 1280 } : { width: 1080, height: 1920 };
+    // Ask for the camera exactly as Apple delivers it: no forced portrait
+    // resolution. Requesting 1080x1920 used to select a digitally cropped
+    // mode (the selfie zoom) and fought the track's own orientation; the
+    // browser now decides the frame, and the layout follows it.
     const constraints = {
       facingMode: { ideal: facing },
-      width: { ideal: portrait.width },
-      height: { ideal: portrait.height },
     };
     const startCamera = async () => {
       try {
@@ -353,99 +214,41 @@ export function StoryCamera({
     };
   }, [cameraMode, cameraSupported, facing, needsAudio, camAttempt]);
 
-  // Decide the geometry from the actual stream: rotation for the iOS
-  // home-screen bug, and cover vs contain — `visible` is the share of the
-  // frame cover would keep. Below 70% the crop itself is the zoom users
-  // complain about, so the whole stream is shown instead.
-  const updateView = useCallback(() => {
-    const video = videoRef.current;
-    if (!video || !video.videoWidth || !video.videoHeight) return;
-    // The frame is the untransformed parent: getBoundingClientRect on the
-    // video would report the rotated box once the fix is applied.
-    const frame = video.parentElement?.getBoundingClientRect();
-    const frameW = frame?.width || video.clientWidth;
-    const frameH = frame?.height || video.clientHeight;
-    if (!frameW || !frameH) return;
-
-    const streamRatio = video.videoWidth / video.videoHeight;
-    const framesPortrait = video.videoHeight > video.videoWidth;
-    // Compare with the viewfinder, not the window: in standalone the window
-    // metrics and the fullscreen frame can disagree.
-    const displayPortrait = frameH >= frameW;
-    const rotate =
-      iosStandaloneFrames() && framesPortrait !== displayPortrait ? -90 : 0;
-    const boxRatio = frameW / frameH;
-    const visible =
-      Math.min(streamRatio, boxRatio) / Math.max(streamRatio, boxRatio);
-    setView({
-      rotate,
-      fit: visible >= 0.7 ? "cover" : "contain",
-      videoW: video.videoWidth,
-      videoH: video.videoHeight,
-      frameW,
-      frameH,
-      streamRatio,
-    });
-  }, []);
-
-  useEffect(() => {
-    if (!cameraMode) return;
-    const video = videoRef.current;
-    updateView();
-    window.addEventListener("resize", updateView);
-    window.addEventListener("orientationchange", updateView);
-    // iOS can reconfigure the camera track on rotation without a metadata
-    // reload; the video element's resize event carries the new dimensions.
-    video?.addEventListener("resize", updateView);
-    return () => {
-      window.removeEventListener("resize", updateView);
-      window.removeEventListener("orientationchange", updateView);
-      video?.removeEventListener("resize", updateView);
-    };
-  }, [cameraMode, facing, updateView]);
-
-  // Paint the visible frame (rotation, mirroring and the cover/contain crop
-  // included) into any 2D context. Shared by the photo capture and by the
-  // video recorder, so both match the preview exactly.
+  // Capture exactly what the fullscreen preview shows: the stream is
+  // centre-cropped to the frame aspect (CSS object-fit: cover does the same
+  // in the viewfinder), then mirrored for the front camera. The crop is in
+  // the platform's own frame coordinates, so the photo matches the video
+  // element without any extra rotation.
   const paint = useCallback(
     (ctx: CanvasRenderingContext2D, outW: number, outH: number) => {
       const video = videoRef.current;
       if (!video || !video.videoWidth) return false;
+      const streamRatio = video.videoWidth / video.videoHeight;
+      const boxRatio = outW / outH;
+      let sx = 0;
+      let sy = 0;
+      let sw = video.videoWidth;
+      let sh = video.videoHeight;
+      if (streamRatio > boxRatio) {
+        sw = Math.round(video.videoHeight * boxRatio);
+        sx = Math.round((video.videoWidth - sw) / 2);
+      } else {
+        sh = Math.round(video.videoWidth / boxRatio);
+        sy = Math.round((video.videoHeight - sh) / 2);
+      }
       ctx.save();
       ctx.translate(outW / 2, outH / 2);
-      // Mirror in screen space: scale first in the call order, so the flip
-      // is applied to already-rotated coordinates. The other order would
-      // mirror the local y axis, which is vertical on screen after a
-      // quarter turn.
       if (mirror) ctx.scale(-1, 1);
-      if (turn) ctx.rotate((turn * Math.PI) / 180);
-      const boxW = quarter ? outH : outW;
-      const boxH = quarter ? outW : outH;
-      const streamRatio = video.videoWidth / video.videoHeight;
-      const fitW =
-        fit === "contain"
-          ? Math.min(boxW, boxH * streamRatio)
-          : Math.max(boxW, boxH * streamRatio);
-      const fitH = fitW / streamRatio;
-      ctx.drawImage(video, -fitW / 2, -fitH / 2, fitW, fitH);
+      ctx.drawImage(video, sx, sy, sw, sh, -outW / 2, -outH / 2, outW, outH);
       ctx.restore();
       return true;
     },
-    [fit, mirror, quarter, turn],
+    [mirror],
   );
 
   const resetCameraState = () => {
     setCamReady(false);
     setCamError(null);
-    setView({
-      rotate: 0,
-      fit: "cover",
-      videoW: 0,
-      videoH: 0,
-      frameW: 0,
-      frameH: 0,
-      streamRatio: 1,
-    });
     setActualFacing(null);
     setTorch(false);
     setHasTorch(false);
@@ -468,10 +271,8 @@ export function StoryCamera({
 
   const toggleFacing = () => {
     if (recording || openingFile) return;
-    const next = facing === "user" ? "environment" : "user";
     resetCameraState();
-    setCalibration(readCalibration(next));
-    setFacing(next);
+    setFacing((value) => (value === "user" ? "environment" : "user"));
   };
 
   const toggleTorch = async () => {
@@ -488,46 +289,6 @@ export function StoryCamera({
     }
   };
 
-  const saveCalibration = (next: Calibration) => {
-    setCalibration(next);
-    try {
-      if (next.turn === 0 && !next.mirror) {
-        window.localStorage.removeItem(calibrationKey(facing));
-      } else {
-        window.localStorage.setItem(
-          calibrationKey(facing),
-          JSON.stringify(next),
-        );
-      }
-    } catch {
-      /* storage may be unavailable in private mode */
-    }
-  };
-
-  const turnFrame = (delta: number) => {
-    saveCalibration({
-      ...calibration,
-      turn: normalizeTurn(calibration.turn + delta),
-    });
-  };
-
-  const toggleFrameMirror = () => {
-    saveCalibration({ ...calibration, mirror: !calibration.mirror });
-  };
-
-  const resetFrame = () => {
-    saveCalibration(DEFAULT_CALIBRATION);
-  };
-
-  const closeTuning = () => {
-    setTuning(false);
-    try {
-      window.localStorage.setItem(CALIBRATION_HINT_KEY, "1");
-    } catch {
-      /* storage may be unavailable in private mode */
-    }
-  };
-
   const capturePhoto = () => {
     const video = videoRef.current;
     if (!video || !video.videoWidth) {
@@ -535,8 +296,8 @@ export function StoryCamera({
       return;
     }
     // The capture is exactly the visible frame: paint() applies the same
-    // rotation, mirroring and crop as the preview. The server centre-crops
-    // to 9:16 for delivery.
+    // mirroring and crop as the preview. The server centre-crops to 9:16
+    // for delivery.
     const frame = video.parentElement?.getBoundingClientRect();
     const frameW = Math.round(frame?.width || 0);
     const frameH = Math.round(frame?.height || 0);
@@ -573,55 +334,17 @@ export function StoryCamera({
       return;
     }
     chunksRef.current = [];
-    closeTuning();
     const startedAt = Date.now();
-    // MediaRecorder keeps the raw frames, so a rotated or mirrored stream
-    // would be saved differently from the preview. In that case the camera
-    // is drawn through the same pipeline as the preview and the canvas
-    // stream is recorded instead, with the microphone track mixed back in.
-    let recordStream: MediaStream = stream;
-    let painting = 0;
-    const stopPainting = () => {
-      if (painting) {
-        window.cancelAnimationFrame(painting);
-        painting = 0;
-      }
-    };
-    if (turn || mirror) {
-      const frame = videoRef.current?.parentElement?.getBoundingClientRect();
-      const frameW = Math.round(frame?.width || 0);
-      const frameH = Math.round(frame?.height || 0);
-      const canvas = document.createElement("canvas");
-      const width = 720;
-      canvas.width = width;
-      // Even pixel count: H.264 encoders reject odd frame sizes.
-      canvas.height = Math.max(
-        2,
-        Math.round((width * (frameH || 16)) / (frameW || 9) / 2) * 2,
-      );
-      const ctx = canvas.getContext("2d");
-      if (ctx && typeof canvas.captureStream === "function") {
-        const tick = () => {
-          paint(ctx, canvas.width, canvas.height);
-          painting = window.requestAnimationFrame(tick);
-        };
-        tick();
-        const canvasStream = canvas.captureStream(30);
-        recordStream = new MediaStream([
-          ...canvasStream.getVideoTracks(),
-          ...stream.getAudioTracks(),
-        ]);
-      }
-    }
+    // Record the camera stream as the system delivers it: orientation and
+    // mirroring stay Apple's business, exactly like the native camera.
     let recorder: MediaRecorder;
     try {
-      recorder = new MediaRecorder(recordStream, {
+      recorder = new MediaRecorder(stream, {
         mimeType: mime,
         videoBitsPerSecond: 2500000,
         audioBitsPerSecond: 64000,
       });
     } catch {
-      stopPainting();
       notify("Не удалось начать запись. Выберите видео из галереи.");
       return;
     }
@@ -629,7 +352,6 @@ export function StoryCamera({
       if (event.data.size) chunksRef.current.push(event.data);
     };
     recorder.onstop = () => {
-      stopPainting();
       if (recTimerRef.current) {
         window.clearInterval(recTimerRef.current);
         recTimerRef.current = null;
@@ -661,12 +383,10 @@ export function StoryCamera({
     try {
       recorder.start(200);
     } catch {
-      stopPainting();
       notify("Не удалось начать запись. Выберите видео из галереи.");
       return;
     }
     recorderRef.current = recorder;
-    stopPaintingRef.current = stopPainting;
     notify("");
     setRecording(true);
     setRecSeconds(0);
@@ -851,21 +571,10 @@ export function StoryCamera({
               ref={videoRef}
               className={`tg-cam-video${mirror ? " mirrored" : ""}`}
               data-ready={camReady}
-              data-fit={fit}
-              data-rotate={turn || undefined}
-              style={
-                {
-                  ...(rotatedBox
-                    ? { width: rotatedBox.width, height: rotatedBox.height }
-                    : {}),
-                  "--cam-turn": `${turn}deg`,
-                } as CSSProperties
-              }
               autoPlay
               playsInline
               muted
               aria-hidden="true"
-              onLoadedMetadata={updateView}
             />
             {(!camReady || openingFile) && (
               <div className="tg-cam-status" role="status">
@@ -879,7 +588,7 @@ export function StoryCamera({
                 )}
               </div>
             )}
-            <div className={`tg-cam-topbar camera${canTune ? " has-tune" : ""}`}>
+            <div className="tg-cam-topbar camera">
               <button ref={closeRef} className="tg-cam-icon" type="button" aria-label="Закрыть камеру" onClick={onClose}>
                 <X size={22} aria-hidden="true" />
               </button>
@@ -889,18 +598,6 @@ export function StoryCamera({
                 </span>
               ) : (
                 <span className="tg-cam-title">Новая сторис</span>
-              )}
-              {canTune && (
-                <button
-                  type="button"
-                  className="tg-cam-icon"
-                  aria-label="Настроить кадр"
-                  aria-pressed={tuning}
-                  disabled={busy}
-                  onClick={() => (tuning ? closeTuning() : setTuning(true))}
-                >
-                  <RotateCcw size={20} aria-hidden="true" />
-                </button>
               )}
               <button
                 type="button"
@@ -913,47 +610,6 @@ export function StoryCamera({
                 {torch ? <Zap size={21} aria-hidden="true" /> : <ZapOff size={21} aria-hidden="true" />}
               </button>
             </div>
-            {tuning && (
-              <div className="tg-cam-tune" role="group" aria-label="Настройка кадра">
-                <p className="tg-cam-tune-title">Кадр стоит неправильно?</p>
-                <p className="tg-cam-tune-hint">
-                  Поворачивайте кнопками, пока изображение не встанет ровно.
-                  Настройка запомнится для этой камеры.
-                </p>
-                <div className="tg-cam-tune-diag">
-                  <span>видео {view.videoW || "—"}×{view.videoH || "—"}</span>
-                  <span>кадр {Math.round(view.frameW)}×{Math.round(view.frameH)}</span>
-                  <span>авто {view.rotate}°</span>
-                  <span>итог {turnLabel}°</span>
-                  <span>iOS {iosVersion() || "—"}</span>
-                </div>
-                <div className="tg-cam-tune-actions">
-                  <button type="button" onClick={() => turnFrame(-90)}>
-                    <RotateCcw size={18} aria-hidden="true" /> −90°
-                  </button>
-                  <button type="button" onClick={() => turnFrame(90)}>
-                    <RotateCw size={18} aria-hidden="true" /> +90°
-                  </button>
-                  <button
-                    type="button"
-                    aria-pressed={mirror}
-                    onClick={toggleFrameMirror}
-                  >
-                    <FlipHorizontal size={18} aria-hidden="true" /> Зеркало
-                  </button>
-                  <button type="button" onClick={resetFrame}>
-                    Сбросить
-                  </button>
-                </div>
-                <button
-                  type="button"
-                  className="tg-cam-tune-done"
-                  onClick={closeTuning}
-                >
-                  Готово
-                </button>
-              </div>
-            )}
             {recording && (
               <div className="tg-cam-recbar" aria-hidden="true">
                 <i style={{ transform: `scaleX(${recSeconds / MAX_VIDEO_SECONDS})` }} />
@@ -961,7 +617,7 @@ export function StoryCamera({
             )}
           </div>
 
-          <div className="tg-cam-dock" hidden={tuning}>
+          <div className="tg-cam-dock">
             {message && <p className="tg-cam-feedback" role="status">{message}</p>}
             <div className="tg-cam-controls">
               <button
