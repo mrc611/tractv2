@@ -876,7 +876,9 @@ export function Sidebar({
               <button
                 type="button"
                 className="tg-circle-btn"
-                aria-label="Добавить сторис"
+                aria-label="Выложить сторис"
+                aria-haspopup="dialog"
+                title="Выложить сторис"
                 onClick={() => setStoryComposer(true)}
               >
                 <Plus size={18} />
@@ -1551,7 +1553,6 @@ export function Sidebar({
             onDataChanged?.();
             onNotify?.("Сторис опубликована");
           }}
-          notify={(message) => onNotify?.(message)}
         />
       )}
       {currentStory && (

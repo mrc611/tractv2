@@ -1,10 +1,11 @@
 "use client";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   ArrowUp,
+  Camera,
   CameraOff,
   Images,
-  RefreshCw,
+  Radio,
   RotateCcw,
   SwitchCamera,
   X,
@@ -12,21 +13,14 @@ import {
   ZapOff,
 } from "lucide-react";
 import { withBase } from "@/lib/base";
-import type { Person } from "@/lib/types";
+import { api, type Person } from "@/lib/types";
 import { Avatar } from "./ui";
 
-// Telegram-style story camera: fullscreen preview, photo mode by default,
-// swipe (or tap) between ЭФИР / ВИДЕО / ФОТО. Photo captures and up to
-// 60-second video recordings publish through the existing story-create
-// action; live broadcasting needs server WebRTC fan-out and lands later —
-// the ЭФИР mode is already here so the gesture layout will not change.
-const MODES = ["live", "video", "photo"] as const;
-type Mode = (typeof MODES)[number];
-const MODE_LABELS: Record<Mode, string> = {
-  live: "ЭФИР",
-  video: "ВИДЕО",
-  photo: "ФОТО",
-};
+const MODES = [
+  { id: "live", label: "Трансляция" },
+  { id: "video", label: "Видео" },
+  { id: "photo", label: "Фото" },
+] as const;
 const PERIODS = [6, 12, 24] as const;
 const MAX_VIDEO_SECONDS = 60;
 const MAX_VIDEO_BYTES = 25000000;
@@ -94,24 +88,22 @@ export function StoryCamera({
   me,
   onClose,
   onPublished,
-  notify,
 }: {
   me: Person;
   onClose: () => void;
   onPublished: () => void;
-  notify: (message: string) => void;
 }) {
   const [modeIndex, setModeIndex] = useState(2); // photo by default
-  const mode = MODES[modeIndex];
+  const mode = MODES[modeIndex].id;
   const [stage, setStage] = useState<"camera" | "preview">("camera");
   const [facing, setFacing] = useState<"user" | "environment">("user");
-  const [camError, setCamError] = useState<string | null>(() =>
-    typeof navigator !== "undefined" &&
-    typeof navigator.mediaDevices?.getUserMedia === "function"
-      ? null
-      : "Камера недоступна в этом браузере",
-  );
+  const [camError, setCamError] = useState<string | null>(null);
+  const [camReady, setCamReady] = useState(false);
+  const [camAttempt, setCamAttempt] = useState(0);
   const [torch, setTorch] = useState(false);
+  const [hasTorch, setHasTorch] = useState(false);
+  const [message, notify] = useState("");
+  const [openingFile, setOpeningFile] = useState(false);
   const [captured, setCaptured] = useState<Captured | null>(null);
   const [recording, setRecording] = useState(false);
   const [recSeconds, setRecSeconds] = useState(0);
@@ -120,6 +112,8 @@ export function StoryCamera({
   const [publishing, setPublishing] = useState(false);
   const [uploadPct, setUploadPct] = useState(0);
 
+  const dialogRef = useRef<HTMLDialogElement | null>(null);
+  const closeRef = useRef<HTMLButtonElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
@@ -127,15 +121,22 @@ export function StoryCamera({
   const recTimerRef = useRef<number | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
   const capturedUrlRef = useRef<string | null>(null);
-  const swipeStartX = useRef<number | null>(null);
+  const swipeStart = useRef<{ x: number; y: number; id: number } | null>(null);
   const aliveRef = useRef(true);
+  const cameraSupported = typeof navigator !== "undefined" && !!navigator.mediaDevices?.getUserMedia;
+  const needsAudio = mode === "video";
+  const cameraMode = stage === "camera";
 
-  const needsAudio = mode !== "photo";
+  useLayoutEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+    dialog.showModal();
+    return () => dialog.close();
+  }, []);
 
-  const stopStream = () => {
-    streamRef.current?.getTracks().forEach((track) => track.stop());
-    streamRef.current = null;
-  };
+  useEffect(() => {
+    closeRef.current?.focus({ preventScroll: true });
+  }, [stage]);
 
   useEffect(() => {
     aliveRef.current = true;
@@ -149,68 +150,65 @@ export function StoryCamera({
           /* already stopped */
         }
       }
-      stopStream();
       if (capturedUrlRef.current) URL.revokeObjectURL(capturedUrlRef.current);
     };
   }, []);
 
   useEffect(() => {
-    stopStream();
-    if (!navigator.mediaDevices?.getUserMedia) return;
+    const video = videoRef.current;
+    if (!cameraMode || !video || !cameraSupported) return;
     let cancelled = false;
-    navigator.mediaDevices
-      .getUserMedia({
-        video: {
-          facingMode: { ideal: facing },
-          width: { ideal: 1080 },
-          height: { ideal: 1920 },
-        },
-        audio: needsAudio,
-      })
-      .then((stream) => {
-        if (cancelled || !aliveRef.current) {
+    const constraints = {
+      facingMode: { ideal: facing },
+      width: { ideal: 1080 },
+      height: { ideal: 1920 },
+    };
+    const startCamera = async () => {
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: constraints,
+          audio: needsAudio,
+        });
+        if (cancelled) {
           stream.getTracks().forEach((track) => track.stop());
           return;
         }
         streamRef.current = stream;
-        setCamError(null);
-        if (videoRef.current) {
-          videoRef.current.srcObject = stream;
-          void videoRef.current.play().catch(() => {});
-        }
-      })
-      .catch(() => {
-        if (!cancelled && aliveRef.current)
-          setCamError(
-            "Нет доступа к камере. Разрешите доступ в настройках браузера — или выберите фото из галереи ниже.",
-          );
-      });
+        const capabilities = stream.getVideoTracks()[0]?.getCapabilities?.() as
+          | (MediaTrackCapabilities & { torch?: boolean })
+          | undefined;
+        setHasTorch(Boolean(capabilities?.torch));
+        video.srcObject = stream;
+        await video.play();
+        if (!cancelled) setCamReady(true);
+      } catch {
+        if (!cancelled)
+          setCamError(needsAudio
+            ? "Разрешите доступ к камере и микрофону или выберите видео из галереи."
+            : "Разрешите доступ к камере или выберите фото из галереи.");
+      }
+    };
+    void startCamera();
     return () => {
       cancelled = true;
+      streamRef.current?.getTracks().forEach((track) => track.stop());
+      streamRef.current = null;
+      video.srcObject = null;
     };
-  }, [facing, needsAudio]);
+  }, [cameraMode, cameraSupported, facing, needsAudio, camAttempt]);
 
-  // The <video> element remounts when returning from the preview stage, so
-  // re-attach the live stream whenever the camera view comes back.
-  useEffect(() => {
-    const video = videoRef.current;
-    if (
-      video &&
-      streamRef.current &&
-      video.srcObject !== streamRef.current
-    ) {
-      video.srcObject = streamRef.current;
-      void video.play().catch(() => {});
-    }
-  }, [stage, camError, facing]);
+  const resetCameraState = () => {
+    setCamReady(false);
+    setCamError(null);
+    setTorch(false);
+    setHasTorch(false);
+    notify("");
+  };
 
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !publishing && !recording) onClose();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [publishing, recording, onClose]);
+  const retryCamera = () => {
+    resetCameraState();
+    setCamAttempt((value) => value + 1);
+  };
 
   const setCapturedMedia = (next: Captured | null) => {
     if (capturedUrlRef.current) {
@@ -222,8 +220,8 @@ export function StoryCamera({
   };
 
   const toggleFacing = () => {
-    if (recording) return;
-    setTorch(false);
+    if (recording || openingFile) return;
+    resetCameraState();
     setFacing((value) => (value === "user" ? "environment" : "user"));
   };
 
@@ -231,10 +229,11 @@ export function StoryCamera({
     const track = streamRef.current?.getVideoTracks()[0];
     if (!track) return;
     try {
+      const next = !torch;
       await track.applyConstraints({
-        advanced: [{ torch: !torch } as MediaTrackConstraintSet],
-      } as MediaTrackConstraints);
-      setTorch((value) => !value);
+        advanced: [{ torch: next } as MediaTrackConstraintSet],
+      });
+      if (streamRef.current?.getVideoTracks()[0] === track) setTorch(next);
     } catch {
       notify("Вспышка на этом устройстве не поддерживается");
     }
@@ -299,11 +298,17 @@ export function StoryCamera({
     }
     chunksRef.current = [];
     const startedAt = Date.now();
-    const recorder = new MediaRecorder(stream, {
-      mimeType: mime,
-      videoBitsPerSecond: 2500000,
-      audioBitsPerSecond: 64000,
-    });
+    let recorder: MediaRecorder;
+    try {
+      recorder = new MediaRecorder(stream, {
+        mimeType: mime,
+        videoBitsPerSecond: 2500000,
+        audioBitsPerSecond: 64000,
+      });
+    } catch {
+      notify("Не удалось начать запись. Выберите видео из галереи.");
+      return;
+    }
     recorder.ondataavailable = (event) => {
       if (event.data.size) chunksRef.current.push(event.data);
     };
@@ -336,8 +341,14 @@ export function StoryCamera({
       });
       setStage("preview");
     };
+    try {
+      recorder.start(200);
+    } catch {
+      notify("Не удалось начать запись. Выберите видео из галереи.");
+      return;
+    }
     recorderRef.current = recorder;
-    recorder.start(200);
+    notify("");
     setRecording(true);
     setRecSeconds(0);
     recTimerRef.current = window.setInterval(() => {
@@ -348,6 +359,9 @@ export function StoryCamera({
   };
 
   const pickFromGallery = async (file: File) => {
+    if (recording || openingFile) return;
+    setOpeningFile(true);
+    notify("");
     try {
       if (file.type.startsWith("image/")) {
         const url = URL.createObjectURL(file);
@@ -356,7 +370,8 @@ export function StoryCamera({
           image.onload = () => resolve(image);
           image.onerror = reject;
           image.src = url;
-        });
+        }).finally(() => URL.revokeObjectURL(url));
+        if (!aliveRef.current) return;
         const scale = Math.min(
           1,
           1080 / Math.max(img.naturalWidth, img.naturalHeight, 1),
@@ -365,7 +380,6 @@ export function StoryCamera({
         canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
         canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
         canvas.getContext("2d")?.drawImage(img, 0, 0, canvas.width, canvas.height);
-        URL.revokeObjectURL(url);
         setCapturedMedia({
           kind: "photo",
           dataUrl: canvas.toDataURL("image/jpeg", 0.86),
@@ -376,6 +390,7 @@ export function StoryCamera({
           return;
         }
         const duration = await probeVideoDuration(file).catch(() => 0);
+        if (!aliveRef.current) return;
         if (duration > MAX_VIDEO_SECONDS + 1) {
           notify("Видео должно быть не длиннее 60 секунд");
           return;
@@ -393,11 +408,13 @@ export function StoryCamera({
       setStage("preview");
     } catch {
       notify("Не удалось открыть файл");
+    } finally {
+      setOpeningFile(false);
     }
   };
 
   const retake = () => {
-    if (recording) stopRecording();
+    resetCameraState();
     setCapturedMedia(null);
     setCaption("");
     setStage("camera");
@@ -411,6 +428,7 @@ export function StoryCamera({
     if (!captured || publishing) return;
     setPublishing(true);
     setUploadPct(0);
+    notify("");
     try {
       const blob =
         captured.kind === "photo"
@@ -428,7 +446,20 @@ export function StoryCamera({
       form.append("kind", captured.kind);
       form.append("text", caption.trim().slice(0, 200));
       form.append("periodHours", String(period));
-      await uploadStory(form, setUploadPct);
+      try {
+        await uploadStory(form, setUploadPct);
+      } catch (uploadError) {
+        if (captured.kind !== "photo") throw uploadError;
+        // The Go backend has no binary upload endpoint yet; its
+        // story-create action accepts the same photo as a data URL
+        // (the path the previous composer used), so fall back to it.
+        await api("story-create", {
+          kind: "photo",
+          media: captured.dataUrl,
+          text: caption.trim().slice(0, 200),
+          periodHours: period,
+        });
+      }
       onPublished();
     } catch (e) {
       notify((e as Error).message);
@@ -439,26 +470,45 @@ export function StoryCamera({
   };
 
   const switchMode = (index: number) => {
-    if (recording) return;
-    setModeIndex(Math.min(MODES.length - 1, Math.max(0, index)));
+    const next = Math.min(MODES.length - 1, Math.max(0, index));
+    if (recording || openingFile || next === modeIndex) return;
+    if ((MODES[next].id === "video") !== needsAudio) resetCameraState();
+    notify("");
+    setModeIndex(next);
   };
 
   const onPointerDown = (event: React.PointerEvent) => {
-    swipeStartX.current = event.clientX;
+    if (!event.isPrimary || event.button !== 0 || (event.target as Element).closest("button")) return;
+    swipeStart.current = { x: event.clientX, y: event.clientY, id: event.pointerId };
+    event.currentTarget.setPointerCapture(event.pointerId);
   };
   const onPointerUp = (event: React.PointerEvent) => {
-    const dx =
-      swipeStartX.current === null ? 0 : event.clientX - swipeStartX.current;
-    swipeStartX.current = null;
-    if (stage !== "camera" || recording || Math.abs(dx) < 56) return;
-    // Swipe left advances toward ФОТО, swipe right goes back toward ЭФИР.
-    switchMode(modeIndex + (dx < 0 ? 1 : -1));
+    const start = swipeStart.current;
+    swipeStart.current = null;
+    if (!start || event.pointerId !== start.id) return;
+    const dx = event.clientX - start.x;
+    const dy = event.clientY - start.y;
+    if (Math.abs(dx) >= 48 && Math.abs(dx) > Math.abs(dy) * 1.4) {
+      switchMode(modeIndex + (dx < 0 ? 1 : -1));
+    }
   };
 
+  const busy = recording || openingFile;
+  const cameraMessage = !cameraSupported
+    ? "Камера недоступна в этом браузере. Выберите фото или видео из галереи."
+    : camError;
   const recLabel = `${Math.floor(recSeconds / 60)}:${String(recSeconds % 60).padStart(2, "0")}`;
 
   return (
-    <div className="tg-cam" role="dialog" aria-modal="true" aria-label="Камера сторис">
+    <dialog
+      ref={dialogRef}
+      className="tg-cam"
+      aria-label={cameraMode ? "Камера сторис" : "Предпросмотр сторис"}
+      onCancel={(event) => {
+        event.preventDefault();
+        if (!publishing) onClose();
+      }}
+    >
       <input
         ref={fileRef}
         type="file"
@@ -470,144 +520,115 @@ export function StoryCamera({
           if (file) void pickFromGallery(file);
         }}
       />
-      {stage === "camera" ? (
+      {cameraMode ? (
         <>
           <div
-            className="tg-cam-frame"
+            className="tg-cam-frame capture"
             onPointerDown={onPointerDown}
             onPointerUp={onPointerUp}
+            onPointerCancel={() => { swipeStart.current = null; }}
           >
-            {camError ? (
-              <div className="tg-cam-error">
-                <CameraOff size={40} />
-                <p>{camError}</p>
-                <button
-                  type="button"
-                  className="tg-cam-error-btn"
-                  onClick={() => fileRef.current?.click()}
-                >
-                  <Images size={18} /> Выбрать из галереи
-                </button>
+            <video
+              ref={videoRef}
+              className={`tg-cam-video${facing === "user" ? " mirrored" : ""}`}
+              data-ready={camReady}
+              autoPlay
+              playsInline
+              muted
+              aria-hidden="true"
+            />
+            <div className="tg-cam-corners" aria-hidden="true" />
+            {(!camReady || openingFile) && (
+              <div className="tg-cam-status" role="status">
+                {cameraMessage ? <CameraOff size={27} aria-hidden="true" /> : <Camera size={27} aria-hidden="true" />}
+                <strong>{openingFile ? "Открываем файл…" : cameraMessage ? "Камера недоступна" : "Включаем камеру…"}</strong>
+                {!openingFile && cameraMessage && <p>{cameraMessage}</p>}
+                {!openingFile && camError && (
+                  <button type="button" className="tg-cam-retry" onClick={retryCamera}>
+                    Повторить
+                  </button>
+                )}
               </div>
-            ) : (
-              <video
-                ref={videoRef}
-                className={"tg-cam-video" + (facing === "user" ? " mirrored" : "")}
-                autoPlay
-                playsInline
-                muted
-              />
             )}
+            <div className="tg-cam-topbar camera">
+              <button ref={closeRef} className="tg-cam-icon" type="button" aria-label="Закрыть камеру" onClick={onClose}>
+                <X size={22} aria-hidden="true" />
+              </button>
+              {recording ? (
+                <span className="tg-cam-rectimer" aria-label={`Запись: ${recLabel} из 1:00`}>
+                  <i /> {recLabel} <span>/ 1:00</span>
+                </span>
+              ) : (
+                <span className="tg-cam-title">Новая сторис</span>
+              )}
+              <button
+                type="button"
+                className="tg-cam-icon"
+                aria-label="Вспышка"
+                aria-pressed={torch}
+                disabled={!camReady || !hasTorch || openingFile}
+                onClick={() => void toggleTorch()}
+              >
+                {torch ? <Zap size={21} aria-hidden="true" /> : <ZapOff size={21} aria-hidden="true" />}
+              </button>
+            </div>
             {recording && (
               <div className="tg-cam-recbar" aria-hidden="true">
-                <i style={{ width: `${(recSeconds / MAX_VIDEO_SECONDS) * 100}%` }} />
+                <i style={{ transform: `scaleX(${recSeconds / MAX_VIDEO_SECONDS})` }} />
               </div>
             )}
-            {recording && (
-              <div className="tg-cam-rectimer">
-                <span className="tg-cam-recdot" /> {recLabel} / 1:00
-              </div>
-            )}
-            <div className="tg-cam-topbar">
-              <span />
-              <div className="tg-cam-topicons">
+          </div>
+
+          <div className="tg-cam-dock">
+            {message && <p className="tg-cam-feedback" role="status">{message}</p>}
+            <div className="tg-cam-controls">
+              <button
+                type="button"
+                className="tg-cam-icon tg-cam-gallery"
+                aria-label="Выбрать из галереи"
+                disabled={busy}
+                onClick={() => fileRef.current?.click()}
+              >
+                <Images size={22} aria-hidden="true" />
+              </button>
+              {mode === "live" ? (
+                <div className="tg-cam-live" role="status">
+                  <Radio size={23} aria-hidden="true" />
+                  <span>Эфиры пока недоступны</span>
+                </div>
+              ) : (
                 <button
                   type="button"
-                  aria-label="Выбрать из галереи"
-                  onClick={() => fileRef.current?.click()}
-                >
-                  <Images size={20} />
-                </button>
-                <button
-                  type="button"
-                  aria-label="Переключить камеру"
-                  onClick={toggleFacing}
-                >
-                  <SwitchCamera size={20} />
-                </button>
-                <button
-                  type="button"
-                  aria-label={torch ? "Выключить вспышку" : "Включить вспышку"}
-                  aria-pressed={torch}
-                  onClick={() => void toggleTorch()}
-                >
-                  {torch ? <Zap size={20} /> : <ZapOff size={20} />}
-                </button>
-                <button type="button" aria-label="Закрыть камеру" onClick={onClose}>
-                  <X size={22} />
-                </button>
-              </div>
+                  className={`tg-cam-shutter ${mode}${recording ? " recording" : ""}`}
+                  aria-label={mode === "photo" ? "Снять фото" : recording ? "Остановить запись" : "Начать запись видео"}
+                  disabled={!camReady || openingFile}
+                  onClick={mode === "photo" ? capturePhoto : recording ? stopRecording : startRecording}
+                />
+              )}
+              <button
+                type="button"
+                className="tg-cam-icon"
+                aria-label="Переключить камеру"
+                disabled={!camReady || busy}
+                onClick={toggleFacing}
+              >
+                <SwitchCamera size={23} aria-hidden="true" />
+              </button>
             </div>
-          </div>
-
-          <div className="tg-cam-controls">
-            {mode === "live" ? (
-              <button
-                type="button"
-                className="tg-cam-live-btn"
-                onClick={() => notify("Прямые трансляции скоро появятся")}
-              >
-                Начать трансляцию
-              </button>
-            ) : (
-              <button
-                type="button"
-                className={
-                  "tg-cam-shutter" +
-                  (mode === "video" ? " video" : "") +
-                  (recording ? " recording" : "")
-                }
-                aria-label={
-                  mode === "photo"
-                    ? "Снять фото"
-                    : recording
-                      ? "Остановить запись"
-                      : "Начать запись видео"
-                }
-                onClick={() =>
-                  mode === "photo"
-                    ? capturePhoto()
-                    : recording
-                      ? stopRecording()
-                      : startRecording()
-                }
-              >
-                {recording && <span className="tg-cam-shutter-stop" />}
-              </button>
-            )}
-          </div>
-
-          <div className="tg-cam-bottombar">
-            <button
-              type="button"
-              className="tg-cam-side-btn"
-              aria-label="Выбрать из галереи"
-              onClick={() => fileRef.current?.click()}
-            >
-              <Images size={22} />
-            </button>
-            <div className="tg-cam-modes" role="tablist" aria-label="Режим съёмки">
-              {MODES.map((m, index) => (
+            <div className="tg-cam-modes" role="group" aria-label="Режим съёмки">
+              {MODES.map((item, index) => (
                 <button
-                  key={m}
+                  key={item.id}
                   type="button"
-                  role="tab"
-                  aria-selected={mode === m}
-                  className={"tg-cam-mode" + (mode === m ? " on" : "")}
+                  aria-pressed={mode === item.id}
+                  className="tg-cam-mode"
+                  disabled={busy}
                   onClick={() => switchMode(index)}
                 >
-                  {MODE_LABELS[m]}
+                  {item.label}
                 </button>
               ))}
             </div>
-            <button
-              type="button"
-              className="tg-cam-side-btn"
-              aria-label="Переключить камеру"
-              onClick={toggleFacing}
-            >
-              <RefreshCw size={22} />
-            </button>
           </div>
         </>
       ) : (
@@ -635,15 +656,15 @@ export function StoryCamera({
                     <small>Ваша история</small>
                   </span>
                 </div>
-                <div className="tg-cam-topicons">
-                  <button type="button" aria-label="Закрыть" onClick={onClose}>
-                    <X size={22} />
-                  </button>
-                </div>
+                <button ref={closeRef} className="tg-cam-icon" type="button" aria-label="Закрыть предпросмотр" disabled={publishing} onClick={onClose}>
+                  <X size={22} aria-hidden="true" />
+                </button>
               </div>
             </div>
 
             <div className="tg-cam-publishbar">
+              {message && <p className="tg-cam-feedback" role="status">{message}</p>}
+              {publishing && <p className="tg-cam-feedback" role="status">Публикуем сторис… {uploadPct}%</p>}
               <div className="tg-cam-periods" role="group" aria-label="Срок публикации">
                 {PERIODS.map((hours) => (
                   <button
@@ -698,6 +719,6 @@ export function StoryCamera({
           </>
         )
       )}
-    </div>
+    </dialog>
   );
 }
