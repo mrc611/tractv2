@@ -88,6 +88,16 @@ function iosVersion() {
   return match ? `${match[1]}.${match[2]}` : "";
 }
 
+function iosDevice() {
+  if (typeof navigator === "undefined") return false;
+  const ua = navigator.userAgent;
+  return (
+    /iPad|iPhone|iPod/.test(ua) ||
+    // iPadOS reports a desktop UA; a touch screen gives it away.
+    (navigator.maxTouchPoints > 1 && /Macintosh/.test(ua))
+  );
+}
+
 // WebKit serves camera frames rotated by 90° to home-screen web apps
 // (standalone), while the same page in Safari is correct — a known iOS/iPadOS
 // bug (webkit.org/b/299591). It shows up as a portrait display receiving
@@ -97,16 +107,12 @@ function iosVersion() {
 function iosStandaloneFrames() {
   if (typeof navigator === "undefined" || typeof window === "undefined")
     return false;
-  const ua = navigator.userAgent;
-  const ios =
-    /iPad|iPhone|iPod/.test(ua) ||
-    // iPadOS reports a desktop UA; a touch screen gives it away.
-    (navigator.maxTouchPoints > 1 && /Macintosh/.test(ua));
-  const standalone =
+  if (!iosDevice()) return false;
+  return (
     (navigator as Navigator & { standalone?: boolean }).standalone === true ||
     (typeof window.matchMedia === "function" &&
-      window.matchMedia("(display-mode: standalone)").matches);
-  return ios && standalone;
+      window.matchMedia("(display-mode: standalone)").matches)
+  );
 }
 
 function recorderMime(): string | undefined {
@@ -204,13 +210,13 @@ export function StoryCamera({
       ? DEFAULT_CALIBRATION
       : readCalibration("environment"),
   );
-  const [canTune] = useState(iosStandaloneFrames);
+  const [canTune] = useState(iosDevice);
   // The rotation differs between iOS builds, so the first time the camera
-  // opens in a home-screen app the calibration panel is shown right away:
+  // opens on an iPhone/iPad the calibration panel is shown right away:
   // one glance tells whether the picture is upright, and the choice is
   // remembered for this camera. Later visits use the top-bar button.
   const [tuning, setTuning] = useState(() => {
-    if (!iosStandaloneFrames()) return false;
+    if (!iosDevice()) return false;
     try {
       if (window.localStorage.getItem(CALIBRATION_HINT_KEY) === "1")
         return false;
