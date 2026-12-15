@@ -755,6 +755,7 @@ export function MobileSettings({
             avatar={<Avatar src={data.me.avatar} name={data.me.name} size={104} />}
             expanded={expanded}
             onExpand={expandProfile}
+            onCollapse={() => setExpanded(false)}
             onPhoto={() => (data.me.avatar ? setFull(true) : openEdit())}
             onEdit={openEdit}
             scrollRef={scroll}

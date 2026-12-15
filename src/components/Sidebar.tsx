@@ -56,8 +56,10 @@ import { withBase } from "@/lib/base";
 import { isDraftChatId } from "@/lib/secret-store";
 import { stripRichText } from "@/lib/rich-text";
 import { api, preview, subscriberLabel, time } from "@/lib/types";
+import { animate, type Timeline } from "framer-motion";
 import {
   TGHeader,
+  TG_SPRING,
   TGPillTabs,
   TGSwipeableRow,
   useTGMobileViewport,
@@ -535,12 +537,16 @@ export function Sidebar({
   const storiesOpenRef = useRef(false);
   const storiesLatchedRef = useRef(false);
   const storiesPullingRef = useRef(false);
-  const storiesSettlingRef = useRef(false);
   const storiesRevealRef = useRef(0);
-  const storiesSettleRafRef = useRef<number | null>(null);
+  const storiesSpringRef = useRef<Timeline | null>(null);
   const storiesWheelRef = useRef(0);
+  const storiesWheelTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
+    null,
+  );
   const applyStoriesReveal = useCallback((value: number) => {
-    const reveal = Math.max(0, Math.min(1, value));
+    // A little travel past both ends is the spring's visible overshoot:
+    // a flick stretches the row slightly past full height, then settles.
+    const reveal = Math.max(-0.08, Math.min(1.18, value));
     storiesRevealRef.current = reveal;
     listRef.current
       ?.closest<HTMLElement>(".sidebar")
@@ -552,61 +558,58 @@ export function Sidebar({
     }
     return reveal;
   }, []);
-  const cancelStoriesSettle = useCallback(() => {
-    if (storiesSettleRafRef.current !== null) {
-      cancelAnimationFrame(storiesSettleRafRef.current);
-      storiesSettleRafRef.current = null;
-    }
-    storiesSettlingRef.current = false;
+  const stopStoriesSpring = useCallback(() => {
+    storiesSpringRef.current?.stop();
+    storiesSpringRef.current = null;
   }, []);
   const animateStoriesReveal = useCallback(
-    (target: number) => {
-      cancelStoriesSettle();
+    (target: number, velocity = 0) => {
+      stopStoriesSpring();
       const from = storiesRevealRef.current;
       if (from === target) return;
       if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
         applyStoriesReveal(target);
         return;
       }
-      storiesSettlingRef.current = true;
-      const startedAt = performance.now();
-      const step = (now: number) => {
-        const t = Math.min(1, (now - startedAt) / 220);
-        const eased = 1 - (1 - t) ** 3;
-        applyStoriesReveal(from + (target - from) * eased);
-        if (t < 1) {
-          storiesSettleRafRef.current = requestAnimationFrame(step);
-        } else {
-          storiesSettleRafRef.current = null;
-          storiesSettlingRef.current = false;
-        }
-      };
-      storiesSettleRafRef.current = requestAnimationFrame(step);
+      // The shared TG_SPRING token (same spring as the profile morph),
+      // seeded with the finger's release velocity in progress/second so
+      // a flick carries through instead of restarting from rest.
+      const controls = animate(from, target, {
+        ...TG_SPRING,
+        velocity: Math.max(-8, Math.min(8, velocity)),
+        onUpdate: (value) => applyStoriesReveal(value),
+        onComplete: () => {
+          if (storiesSpringRef.current === controls)
+            storiesSpringRef.current = null;
+        },
+      });
+      storiesSpringRef.current = controls;
     },
-    [applyStoriesReveal, cancelStoriesSettle],
+    [applyStoriesReveal, stopStoriesSpring],
   );
   const syncStoriesOpen = useCallback(() => {
     const container = listRef.current;
-    if (
-      !container ||
-      storiesPullingRef.current ||
-      storiesSettlingRef.current
-    )
-      return;
-    if (!storiesLatchedRef.current) {
-      // Reaching the top alone does not reopen the row — only a pull does.
-      if (storiesRevealRef.current !== 0) applyStoriesReveal(0);
+    if (!container || storiesPullingRef.current) return;
+    if (storiesLatchedRef.current) {
+      // A real scroll owns the row now: stop any settle spring and fold
+      // the row away in step with scrollTop, exactly like the finger pull.
+      stopStoriesSpring();
+      const reveal = applyStoriesReveal(1 - container.scrollTop / 120);
+      if (reveal <= 0.01) storiesLatchedRef.current = false;
       return;
     }
-    const reveal = applyStoriesReveal(1 - container.scrollTop / 120);
-    if (reveal <= 0.01) storiesLatchedRef.current = false;
-  }, [applyStoriesReveal]);
+    // Not latched: reaching the top alone does not reopen the row, and a
+    // settle spring already heading to closed is left to finish instead
+    // of being restarted (or snapped) by every scroll event.
+    if (!storiesSpringRef.current && storiesRevealRef.current !== 0)
+      animateStoriesReveal(0);
+  }, [applyStoriesReveal, animateStoriesReveal, stopStoriesSpring]);
   useEffect(() => {
-    cancelStoriesSettle();
+    stopStoriesSpring();
     storiesPullingRef.current = false;
     if (mode === "chats") syncStoriesOpen();
-    return () => cancelStoriesSettle();
-  }, [mode, syncStoriesOpen, cancelStoriesSettle]);
+    return () => stopStoriesSpring();
+  }, [mode, syncStoriesOpen, stopStoriesSpring]);
   // Pull down at the top of the chat list to roll the story row out. Once
   // latched open the row stays until the list scrolls up (see
   // syncStoriesOpen); a short pull snaps back to the compact tray.
@@ -614,35 +617,69 @@ export function Sidebar({
     const el = listRef.current;
     if (!el || mode !== "chats" || q || editing) return;
     let startY = 0;
+    let lastDy = 0;
+    let lastAt = 0;
+    // Finger velocity in reveal-progress per second, smoothed over moves.
+    let velocity = 0;
     const onStart = (e: TouchEvent) => {
-      cancelStoriesSettle();
+      // Arming a pull does not cancel a running settle spring: a plain
+      // tap must let it finish (a cancelled spring strands the row at a
+      // partial reveal). The spring is only taken over once the finger
+      // actually travels (onMove) or the list really scrolls (sync).
       storiesPullingRef.current = false;
       if (e.touches.length !== 1 || storiesLatchedRef.current) return;
       if (el.scrollTop > 0.5) return;
       startY = e.touches[0].clientY;
+      lastDy = 0;
+      lastAt = 0;
+      velocity = 0;
       storiesPullingRef.current = true;
     };
     const onMove = (e: TouchEvent) => {
       if (!storiesPullingRef.current || e.touches.length !== 1) return;
       const dy = e.touches[0].clientY - startY;
+      const now = performance.now();
+      if (!lastAt) {
+        lastDy = dy;
+        lastAt = now;
+      } else if (now - lastAt >= 8) {
+        const instant =
+          (((dy - lastDy) / Math.max(8, now - lastAt)) * 1000) / 110;
+        velocity = velocity * 0.65 + instant * 0.35;
+        lastDy = dy;
+        lastAt = now;
+      }
       if (dy <= 6) {
-        if (dy < 0) applyStoriesReveal(0);
+        if (dy < 0) {
+          // Scrolling back up takes over from a closing spring; stopping
+          // it here keeps its next frame from resurrecting the row.
+          stopStoriesSpring();
+          applyStoriesReveal(0);
+        }
         return;
       }
       // We own this gesture: stop the native rubber-band so the row grows
-      // exactly with the finger instead of fighting the overscroll.
+      // with the finger instead of fighting the overscroll. Past the
+      // full 110 px the row resists: extra finger travel only stretches
+      // it asymptotically, and the spring eats the stretch on release.
       e.preventDefault();
-      applyStoriesReveal(dy / 110);
+      stopStoriesSpring();
+      applyStoriesReveal(dy <= 110 ? dy / 110 : 1 + 0.14 * (1 - 110 / dy));
     };
     const onEnd = () => {
       if (!storiesPullingRef.current) return;
       storiesPullingRef.current = false;
-      if (storiesRevealRef.current > 0.45) {
+      // A finger held still stops reporting moves; drop its stale speed.
+      if (performance.now() - lastAt > 90) velocity = 0;
+      const reveal = storiesRevealRef.current;
+      // iOS-style projection: where the flick is heading decides, not
+      // just where the finger let go.
+      if (reveal + velocity * 0.16 > 0.5 || reveal > 0.45) {
         storiesLatchedRef.current = true;
-        animateStoriesReveal(1);
+        animateStoriesReveal(1, velocity);
       } else {
         storiesLatchedRef.current = false;
-        animateStoriesReveal(0);
+        animateStoriesReveal(0, velocity);
       }
     };
     el.addEventListener("touchstart", onStart, { passive: true });
@@ -661,7 +698,7 @@ export function Sidebar({
     editing,
     applyStoriesReveal,
     animateStoriesReveal,
-    cancelStoriesSettle,
+    stopStoriesSpring,
   ]);
   // Desktop equivalent of the pull: wheeling up while pinned at the top
   // accumulates into the same reveal and latches open; wheeling the list
@@ -673,6 +710,7 @@ export function Sidebar({
     if (el.scrollTop > 0.5) return;
     const delta = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
     if (delta < 0) {
+      stopStoriesSpring();
       storiesWheelRef.current = Math.min(
         1,
         storiesWheelRef.current - delta / 120,
@@ -682,9 +720,29 @@ export function Sidebar({
         storiesLatchedRef.current = true;
         storiesWheelRef.current = 0;
       }
+      // A wheel gesture that stops halfway must settle on the spring,
+      // not strand the row at a partial reveal.
+      if (storiesWheelTimerRef.current)
+        clearTimeout(storiesWheelTimerRef.current);
+      storiesWheelTimerRef.current = setTimeout(() => {
+        storiesWheelTimerRef.current = null;
+        if (storiesLatchedRef.current) return;
+        const reveal = storiesRevealRef.current;
+        if (reveal <= 0 || reveal >= 1) return;
+        if (reveal > 0.45) {
+          storiesLatchedRef.current = true;
+          animateStoriesReveal(1);
+        } else {
+          animateStoriesReveal(0);
+        }
+      }, 160);
     } else if (delta > 0) {
+      if (storiesWheelTimerRef.current) {
+        clearTimeout(storiesWheelTimerRef.current);
+        storiesWheelTimerRef.current = null;
+      }
       storiesWheelRef.current = 0;
-      applyStoriesReveal(0);
+      animateStoriesReveal(0);
     }
   };
   // Chats that actually render as rows: everything except the saved cloud

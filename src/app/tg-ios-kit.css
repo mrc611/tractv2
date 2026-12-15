@@ -3241,7 +3241,8 @@ html[data-tract-theme="light"] .tg-access-key-copy.copied { color: var(--accent)
    resting state is fully collapsed (fallback 0). */
 .tg-stories {
   --reveal: var(--stories-reveal, 0);
-  height: calc(var(--reveal) * 104px);
+  /* The spring overshoots a touch past both ends; height floors at 0. */
+  height: calc(max(0px, var(--reveal) * 104px));
   overflow: hidden;
   pointer-events: none;
 }

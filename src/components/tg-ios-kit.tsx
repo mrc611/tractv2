@@ -697,6 +697,7 @@ export function TGExpandableProfileHeader({
   avatar,
   expanded,
   onExpand,
+  onCollapse,
   onPhoto,
   onEdit,
   scrollRef,
@@ -707,6 +708,9 @@ export function TGExpandableProfileHeader({
   avatar: ReactNode;
   expanded: boolean;
   onExpand: () => void;
+  // Called once the scroll-linked morph back has fully rounded the
+  // avatar, so the parent can drop the expanded class without a jump.
+  onCollapse?: () => void;
   onPhoto?: () => void;
   onEdit?: () => void;
   scrollRef: RefObject<HTMLDivElement | null>;
@@ -718,12 +722,16 @@ export function TGExpandableProfileHeader({
   // Finger speed at release, in px/ms, so the spring continues the gesture
   // instead of restarting from rest.
   const releaseSpeed = useRef(0);
+  // Horizontal centering offset the scroll-morph applies while the
+  // expanded (stretch-aligned) header shrinks toward the circle, so the
+  // circle lands in the middle instead of jumping there on collapse.
+  const heroTx = useRef(0);
   // Kept in a ref: the pull listeners must not be torn down and re-bound by a
   // re-render in the middle of a drag, or the gesture loses its start point.
-  const callbacks = useRef({ onExpand, onPhoto });
+  const callbacks = useRef({ onExpand, onCollapse, onPhoto });
   useLayoutEffect(() => {
-    callbacks.current = { onExpand, onPhoto };
-  }, [onExpand, onPhoto]);
+    callbacks.current = { onExpand, onCollapse, onPhoto };
+  }, [onExpand, onCollapse, onPhoto]);
   const reduce = useReducedMotion();
 
   // Drives the avatar from its current on-screen size to the size the
@@ -733,6 +741,14 @@ export function TGExpandableProfileHeader({
   const settleToCss = useCallback(() => {
     const element = media.current;
     if (!element) return;
+    // Collapsed, the header centers the avatar itself: clearing the
+    // scroll-morph's offset here (a layout effect, before paint) hands
+    // over with no positional jump. Expanded, the spring below decays
+    // the offset to zero as the header regains full width.
+    if (!expanded) {
+      element.style.transform = "";
+      heroTx.current = 0;
+    }
     const target = readHeroSize(element, expanded ? 0 : HERO_RADIUS);
     const start = element.getBoundingClientRect();
     const computedRadius = getComputedStyle(element).borderTopLeftRadius;
@@ -748,14 +764,19 @@ export function TGExpandableProfileHeader({
       Math.abs(startRadius - target.borderRadius) < 0.5
     ) {
       pinHeroSize(element, target);
+      element.style.transform = "";
+      heroTx.current = 0;
       return;
     }
     spring.current?.stop();
     spring.current = null;
     if (reduce) {
       pinHeroSize(element, target);
+      element.style.transform = "";
+      heroTx.current = 0;
       return;
     }
+    const startTx = heroTx.current;
     // Animate a single 0→1 progress and write the interpolated size by hand.
     // Framer caches per-element keyframe values, and the pull writes the
     // element's style directly, so asking it to animate width/height would
@@ -775,6 +796,8 @@ export function TGExpandableProfileHeader({
         element.style.width = `${start.width + (target.width - start.width) * along}px`;
         element.style.height = `${Math.max(24, start.height + (target.height - start.height) * grow)}px`;
         element.style.borderRadius = `${Math.max(0, startRadius + (target.borderRadius - startRadius) * along)}px`;
+        element.style.transform =
+          startTx && along < 1 ? `translateX(${startTx * (1 - along)}px)` : "";
       },
       onComplete: () => {
         // Keep the final pixel size pinned: React applies the collapsed or
@@ -782,6 +805,8 @@ export function TGExpandableProfileHeader({
         // the next collapse would measure the already-collapsed stylesheet
         // box and jump instead of springing back.
         pinHeroSize(element, target);
+        element.style.transform = "";
+        heroTx.current = 0;
       },
     });
     spring.current = controls;
@@ -830,12 +855,83 @@ export function TGExpandableProfileHeader({
       // owns the size from here on.
       spring.current?.stop();
       spring.current = null;
+      // The pull morph starts from the centered circle; no offset applies.
+      element.style.transform = "";
+      heroTx.current = 0;
       const width = scroll.clientWidth;
       const height = Math.min(window.innerHeight * 0.46, 440);
       const progress = Math.min(1, distance / 120);
       element.style.width = `${HERO_COLLAPSED + (width - HERO_COLLAPSED) * progress}px`;
       element.style.height = `${HERO_COLLAPSED + (height - HERO_COLLAPSED) * progress}px`;
       element.style.borderRadius = `${HERO_RADIUS * (1 - progress)}px`;
+    };
+    // Scrolling the profile up morphs the expanded rectangle back into
+    // the round avatar, in step with scrollTop — the same mechanics as
+    // the pull-out that expanded it. Past COLLAPSE_AT the parent drops
+    // the expanded class; by then the inline size already is the circle,
+    // so the class flip (and the info block under it) cannot jump.
+    const COLLAPSE_AT = 180;
+    let takeover: { collapse: number; top: number; tx: number } | null = null;
+    const morphBack = () => {
+      if (!expanded || !swipeMotionEnabled(scroll)) return;
+      const top = scroll.scrollTop;
+      if (top <= 0.5) {
+        // Back at the very top: spring from wherever the morph reached
+        // back to the expanded header instead of stranding a part-size.
+        if (takeover) {
+          takeover = null;
+          settleToCss();
+        }
+        return;
+      }
+      const width = scroll.clientWidth;
+      const height = Math.min(window.innerHeight * 0.46, 440);
+      if (!takeover) {
+        // Take over from the expand spring (or its pinned end state)
+        // without a jump: the size on screen right now defines the
+        // collapse progress the scroll then continues from.
+        spring.current?.stop();
+        spring.current = null;
+        releaseSpeed.current = 0;
+        const rect = element.getBoundingClientRect();
+        const byHeight =
+          height > HERO_COLLAPSED
+            ? (height - rect.height) / (height - HERO_COLLAPSED)
+            : 0;
+        const byWidth =
+          width > HERO_COLLAPSED
+            ? (width - rect.width) / (width - HERO_COLLAPSED)
+            : 0;
+        // The offset on screen right now (a mid-flight spring may have
+        // put one there): the morph continues from it, never from zero.
+        const matrix = getComputedStyle(element).transform;
+        const tx = Number.parseFloat(matrix.split(",")[4] ?? "") || 0;
+        takeover = {
+          collapse: Math.max(0, Math.min(1, (byHeight + byWidth) / 2)),
+          top,
+          tx,
+        };
+      }
+      const collapse = Math.max(
+        0,
+        Math.min(1, takeover.collapse + (top - takeover.top) / COLLAPSE_AT),
+      );
+      element.style.width = `${width + (HERO_COLLAPSED - width) * collapse}px`;
+      element.style.height = `${height + (HERO_COLLAPSED - height) * collapse}px`;
+      element.style.borderRadius = `${HERO_RADIUS * collapse}px`;
+      // The expanded header stretch-aligns the avatar to the left edge;
+      // shift it toward the center as it rounds so the collapsed
+      // centered circle takes over at the same spot (see settleToCss).
+      // The shift is delta-based from the takeover capture, so
+      // interrupting a spring mid-flight cannot jump sideways.
+      heroTx.current =
+        takeover.tx +
+        (collapse - takeover.collapse) * ((width - HERO_COLLAPSED) / 2);
+      element.style.transform = `translateX(${heroTx.current}px)`;
+      if (collapse >= 1) {
+        takeover = null;
+        callbacks.current.onCollapse?.();
+      }
     };
     const settle = () => {
       holding = false;
@@ -917,12 +1013,14 @@ export function TGExpandableProfileHeader({
       lastAt = 0;
       settle();
     };
+    scroll.addEventListener("scroll", morphBack, { passive: true });
     scroll.addEventListener("touchstart", begin, { passive: true });
     scroll.addEventListener("touchmove", move, { passive: false });
     scroll.addEventListener("touchend", end);
     scroll.addEventListener("touchcancel", cancel);
     return () => {
       stopHapticHold();
+      scroll.removeEventListener("scroll", morphBack);
       scroll.removeEventListener("touchstart", begin);
       scroll.removeEventListener("touchmove", move);
       scroll.removeEventListener("touchend", end);
