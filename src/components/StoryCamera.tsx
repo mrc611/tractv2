@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   ArrowUp,
   Camera,
@@ -99,6 +99,10 @@ export function StoryCamera({
   const [facing, setFacing] = useState<"user" | "environment">("user");
   const [camError, setCamError] = useState<string | null>(null);
   const [camReady, setCamReady] = useState(false);
+  // "cover" fills the fullscreen frame; when the stream's aspect is far
+  // from the frame's, cover would crop away most of the picture (the
+  // face-filling selfie zoom), so we fall back to "contain" (whole frame).
+  const [videoFit, setVideoFit] = useState<"cover" | "contain">("cover");
   const [camAttempt, setCamAttempt] = useState(0);
   const [torch, setTorch] = useState(false);
   const [hasTorch, setHasTorch] = useState(false);
@@ -158,10 +162,17 @@ export function StoryCamera({
     const video = videoRef.current;
     if (!cameraMode || !video || !cameraSupported) return;
     let cancelled = false;
+    // Asking a front camera for exactly 1080x1920 can select a digitally
+    // cropped portrait mode on some devices — the preview then looks
+    // zoomed 2-3x before CSS even applies. 720x1280 is the delivery size
+    // for video and reliably picks the full-field mode; the rear camera
+    // keeps the higher resolution.
+    const portrait =
+      facing === "user" ? { width: 720, height: 1280 } : { width: 1080, height: 1920 };
     const constraints = {
       facingMode: { ideal: facing },
-      width: { ideal: 1080 },
-      height: { ideal: 1920 },
+      width: { ideal: portrait.width },
+      height: { ideal: portrait.height },
     };
     const startCamera = async () => {
       try {
@@ -197,9 +208,31 @@ export function StoryCamera({
     };
   }, [cameraMode, cameraSupported, facing, needsAudio, camAttempt]);
 
+  // Decide cover vs contain from the actual stream: `visible` is the share
+  // of the frame cover would keep. Below 70% the crop itself is the zoom
+  // users complain about, so show the whole stream instead.
+  const updateVideoFit = useCallback(() => {
+    const video = videoRef.current;
+    if (!video || !video.videoWidth || !video.videoHeight) return;
+    if (!video.clientWidth || !video.clientHeight) return;
+    const streamRatio = video.videoWidth / video.videoHeight;
+    const boxRatio = video.clientWidth / video.clientHeight;
+    const visible =
+      Math.min(streamRatio, boxRatio) / Math.max(streamRatio, boxRatio);
+    setVideoFit(visible >= 0.7 ? "cover" : "contain");
+  }, []);
+
+  useEffect(() => {
+    if (!cameraMode) return;
+    updateVideoFit();
+    window.addEventListener("resize", updateVideoFit);
+    return () => window.removeEventListener("resize", updateVideoFit);
+  }, [cameraMode, facing, updateVideoFit]);
+
   const resetCameraState = () => {
     setCamReady(false);
     setCamError(null);
+    setVideoFit("cover");
     setTorch(false);
     setHasTorch(false);
     notify("");
@@ -245,9 +278,16 @@ export function StoryCamera({
       notify(camError || "Камера ещё не готова");
       return;
     }
-    // Story frame is 9:16: crop the centre of the sensor frame, mirror it
-    // for the front camera so the capture matches the preview.
-    const ratio = 9 / 16;
+    // Capture exactly what the preview shows: in cover mode that is the
+    // centre of the stream cropped to the (fullscreen) frame aspect, in
+    // contain mode the whole stream. Mirror it for the front camera so
+    // the capture matches the preview. The server centre-crops to 9:16
+    // for delivery either way.
+    const box = video.getBoundingClientRect();
+    const ratio =
+      videoFit === "contain" || !box.width || !box.height
+        ? video.videoWidth / video.videoHeight
+        : box.width / box.height;
     const vw = video.videoWidth,
       vh = video.videoHeight;
     let sw = vw,
@@ -532,12 +572,13 @@ export function StoryCamera({
               ref={videoRef}
               className={`tg-cam-video${facing === "user" ? " mirrored" : ""}`}
               data-ready={camReady}
+              data-fit={videoFit}
               autoPlay
               playsInline
               muted
               aria-hidden="true"
+              onLoadedMetadata={updateVideoFit}
             />
-            <div className="tg-cam-corners" aria-hidden="true" />
             {(!camReady || openingFile) && (
               <div className="tg-cam-status" role="status">
                 {cameraMessage ? <CameraOff size={27} aria-hidden="true" /> : <Camera size={27} aria-hidden="true" />}

@@ -3421,26 +3421,17 @@ html[data-tract-theme="light"] .tg-access-key-copy.copied { color: var(--accent)
 .tg-cam::backdrop {
   background: rgb(0 0 0 / 77%);
 }
-@media (min-width: 640px) and (min-height: 560px) {
-  .tg-cam {
-    width: min(440px, 100%);
-    height: min(880px, calc(100dvh - 32px));
-    margin: auto;
-    border: 1px solid #ffffff23;
-    border-radius: 32px;
-    box-shadow: 0 24px 90px #0009;
-  }
-}
+/* The camera is fullscreen at every size: the viewfinder fills the whole
+   dialog and the controls float over it (Telegram iOS), instead of a
+   centred card with the video squeezed into the top portion. */
 .tg-cam-frame {
-  position: relative;
+  position: absolute;
+  inset: 0;
   isolation: isolate;
-  flex: 1;
-  min-height: 0;
   overflow: hidden;
   background: #000;
 }
 .tg-cam-frame.capture {
-  border-radius: 0 0 26px 26px;
   background: radial-gradient(ellipse at 50% 40%, #252a33, var(--cam-frame) 65%);
   touch-action: pan-y pinch-zoom;
 }
@@ -3465,20 +3456,11 @@ html[data-tract-theme="light"] .tg-access-key-copy.copied { color: var(--accent)
   object-fit: cover;
   pointer-events: none;
 }
+/* Stream aspect far from the frame's: cover would crop most of the frame
+   away (the face-filling zoom), so the whole stream is shown instead. */
+.tg-cam-video[data-fit="contain"] { object-fit: contain; }
 .tg-cam-video[data-ready="false"] { visibility: hidden; }
 .tg-cam-video.mirrored { transform: scaleX(-1); }
-.tg-cam-corners {
-  --cam-guide: linear-gradient(#fff5, #fff5);
-  position: absolute;
-  inset: calc(70px + var(--cam-safe-top)) calc(var(--cam-gutter) + 6px) 18px;
-  pointer-events: none;
-  background:
-    var(--cam-guide) left top / 14px 1px, var(--cam-guide) left top / 1px 14px,
-    var(--cam-guide) right top / 14px 1px, var(--cam-guide) right top / 1px 14px,
-    var(--cam-guide) left bottom / 14px 1px, var(--cam-guide) left bottom / 1px 14px,
-    var(--cam-guide) right bottom / 14px 1px, var(--cam-guide) right bottom / 1px 14px;
-  background-repeat: no-repeat;
-}
 .tg-cam-topbar {
   position: absolute;
   inset: calc(10px + var(--cam-safe-top)) var(--cam-gutter) auto;
@@ -3603,11 +3585,21 @@ html[data-tract-theme="light"] .tg-access-key-copy.copied { color: var(--accent)
     opacity: 0.25;
   }
 }
+/* Controls float over the fullscreen viewfinder on a gradient scrim;
+   the transparent part passes swipes through to the frame below. */
 .tg-cam-dock {
-  flex: none;
-  padding: 12px var(--cam-gutter) calc(12px + var(--cam-safe-bottom));
-  background: var(--cam-bg);
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  width: min(620px, 100%);
+  margin-inline: auto;
+  z-index: 4;
+  pointer-events: none;
+  padding: calc(28px + 12px) var(--cam-gutter) calc(12px + var(--cam-safe-bottom));
+  background: linear-gradient(180deg, transparent, rgb(0 0 0 / 52%) 38%, rgb(0 0 0 / 78%));
 }
+.tg-cam-dock > * { pointer-events: auto; }
 .tg-cam-feedback {
   display: flex;
   align-items: center;
@@ -3736,13 +3728,21 @@ html[data-tract-theme="light"] .tg-access-key-copy.copied { color: var(--accent)
   text-shadow: 0 1px 6px rgba(0, 0, 0, 0.55);
 }
 .tg-cam-publishbar {
-  flex: none;
-  background: var(--cam-bg);
-  padding: 12px var(--cam-gutter) calc(12px + var(--cam-safe-bottom));
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  width: min(620px, 100%);
+  margin-inline: auto;
+  z-index: 4;
+  pointer-events: none;
+  padding: calc(28px + 12px) var(--cam-gutter) calc(12px + var(--cam-safe-bottom));
   display: flex;
   flex-direction: column;
   gap: 12px;
+  background: linear-gradient(180deg, transparent, rgb(0 0 0 / 55%) 42%, rgb(0 0 0 / 80%));
 }
+.tg-cam-publishbar > * { pointer-events: auto; }
 .tg-cam-publishbar .tg-cam-feedback { margin: 0; }
 .tg-cam-periods {
   display: flex;
@@ -3838,7 +3838,6 @@ html[data-tract-theme="light"] .tg-access-key-copy.copied { color: var(--accent)
   .tg-cam-controls { min-height: 62px; }
   .tg-cam-shutter { width: 62px; height: 62px; }
   .tg-cam-shutter.recording::before { width: 22px; height: 22px; }
-  .tg-cam-corners { inset: calc(62px + var(--cam-safe-top)) calc(var(--cam-gutter) + 6px) 10px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .tg-cam[open], .tg-cam-recdot { animation: none; }
