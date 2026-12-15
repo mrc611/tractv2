@@ -3177,9 +3177,10 @@ html[data-tract-theme="light"] .tg-access-key-copy.copied { color: var(--accent)
   }
 }
 
-/* Stories: compact circles in the title row while the chat list is
-   scrolled, and a full row that pulls out under the header at the top —
-   the Telegram iOS behaviour. */
+/* Stories: compact circles of other authors in the title row by default,
+   and a full row (my tile first) that rolls out under the header only
+   when the chat list is pulled down at the top — Telegram iOS behaviour.
+   My own avatar is not part of the compact tray. */
 .tg-chats-title {
   display: inline-flex;
   align-items: center;
@@ -3234,10 +3235,12 @@ html[data-tract-theme="light"] .tg-access-key-copy.copied { color: var(--accent)
 .tg-story-ring .avatar {
   display: block;
 }
-/* The pull-out row: its height tracks the chat list scroll position, so it
-   folds away and slides back out with the list instead of jumping. */
+/* The pull-out row: its height is driven by the pull gesture at the top
+   of the list and, once latched open, by the scroll position — so it
+   rolls out with the finger and folds away with the list, no jump. The
+   resting state is fully collapsed (fallback 0). */
 .tg-stories {
-  --reveal: var(--stories-reveal, 1);
+  --reveal: var(--stories-reveal, 0);
   height: calc(var(--reveal) * 104px);
   overflow: hidden;
   pointer-events: none;

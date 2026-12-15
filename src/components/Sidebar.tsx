@@ -1,5 +1,12 @@
 "use client";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type WheelEvent,
+} from "react";
 import {
   MessagesSquare,
   Phone,
@@ -239,7 +246,7 @@ export function Sidebar({
     [storyComposer, setStoryComposer] = useState(false),
     [storyViewerUser, setStoryViewerUser] = useState<string | null>(null),
     [storyIndex, setStoryIndex] = useState(0),
-    [storiesOpen, setStoriesOpen] = useState(true);
+    [storiesOpen, setStoriesOpen] = useState(false);
   const mobile = useTGMobileViewport(),
     composeListRef = useRef<HTMLDivElement | null>(null);
   const closeCompose = () => {
@@ -518,29 +525,168 @@ export function Sidebar({
     return { contactGroups, contactLetters };
   }, [data.people, data.me.id, data.contactIds, mode, q]);
   const listRef = useRef<HTMLDivElement>(null);
-  const storiesOpenRef = useRef(true);
-  // Telegram collapses the story row in step with the chat list and pulls
-  // it back out at the top. The height is driven directly by scrollTop, so
-  // there is no jump when the row folds away; the boolean only switches
-  // the compact title circles once the row is fully closed.
-  const syncStoriesOpen = useCallback(() => {
-    const container = listRef.current;
-    if (!container) return;
-    const top = container.scrollTop;
-    const reveal = Math.max(0, Math.min(1, 1 - top / 120));
-    container
-      .closest<HTMLElement>(".sidebar")
+  // Telegram's resting state is the compact circles in the title row, left
+  // of "Чаты". The full row — my own tile first, then everyone else —
+  // only rolls out when the chat list is pulled down at the very top, and
+  // folds back away as soon as the list is scrolled up again. My avatar is
+  // deliberately not part of the compact tray. The row height is driven
+  // through --stories-reveal; the boolean only switches the compact title
+  // circles and pointer events once the row is (almost) fully closed/open.
+  const storiesOpenRef = useRef(false);
+  const storiesLatchedRef = useRef(false);
+  const storiesPullingRef = useRef(false);
+  const storiesSettlingRef = useRef(false);
+  const storiesRevealRef = useRef(0);
+  const storiesSettleRafRef = useRef<number | null>(null);
+  const storiesWheelRef = useRef(0);
+  const applyStoriesReveal = useCallback((value: number) => {
+    const reveal = Math.max(0, Math.min(1, value));
+    storiesRevealRef.current = reveal;
+    listRef.current
+      ?.closest<HTMLElement>(".sidebar")
       ?.style.setProperty("--stories-reveal", reveal.toFixed(3));
     const next = reveal > 0.01;
     if (next !== storiesOpenRef.current) {
       storiesOpenRef.current = next;
       setStoriesOpen(next);
     }
+    return reveal;
   }, []);
+  const cancelStoriesSettle = useCallback(() => {
+    if (storiesSettleRafRef.current !== null) {
+      cancelAnimationFrame(storiesSettleRafRef.current);
+      storiesSettleRafRef.current = null;
+    }
+    storiesSettlingRef.current = false;
+  }, []);
+  const animateStoriesReveal = useCallback(
+    (target: number) => {
+      cancelStoriesSettle();
+      const from = storiesRevealRef.current;
+      if (from === target) return;
+      if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+        applyStoriesReveal(target);
+        return;
+      }
+      storiesSettlingRef.current = true;
+      const startedAt = performance.now();
+      const step = (now: number) => {
+        const t = Math.min(1, (now - startedAt) / 220);
+        const eased = 1 - (1 - t) ** 3;
+        applyStoriesReveal(from + (target - from) * eased);
+        if (t < 1) {
+          storiesSettleRafRef.current = requestAnimationFrame(step);
+        } else {
+          storiesSettleRafRef.current = null;
+          storiesSettlingRef.current = false;
+        }
+      };
+      storiesSettleRafRef.current = requestAnimationFrame(step);
+    },
+    [applyStoriesReveal, cancelStoriesSettle],
+  );
+  const syncStoriesOpen = useCallback(() => {
+    const container = listRef.current;
+    if (
+      !container ||
+      storiesPullingRef.current ||
+      storiesSettlingRef.current
+    )
+      return;
+    if (!storiesLatchedRef.current) {
+      // Reaching the top alone does not reopen the row — only a pull does.
+      if (storiesRevealRef.current !== 0) applyStoriesReveal(0);
+      return;
+    }
+    const reveal = applyStoriesReveal(1 - container.scrollTop / 120);
+    if (reveal <= 0.01) storiesLatchedRef.current = false;
+  }, [applyStoriesReveal]);
   useEffect(() => {
-    if (mode !== "chats") return;
-    syncStoriesOpen();
-  }, [mode, syncStoriesOpen]);
+    cancelStoriesSettle();
+    storiesPullingRef.current = false;
+    if (mode === "chats") syncStoriesOpen();
+    return () => cancelStoriesSettle();
+  }, [mode, syncStoriesOpen, cancelStoriesSettle]);
+  // Pull down at the top of the chat list to roll the story row out. Once
+  // latched open the row stays until the list scrolls up (see
+  // syncStoriesOpen); a short pull snaps back to the compact tray.
+  useEffect(() => {
+    const el = listRef.current;
+    if (!el || mode !== "chats" || q || editing) return;
+    let startY = 0;
+    const onStart = (e: TouchEvent) => {
+      cancelStoriesSettle();
+      storiesPullingRef.current = false;
+      if (e.touches.length !== 1 || storiesLatchedRef.current) return;
+      if (el.scrollTop > 0.5) return;
+      startY = e.touches[0].clientY;
+      storiesPullingRef.current = true;
+    };
+    const onMove = (e: TouchEvent) => {
+      if (!storiesPullingRef.current || e.touches.length !== 1) return;
+      const dy = e.touches[0].clientY - startY;
+      if (dy <= 6) {
+        if (dy < 0) applyStoriesReveal(0);
+        return;
+      }
+      // We own this gesture: stop the native rubber-band so the row grows
+      // exactly with the finger instead of fighting the overscroll.
+      e.preventDefault();
+      applyStoriesReveal(dy / 110);
+    };
+    const onEnd = () => {
+      if (!storiesPullingRef.current) return;
+      storiesPullingRef.current = false;
+      if (storiesRevealRef.current > 0.45) {
+        storiesLatchedRef.current = true;
+        animateStoriesReveal(1);
+      } else {
+        storiesLatchedRef.current = false;
+        animateStoriesReveal(0);
+      }
+    };
+    el.addEventListener("touchstart", onStart, { passive: true });
+    el.addEventListener("touchmove", onMove, { passive: false });
+    el.addEventListener("touchend", onEnd);
+    el.addEventListener("touchcancel", onEnd);
+    return () => {
+      el.removeEventListener("touchstart", onStart);
+      el.removeEventListener("touchmove", onMove);
+      el.removeEventListener("touchend", onEnd);
+      el.removeEventListener("touchcancel", onEnd);
+    };
+  }, [
+    mode,
+    q,
+    editing,
+    applyStoriesReveal,
+    animateStoriesReveal,
+    cancelStoriesSettle,
+  ]);
+  // Desktop equivalent of the pull: wheeling up while pinned at the top
+  // accumulates into the same reveal and latches open; wheeling the list
+  // down (a real scroll) then folds it away again via syncStoriesOpen.
+  const onStoriesWheel = (e: WheelEvent<HTMLDivElement>) => {
+    if (mode !== "chats" || q || editing) return;
+    const el = listRef.current;
+    if (!el || storiesLatchedRef.current || storiesPullingRef.current) return;
+    if (el.scrollTop > 0.5) return;
+    const delta = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
+    if (delta < 0) {
+      storiesWheelRef.current = Math.min(
+        1,
+        storiesWheelRef.current - delta / 120,
+      );
+      applyStoriesReveal(storiesWheelRef.current);
+      if (storiesWheelRef.current >= 1) {
+        storiesLatchedRef.current = true;
+        storiesWheelRef.current = 0;
+      }
+    } else if (delta > 0) {
+      storiesWheelRef.current = 0;
+      applyStoriesReveal(0);
+    }
+  };
   // Chats that actually render as rows: everything except the saved cloud
   // and the Messenger-style invisible never-written conversations
   // (device-local drafts, empty direct rooms incl. legacy ones, untouched
@@ -1168,7 +1314,12 @@ export function Sidebar({
           </div>
         )}
       </TGHeader>
-      <div className="sidebar-scroll" ref={listRef} onScroll={syncStoriesOpen}>
+      <div
+        className="sidebar-scroll"
+        ref={listRef}
+        onScroll={syncStoriesOpen}
+        onWheel={onStoriesWheel}
+      >
         {q &&
           mode !== "calls" &&
           (peopleResults.length > 0 || channelResults.length > 0) && (
