@@ -3463,19 +3463,21 @@ html[data-tract-theme="light"] .tg-access-key-copy.copied { color: var(--accent)
    bug): turn the element a quarter the other way. Its width and height are
    set from the real stream aspect and frame rectangle in JS, so the picture
    is neither stretched nor dependent on dvh/dvw, which are unreliable in
-   standalone mode. */
+   standalone mode. The angle is a variable because the owner can correct
+   the frame by hand when a given iOS build rotates differently. */
 .tg-cam-video[data-rotate] {
   inset: auto;
   top: 50%;
   left: 50%;
   max-width: none;
   max-height: none;
+  transform: translate(-50%, -50%) rotate(var(--cam-turn, 0deg));
 }
-.tg-cam-video[data-rotate="-90"] {
-  transform: translate(-50%, -50%) rotate(-90deg);
-}
-.tg-cam-video[data-rotate="-90"].mirrored {
-  transform: translate(-50%, -50%) scaleX(-1) rotate(-90deg);
+/* Mirror the already-turned picture across the screen's horizontal axis
+   (scaleX applies after the rotation), so a selfie reads like a mirror and
+   is never flipped vertically. */
+.tg-cam-video[data-rotate].mirrored {
+  transform: translate(-50%, -50%) scaleX(-1) rotate(var(--cam-turn, 0deg));
 }
 .tg-cam-video[data-ready="false"] { visibility: hidden; }
 .tg-cam-video.mirrored { transform: scaleX(-1); }
@@ -3492,6 +3494,9 @@ html[data-tract-theme="light"] .tg-access-key-copy.copied { color: var(--accent)
   display: grid;
   grid-template-columns: 44px minmax(0, 1fr) 44px;
   justify-items: center;
+}
+.tg-cam-topbar.camera.has-tune {
+  grid-template-columns: 44px minmax(0, 1fr) 44px 44px;
 }
 .tg-cam-title,
 .tg-cam-rectimer {
@@ -3526,6 +3531,84 @@ html[data-tract-theme="light"] .tg-access-key-copy.copied { color: var(--accent)
   outline: 2px solid var(--cam-selected);
   outline-offset: 2px;
 }
+/* Manual frame calibration: iOS home-screen builds rotate the stream
+   differently, so the camera lets its owner set the quarter turn and the
+   mirroring once. The choice is stored per camera, and the panel also shows
+   the stream/frame numbers for diagnostics. */
+.tg-cam-tune {
+  position: absolute;
+  z-index: 5;
+  left: 50%;
+  bottom: calc(14px + var(--cam-safe-bottom));
+  transform: translateX(-50%);
+  width: min(430px, calc(100% - 2 * var(--cam-gutter)));
+  display: grid;
+  gap: 10px;
+  padding: 14px;
+  border-radius: 20px;
+  background: rgb(12 13 15 / 88%);
+  -webkit-backdrop-filter: blur(22px);
+  backdrop-filter: blur(22px);
+  color: var(--cam-ink);
+  box-shadow: 0 20px 60px rgb(0 0 0 / 45%);
+}
+.tg-cam-tune-title {
+  margin: 0;
+  font-size: 0.9375rem;
+  font-weight: 700;
+}
+.tg-cam-tune-hint {
+  margin: 0;
+  color: var(--cam-muted);
+  font-size: 0.8125rem;
+  line-height: 1.35;
+}
+.tg-cam-tune-diag {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  color: rgb(255 255 255 / 52%);
+  font-size: 0.72rem;
+  font-variant-numeric: tabular-nums;
+}
+.tg-cam-tune-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.tg-cam-tune-actions button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 44px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 13px;
+  background: rgb(255 255 255 / 12%);
+  color: var(--cam-ink);
+  font: inherit;
+  font-size: 0.875rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.tg-cam-tune-actions button[aria-pressed="true"] {
+  background: var(--cam-selected);
+  color: #171204;
+}
+.tg-cam-tune-actions button:active { filter: brightness(1.25); }
+.tg-cam-tune-done {
+  min-height: 46px;
+  border: 0;
+  border-radius: 13px;
+  background: var(--cam-selected);
+  color: #171204;
+  font: inherit;
+  font-size: 0.9375rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+.tg-cam-tune-done:active { filter: brightness(1.1); }
 .tg-cam-status {
   position: absolute;
   z-index: 1;
