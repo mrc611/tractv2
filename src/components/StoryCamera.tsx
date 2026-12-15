@@ -29,6 +29,34 @@ type Captured =
   | { kind: "photo"; dataUrl: string }
   | { kind: "video"; blob: Blob; url: string; duration: number };
 
+type View = {
+  // 90 when the platform hands us frames that are not rotated to the
+  // display orientation (see iosStandaloneFrames).
+  rotate: 0 | 90;
+  fit: "cover" | "contain";
+};
+
+// WebKit serves camera frames rotated by 90° to home-screen web apps
+// (standalone), while the same page in Safari is correct — a known iOS/iPadOS
+// bug (webkit.org/b/299591). It shows up as a portrait display receiving
+// landscape frames (or the other way round), so the orientation mismatch is
+// the signal; devices and browsers without the bug never mismatch and are
+// left untouched.
+function iosStandaloneFrames() {
+  if (typeof navigator === "undefined" || typeof window === "undefined")
+    return false;
+  const ua = navigator.userAgent;
+  const ios =
+    /iPad|iPhone|iPod/.test(ua) ||
+    // iPadOS reports a desktop UA; a touch screen gives it away.
+    (navigator.maxTouchPoints > 1 && /Macintosh/.test(ua));
+  const standalone =
+    (navigator as Navigator & { standalone?: boolean }).standalone === true ||
+    (typeof window.matchMedia === "function" &&
+      window.matchMedia("(display-mode: standalone)").matches);
+  return ios && standalone;
+}
+
 function recorderMime(): string | undefined {
   if (typeof MediaRecorder === "undefined") return undefined;
   return [
@@ -96,13 +124,21 @@ export function StoryCamera({
   const [modeIndex, setModeIndex] = useState(2); // photo by default
   const mode = MODES[modeIndex].id;
   const [stage, setStage] = useState<"camera" | "preview">("camera");
-  const [facing, setFacing] = useState<"user" | "environment">("user");
+  // Stories are shot with the rear camera by default (Telegram iOS does the
+  // same); the front camera is one tap away on the switch button.
+  const [facing, setFacing] = useState<"user" | "environment">("environment");
+  // What the browser actually opened. `facingMode: ideal` is a preference:
+  // a device with a single camera (or one that ignores the hint) returns
+  // the other one, and mirroring must follow reality, not the request.
+  const [actualFacing, setActualFacing] = useState<
+    "user" | "environment" | null
+  >(null);
   const [camError, setCamError] = useState<string | null>(null);
   const [camReady, setCamReady] = useState(false);
   // "cover" fills the fullscreen frame; when the stream's aspect is far
   // from the frame's, cover would crop away most of the picture (the
   // face-filling selfie zoom), so we fall back to "contain" (whole frame).
-  const [videoFit, setVideoFit] = useState<"cover" | "contain">("cover");
+  const [view, setView] = useState<View>({ rotate: 0, fit: "cover" });
   const [camAttempt, setCamAttempt] = useState(0);
   const [torch, setTorch] = useState(false);
   const [hasTorch, setHasTorch] = useState(false);
@@ -121,6 +157,7 @@ export function StoryCamera({
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
+  const stopPaintingRef = useRef<(() => void) | null>(null);
   const chunksRef = useRef<Blob[]>([]);
   const recTimerRef = useRef<number | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
@@ -130,6 +167,9 @@ export function StoryCamera({
   const cameraSupported = typeof navigator !== "undefined" && !!navigator.mediaDevices?.getUserMedia;
   const needsAudio = mode === "video";
   const cameraMode = stage === "camera";
+  // Mirror only a camera that really is the front one, so the preview and
+  // the saved photo agree with what the sensor sees.
+  const mirror = (actualFacing ?? facing) === "user";
 
   useLayoutEffect(() => {
     const dialog = dialogRef.current;
@@ -147,6 +187,7 @@ export function StoryCamera({
     return () => {
       aliveRef.current = false;
       if (recTimerRef.current) window.clearInterval(recTimerRef.current);
+      stopPaintingRef.current?.();
       if (recorderRef.current && recorderRef.current.state !== "inactive") {
         try {
           recorderRef.current.stop();
@@ -185,7 +226,11 @@ export function StoryCamera({
           return;
         }
         streamRef.current = stream;
-        const capabilities = stream.getVideoTracks()[0]?.getCapabilities?.() as
+        const track = stream.getVideoTracks()[0];
+        const reported = track?.getSettings?.().facingMode;
+        if (reported === "user" || reported === "environment")
+          setActualFacing(reported);
+        const capabilities = track?.getCapabilities?.() as
           | (MediaTrackCapabilities & { torch?: boolean })
           | undefined;
         setHasTorch(Boolean(capabilities?.torch));
@@ -208,31 +253,77 @@ export function StoryCamera({
     };
   }, [cameraMode, cameraSupported, facing, needsAudio, camAttempt]);
 
-  // Decide cover vs contain from the actual stream: `visible` is the share
-  // of the frame cover would keep. Below 70% the crop itself is the zoom
-  // users complain about, so show the whole stream instead.
-  const updateVideoFit = useCallback(() => {
+  // Decide the geometry from the actual stream: rotation for the iOS
+  // home-screen bug, and cover vs contain — `visible` is the share of the
+  // frame cover would keep. Below 70% the crop itself is the zoom users
+  // complain about, so the whole stream is shown instead.
+  const updateView = useCallback(() => {
     const video = videoRef.current;
     if (!video || !video.videoWidth || !video.videoHeight) return;
-    if (!video.clientWidth || !video.clientHeight) return;
+    // The frame is the untransformed parent: getBoundingClientRect on the
+    // video would report the rotated box once the fix is applied.
+    const frame = video.parentElement?.getBoundingClientRect();
+    const frameW = frame?.width || video.clientWidth;
+    const frameH = frame?.height || video.clientHeight;
+    if (!frameW || !frameH) return;
+
+    const framesPortrait = video.videoHeight > video.videoWidth;
+    const displayPortrait = window.innerHeight >= window.innerWidth;
+    const rotate =
+      iosStandaloneFrames() && framesPortrait !== displayPortrait ? 90 : 0;
+
+    // A rotated element is laid out with its sides swapped.
+    const boxW = rotate ? frameH : frameW;
+    const boxH = rotate ? frameW : frameH;
     const streamRatio = video.videoWidth / video.videoHeight;
-    const boxRatio = video.clientWidth / video.clientHeight;
+    const boxRatio = boxW / boxH;
     const visible =
       Math.min(streamRatio, boxRatio) / Math.max(streamRatio, boxRatio);
-    setVideoFit(visible >= 0.7 ? "cover" : "contain");
+    setView({ rotate, fit: visible >= 0.7 ? "cover" : "contain" });
   }, []);
 
   useEffect(() => {
     if (!cameraMode) return;
-    updateVideoFit();
-    window.addEventListener("resize", updateVideoFit);
-    return () => window.removeEventListener("resize", updateVideoFit);
-  }, [cameraMode, facing, updateVideoFit]);
+    updateView();
+    window.addEventListener("resize", updateView);
+    window.addEventListener("orientationchange", updateView);
+    return () => {
+      window.removeEventListener("resize", updateView);
+      window.removeEventListener("orientationchange", updateView);
+    };
+  }, [cameraMode, facing, updateView]);
+
+  // Paint the visible frame (rotation, mirroring and the cover/contain crop
+  // included) into any 2D context. Shared by the photo capture and by the
+  // video recorder, so both match the preview exactly.
+  const paint = useCallback(
+    (ctx: CanvasRenderingContext2D, outW: number, outH: number) => {
+      const video = videoRef.current;
+      if (!video || !video.videoWidth) return false;
+      ctx.save();
+      ctx.translate(outW / 2, outH / 2);
+      if (view.rotate) ctx.rotate(Math.PI / 2);
+      if (mirror) ctx.scale(-1, 1);
+      const boxW = view.rotate ? outH : outW;
+      const boxH = view.rotate ? outW : outH;
+      const streamRatio = video.videoWidth / video.videoHeight;
+      const fitW =
+        view.fit === "contain"
+          ? Math.min(boxW, boxH * streamRatio)
+          : Math.max(boxW, boxH * streamRatio);
+      const fitH = fitW / streamRatio;
+      ctx.drawImage(video, -fitW / 2, -fitH / 2, fitW, fitH);
+      ctx.restore();
+      return true;
+    },
+    [mirror, view],
+  );
 
   const resetCameraState = () => {
     setCamReady(false);
     setCamError(null);
-    setVideoFit("cover");
+    setView({ rotate: 0, fit: "cover" });
+    setActualFacing(null);
     setTorch(false);
     setHasTorch(false);
     notify("");
@@ -278,40 +369,20 @@ export function StoryCamera({
       notify(camError || "Камера ещё не готова");
       return;
     }
-    // Capture exactly what the preview shows: in cover mode that is the
-    // centre of the stream cropped to the (fullscreen) frame aspect, in
-    // contain mode the whole stream. Mirror it for the front camera so
-    // the capture matches the preview. The server centre-crops to 9:16
-    // for delivery either way.
-    const box = video.getBoundingClientRect();
-    const ratio =
-      videoFit === "contain" || !box.width || !box.height
-        ? video.videoWidth / video.videoHeight
-        : box.width / box.height;
-    const vw = video.videoWidth,
-      vh = video.videoHeight;
-    let sw = vw,
-      sh = vh,
-      sx = 0,
-      sy = 0;
-    if (vw / vh > ratio) {
-      sw = Math.round(vh * ratio);
-      sx = Math.round((vw - sw) / 2);
-    } else {
-      sh = Math.round(vw / ratio);
-      sy = Math.round((vh - sh) / 2);
-    }
-    const scale = Math.min(1, 1080 / Math.max(sw, sh, 1));
+    // The capture is exactly the visible frame: paint() applies the same
+    // rotation, mirroring and crop as the preview. The server centre-crops
+    // to 9:16 for delivery.
+    const frame = video.parentElement?.getBoundingClientRect();
+    const frameW = Math.round(frame?.width || 0);
+    const frameH = Math.round(frame?.height || 0);
+    if (!frameW || !frameH) return;
+    const scale = Math.min(1, 1080 / Math.max(frameW, frameH));
     const canvas = document.createElement("canvas");
-    canvas.width = Math.max(1, Math.round(sw * scale));
-    canvas.height = Math.max(1, Math.round(sh * scale));
+    canvas.width = Math.max(1, Math.round(frameW * scale));
+    canvas.height = Math.max(1, Math.round(frameH * scale));
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
-    if (facing === "user") {
-      ctx.translate(canvas.width, 0);
-      ctx.scale(-1, 1);
-    }
-    ctx.drawImage(video, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height);
+    if (!paint(ctx, canvas.width, canvas.height)) return;
     setCapturedMedia({
       kind: "photo",
       dataUrl: canvas.toDataURL("image/jpeg", 0.86),
@@ -338,14 +409,53 @@ export function StoryCamera({
     }
     chunksRef.current = [];
     const startedAt = Date.now();
+    // MediaRecorder keeps the raw frames, so a rotated stream would be
+    // saved sideways. In that case the camera is drawn through the same
+    // pipeline as the preview and the canvas stream is recorded instead,
+    // with the microphone track mixed back in.
+    let recordStream: MediaStream = stream;
+    let painting = 0;
+    const stopPainting = () => {
+      if (painting) {
+        window.cancelAnimationFrame(painting);
+        painting = 0;
+      }
+    };
+    if (view.rotate) {
+      const frame = videoRef.current?.parentElement?.getBoundingClientRect();
+      const frameW = Math.round(frame?.width || 0);
+      const frameH = Math.round(frame?.height || 0);
+      const canvas = document.createElement("canvas");
+      const width = 720;
+      canvas.width = width;
+      // Even pixel count: H.264 encoders reject odd frame sizes.
+      canvas.height = Math.max(
+        2,
+        Math.round((width * (frameH || 16)) / (frameW || 9) / 2) * 2,
+      );
+      const ctx = canvas.getContext("2d");
+      if (ctx && typeof canvas.captureStream === "function") {
+        const tick = () => {
+          paint(ctx, canvas.width, canvas.height);
+          painting = window.requestAnimationFrame(tick);
+        };
+        tick();
+        const canvasStream = canvas.captureStream(30);
+        recordStream = new MediaStream([
+          ...canvasStream.getVideoTracks(),
+          ...stream.getAudioTracks(),
+        ]);
+      }
+    }
     let recorder: MediaRecorder;
     try {
-      recorder = new MediaRecorder(stream, {
+      recorder = new MediaRecorder(recordStream, {
         mimeType: mime,
         videoBitsPerSecond: 2500000,
         audioBitsPerSecond: 64000,
       });
     } catch {
+      stopPainting();
       notify("Не удалось начать запись. Выберите видео из галереи.");
       return;
     }
@@ -353,6 +463,7 @@ export function StoryCamera({
       if (event.data.size) chunksRef.current.push(event.data);
     };
     recorder.onstop = () => {
+      stopPainting();
       if (recTimerRef.current) {
         window.clearInterval(recTimerRef.current);
         recTimerRef.current = null;
@@ -384,10 +495,12 @@ export function StoryCamera({
     try {
       recorder.start(200);
     } catch {
+      stopPainting();
       notify("Не удалось начать запись. Выберите видео из галереи.");
       return;
     }
     recorderRef.current = recorder;
+    stopPaintingRef.current = stopPainting;
     notify("");
     setRecording(true);
     setRecSeconds(0);
@@ -570,14 +683,15 @@ export function StoryCamera({
           >
             <video
               ref={videoRef}
-              className={`tg-cam-video${facing === "user" ? " mirrored" : ""}`}
+              className={`tg-cam-video${mirror ? " mirrored" : ""}`}
               data-ready={camReady}
-              data-fit={videoFit}
+              data-fit={view.fit}
+              data-rotate={view.rotate || undefined}
               autoPlay
               playsInline
               muted
               aria-hidden="true"
-              onLoadedMetadata={updateVideoFit}
+              onLoadedMetadata={updateView}
             />
             {(!camReady || openingFile) && (
               <div className="tg-cam-status" role="status">
