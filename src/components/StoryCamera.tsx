@@ -459,45 +459,39 @@ export function StoryCamera({
     setStage("camera");
   };
 
-  // The raw binary goes to /api/story/upload (no base64): the server probes
-  // it and transcodes to the delivery spec in the background, so publish()
-  // returns as soon as the upload lands and the story shows its poster
-  // while the encode finishes.
+  // Photos travel as a data URL through the story-create action: both the
+  // Next route and the Go API accept it, and it avoids a binary upload
+  // endpoint the Go backend does not have yet. Never fetch() a data URL:
+  // connect-src 'self' blocks it and WebKit reports a bare "Load failed".
+  // Videos still use the binary upload endpoint (transcoded in background).
   const publish = async () => {
     if (!captured || publishing) return;
     setPublishing(true);
     setUploadPct(0);
     notify("");
     try {
-      const blob =
-        captured.kind === "photo"
-          ? await (await fetch(captured.dataUrl)).blob()
-          : captured.blob;
-      const form = new FormData();
-      const ext = blob.type.includes("mp4")
-        ? "mp4"
-        : blob.type.includes("webm")
-          ? "webm"
-          : blob.type.includes("png")
-            ? "png"
-            : "jpg";
-      form.append("file", blob, `story.${ext}`);
-      form.append("kind", captured.kind);
-      form.append("text", caption.trim().slice(0, 200));
-      form.append("periodHours", String(period));
-      try {
-        await uploadStory(form, setUploadPct);
-      } catch (uploadError) {
-        if (captured.kind !== "photo") throw uploadError;
-        // The Go backend has no binary upload endpoint yet; its
-        // story-create action accepts the same photo as a data URL
-        // (the path the previous composer used), so fall back to it.
+      if (captured.kind === "photo") {
         await api("story-create", {
           kind: "photo",
           media: captured.dataUrl,
           text: caption.trim().slice(0, 200),
           periodHours: period,
         });
+      } else {
+        const blob = captured.blob;
+        const form = new FormData();
+        const ext = blob.type.includes("mp4")
+          ? "mp4"
+          : blob.type.includes("webm")
+            ? "webm"
+            : blob.type.includes("png")
+              ? "png"
+              : "jpg";
+        form.append("file", blob, `story.${ext}`);
+        form.append("kind", captured.kind);
+        form.append("text", caption.trim().slice(0, 200));
+        form.append("periodHours", String(period));
+        await uploadStory(form, setUploadPct);
       }
       onPublished();
     } catch (e) {

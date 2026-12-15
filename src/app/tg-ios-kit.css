@@ -3177,10 +3177,9 @@ html[data-tract-theme="light"] .tg-access-key-copy.copied { color: var(--accent)
   }
 }
 
-/* Stories: header tray (latest three authors, left of the shield button),
-   a fullscreen viewer and the publish sheet. */
-/* The story tray sits immediately left of the "Чаты" heading, inside the
-   compact title row. */
+/* Stories: compact circles in the title row while the chat list is
+   scrolled, and a full row that pulls out under the header at the top —
+   the Telegram iOS behaviour. */
 .tg-chats-title {
   display: inline-flex;
   align-items: center;
@@ -3190,6 +3189,17 @@ html[data-tract-theme="light"] .tg-access-key-copy.copied { color: var(--accent)
   display: inline-flex;
   align-items: center;
   flex: none;
+  animation: tg-story-tray-in 0.2s cubic-bezier(0.32, 0.72, 0, 1);
+}
+@keyframes tg-story-tray-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px) scale(0.78);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
 }
 .tg-story-ring {
   width: 36px;
@@ -3223,6 +3233,123 @@ html[data-tract-theme="light"] .tg-access-key-copy.copied { color: var(--accent)
 }
 .tg-story-ring .avatar {
   display: block;
+}
+/* The pull-out row: its height tracks the chat list scroll position, so it
+   folds away and slides back out with the list instead of jumping. */
+.tg-stories {
+  --reveal: var(--stories-reveal, 1);
+  height: calc(var(--reveal) * 104px);
+  overflow: hidden;
+  pointer-events: none;
+}
+.tg-stories.open {
+  pointer-events: auto;
+}
+.tg-stories-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 4px 2px 6px;
+  opacity: calc(0.1 + 0.9 * var(--reveal));
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+.tg-stories-row::-webkit-scrollbar {
+  display: none;
+}
+.tg-story-item {
+  position: relative;
+  flex: 0 0 64px;
+  width: 64px;
+  opacity: var(--reveal);
+  transform: translateY(calc((1 - var(--reveal)) * 10px))
+    scale(calc(0.86 + 0.14 * var(--reveal)));
+}
+.tg-story-hit {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.tg-story-circle {
+  width: 60px;
+  height: 60px;
+  padding: 3px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, #2dd4c6, #8b5cf6 55%, #ec4899);
+  display: block;
+  transition: transform 0.15s ease;
+}
+.tg-story-circle.empty {
+  background: color-mix(in srgb, var(--text) 18%, transparent);
+}
+.tg-story-hit:active .tg-story-circle {
+  transform: scale(0.94);
+}
+.tg-story-face {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  overflow: hidden;
+  background: var(--sidebar);
+}
+.tg-story-face .avatar {
+  width: 100% !important;
+  height: 100% !important;
+  display: block;
+}
+.tg-story-face img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  pointer-events: none;
+}
+.tg-story-label {
+  display: block;
+  max-width: 64px;
+  color: var(--text);
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 500;
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tg-story-add {
+  position: absolute;
+  right: -2px;
+  bottom: 22px;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 2px solid var(--sidebar);
+  border-radius: 50%;
+  background: var(--accent);
+  color: #171204;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  transition: transform 0.15s ease;
+}
+.tg-story-add:active {
+  transform: scale(0.9);
+}
+@media (prefers-reduced-motion: reduce) {
+  .tg-story-tray {
+    animation: none;
+  }
 }
 .tg-story-viewer-backdrop {
   position: fixed;

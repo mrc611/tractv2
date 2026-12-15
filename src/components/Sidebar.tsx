@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   MessagesSquare,
   Phone,
@@ -238,7 +238,8 @@ export function Sidebar({
     [revealed, setRevealed] = useState<string | null>(null),
     [storyComposer, setStoryComposer] = useState(false),
     [storyViewerUser, setStoryViewerUser] = useState<string | null>(null),
-    [storyIndex, setStoryIndex] = useState(0);
+    [storyIndex, setStoryIndex] = useState(0),
+    [storiesOpen, setStoriesOpen] = useState(true);
   const mobile = useTGMobileViewport(),
     composeListRef = useRef<HTMLDivElement | null>(null);
   const closeCompose = () => {
@@ -344,14 +345,24 @@ export function Sidebar({
   const storyAuthors = useMemo(
     () =>
       [...storiesByUser.entries()]
+        .filter(([userId]) => userId !== data.me.id)
         .sort(
           (a, b) =>
             new Date(b[1].at(-1)!.createdAt).getTime() -
             new Date(a[1].at(-1)!.createdAt).getTime(),
-        )
-        .slice(0, 3),
-    [storiesByUser],
+        ),
+    [storiesByUser, data.me.id],
   );
+  const myStories = storiesByUser.get(data.me.id) ?? [];
+  // Telegram paints the author's latest story as the circle itself; video
+  // stories use the poster frame the backend extracts while encoding.
+  const storyThumb = (story: Story | undefined) => {
+    if (!story) return null;
+    if (story.kind === "photo") return withBase(`/api/story/${story.id}`);
+    if (story.kind === "video" && story.hasPoster)
+      return withBase(`/api/story/${story.id}?poster=1`);
+    return null;
+  };
   // `people` excludes me, so my own stories resolve through `me` instead.
   const storyAuthor = (userId: string) =>
     userId === data.me.id ? data.me : persons.get(userId);
@@ -507,6 +518,29 @@ export function Sidebar({
     return { contactGroups, contactLetters };
   }, [data.people, data.me.id, data.contactIds, mode, q]);
   const listRef = useRef<HTMLDivElement>(null);
+  const storiesOpenRef = useRef(true);
+  // Telegram collapses the story row in step with the chat list and pulls
+  // it back out at the top. The height is driven directly by scrollTop, so
+  // there is no jump when the row folds away; the boolean only switches
+  // the compact title circles once the row is fully closed.
+  const syncStoriesOpen = useCallback(() => {
+    const container = listRef.current;
+    if (!container) return;
+    const top = container.scrollTop;
+    const reveal = Math.max(0, Math.min(1, 1 - top / 120));
+    container
+      .closest<HTMLElement>(".sidebar")
+      ?.style.setProperty("--stories-reveal", reveal.toFixed(3));
+    const next = reveal > 0.01;
+    if (next !== storiesOpenRef.current) {
+      storiesOpenRef.current = next;
+      setStoriesOpen(next);
+    }
+  }, []);
+  useEffect(() => {
+    if (mode !== "chats") return;
+    syncStoriesOpen();
+  }, [mode, syncStoriesOpen]);
   // Chats that actually render as rows: everything except the saved cloud
   // and the Messenger-style invisible never-written conversations
   // (device-local drafts, empty direct rooms incl. legacy ones, untouched
@@ -837,9 +871,9 @@ export function Sidebar({
         }
         compactTitle={
           <span className="tg-chats-title">
-            {mode === "chats" && storyAuthors.length > 0 && (
+            {mode === "chats" && !storiesOpen && !q && storyAuthors.length > 0 && (
               <span className="tg-story-tray" aria-label="Сторис">
-                {storyAuthors.map(([userId]) => {
+                {storyAuthors.slice(0, 3).map(([userId]) => {
                   const person = storyAuthor(userId);
                   return person ? (
                     <button
@@ -956,6 +990,90 @@ export function Sidebar({
           )
         }
       >
+        {mode === "chats" && !editing && !q && (
+          <div
+            className={`tg-stories${storiesOpen ? " open" : ""}`}
+            aria-label="Истории"
+            aria-hidden={!storiesOpen}
+          >
+            <div className="tg-stories-row">
+              <div className="tg-story-item me">
+                <button
+                  type="button"
+                  className="tg-story-hit"
+                  aria-label={
+                    myStories.length ? "Моя история" : "Выложить сторис"
+                  }
+                  tabIndex={storiesOpen ? undefined : -1}
+                  onClick={() =>
+                    myStories.length
+                      ? openStory(data.me.id)
+                      : setStoryComposer(true)
+                  }
+                >
+                  <span
+                    className={`tg-story-circle${myStories.length ? "" : " empty"}`}
+                  >
+                    <span className="tg-story-face">
+                      <Avatar
+                        name={data.me.name}
+                        src={data.me.avatar}
+                        size={54}
+                      />
+                    </span>
+                  </span>
+                  <span className="tg-story-label">Моя история</span>
+                </button>
+                <button
+                  type="button"
+                  className="tg-story-add"
+                  aria-label="Выложить сторис"
+                  tabIndex={storiesOpen ? undefined : -1}
+                  onClick={() => setStoryComposer(true)}
+                >
+                  <Plus size={12} aria-hidden="true" />
+                </button>
+              </div>
+              {storyAuthors.slice(0, 20).map(([userId, list]) => {
+                const person = storyAuthor(userId);
+                if (!person) return null;
+                const thumb = storyThumb(list.at(-1));
+                return (
+                  <div key={userId} className="tg-story-item">
+                    <button
+                      type="button"
+                      className="tg-story-hit"
+                      aria-label={`Сторис: ${person.name}`}
+                      tabIndex={storiesOpen ? undefined : -1}
+                      onClick={() => openStory(userId)}
+                    >
+                      <span className="tg-story-circle">
+                        <span className="tg-story-face">
+                          {thumb ? (
+                            // eslint-disable-next-line @next/next/no-img-element
+                            <img
+                              src={thumb}
+                              alt=""
+                              loading="lazy"
+                              draggable={false}
+                            />
+                          ) : (
+                            <Avatar
+                              name={person.name}
+                              src={person.avatar}
+                              size={54}
+                            />
+                          )}
+                        </span>
+                      </span>
+                      <span className="tg-story-label">{person.name}</span>
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
         <SearchBox
           value={search}
           onChange={setSearch}
@@ -1050,7 +1168,7 @@ export function Sidebar({
           </div>
         )}
       </TGHeader>
-      <div className="sidebar-scroll" ref={listRef}>
+      <div className="sidebar-scroll" ref={listRef} onScroll={syncStoriesOpen}>
         {q &&
           mode !== "calls" &&
           (peopleResults.length > 0 || channelResults.length > 0) && (
