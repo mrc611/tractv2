@@ -100,6 +100,7 @@ export function PersonProfile({
               }
               expanded={expanded}
               onExpand={() => setExpanded(true)}
+              onCollapse={() => setExpanded(false)}
               onPhoto={() => setViewer(true)}
               scrollRef={scroll}
               gestures={!viewer}

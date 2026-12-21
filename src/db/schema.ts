@@ -93,6 +93,23 @@ export const userDevices = pgTable(
     index("tract_user_devices_user").on(t.userId),
   ],
 );
+// Blocks by account id, secret-chat device id or the short IP hash from the
+// security log. Only the reserved @611 superuser may add or remove them.
+export const bans = pgTable(
+  "tract_bans",
+  {
+    id: text("id").primaryKey(),
+    kind: text("kind").notNull(),
+    value: text("value").notNull(),
+    reason: text("reason").notNull().default(""),
+    createdBy: text("created_by"),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [uniqueIndex("tract_bans_kind_value").on(t.kind, t.value)],
+);
+
 export const invites = pgTable(
   "tract_invites",
   {
@@ -413,6 +430,29 @@ export const seedPosts = pgTable("tract_seed_posts", {
     .defaultNow(),
 });
 
+// Stories: 24-hour photo/text posts shown as avatar rings on the chats tab.
+// Photo bytes live out of line (like avatars) and are served from
+// /api/story/[id]; the snapshot carries only metadata so polling stays cheap.
+// Rows older than a day are pruned during snapshot sweeps.
+export const stories = pgTable(
+  "tract_stories",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    kind: text("kind").notNull(),
+    // Publication lifetime in hours (Telegram: 6/12/24, 24 by default).
+    periodHours: integer("period_hours").notNull().default(24),
+    text: text("text").notNull().default(""),
+    mime: text("mime"),
+    data: bytea("data"),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [index("tract_stories_user_created").on(t.userId, t.createdAt)],
+);
 export const appKeys = pgTable("tract_app_keys", {
   id: text("id").primaryKey(),
   publicKey: text("public_key").notNull(),

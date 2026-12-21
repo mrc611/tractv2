@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.Tract" parent="Theme.MaterialComponents.DayNight.NoActionBar">
+        <item name="android:windowBackground">@color/tract_bg</item>
+        <item name="android:statusBarColor">@color/tract_bar</item>
+        <item name="android:navigationBarColor">@color/tract_bar</item>
+        <item name="colorPrimary">@color/tract_accent</item>
+    </style>
+
+    <style name="Theme.Tract.Call" parent="Theme.Tract">
+        <item name="android:statusBarColor">@color/tract_bg</item>
+        <item name="android:navigationBarColor">@color/tract_bg</item>
+    </style>
+</resources>

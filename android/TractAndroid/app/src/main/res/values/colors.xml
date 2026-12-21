@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="tract_bg">#0e1723</color>
+    <color name="tract_bar">#131e2c</color>
+    <color name="tract_accent">#2aabee</color>
+    <color name="tract_icon_bg">#131e2c</color>
+</resources>

@@ -82,7 +82,13 @@ export function InstallPrompt({ loggedIn = false }: { loggedIn?: boolean }) {
       setMode("android");
     };
     window.addEventListener("beforeinstallprompt", onPrompt);
-    return () => window.removeEventListener("beforeinstallprompt", onPrompt);
+    // Android users should also see the APK download even when Chrome does
+    // not offer the PWA install prompt (common inside in-app browsers).
+    const timer = window.setTimeout(() => setMode("android"), 1400);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("beforeinstallprompt", onPrompt);
+    };
   }, []);
 
   const close = useCallback(() => {
@@ -114,15 +120,27 @@ export function InstallPrompt({ loggedIn = false }: { loggedIn?: boolean }) {
         ) : (
           <div className="install-guide">
             <InstallHeader />
-            <button
-              className="install-primary"
-              onClick={async () => {
-                await deferred?.prompt();
-                setMode(null);
-              }}
+            {deferred && (
+              <button
+                className="install-primary"
+                onClick={async () => {
+                  await deferred?.prompt();
+                  setMode(null);
+                }}
+              >
+                <Download size={18} /> Установить приложение
+              </button>
+            )}
+            <Link
+              className={"install-primary" + (deferred ? " install-secondary" : "")}
+              href="/android"
+              onClick={() => setMode(null)}
             >
-              <Download size={18} /> Установить
-            </button>
+              <Download size={18} /> Скачать APK для Android
+            </Link>
+            <p className="install-note">
+              APK обновляется внутри приложения — магазин не нужен.
+            </p>
           </div>
         )}
       </section>

@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"tract/server/internal/store"
+	"tract/server/internal/storyfiles"
 )
 
 var (
@@ -29,11 +30,14 @@ type Service struct {
 	Store    *store.Store
 	BasePath string
 	Logger   *slog.Logger
+	// Files holds story photos on disk; nil skips deleting expired files.
+	Files *storyfiles.Store
 
 	mu        sync.Mutex
 	lastRate  time.Time
 	lastCall  time.Time
 	lastMedia time.Time
+	lastStory time.Time
 }
 
 func (s *Service) logger() *slog.Logger {
@@ -130,6 +134,16 @@ type CallOut struct {
 	CreatedAt string `json:"createdAt"`
 }
 
+type StoryOut struct {
+	ID     string `json:"id"`
+	UserID string `json:"userId"`
+	Kind   string `json:"kind"`
+	// PeriodHours is the publication lifetime (6, 12 or 24 hours).
+	PeriodHours int    `json:"periodHours"`
+	Text        string `json:"text"`
+	CreatedAt   string `json:"createdAt"`
+}
+
 type SnapshotOut struct {
 	Me         MeOut        `json:"me"`
 	People     []PersonOut  `json:"people"`
@@ -137,6 +151,7 @@ type SnapshotOut struct {
 	Chats      []ChatOut    `json:"chats"`
 	Messages   []MessageOut `json:"messages"`
 	Calls      []CallOut    `json:"calls"`
+	Stories    []StoryOut   `json:"stories"`
 }
 
 // SnapshotByToken mirrors GET /api/tract: resolve session cookie,
@@ -465,10 +480,49 @@ func (s *Service) Snapshot(ctx context.Context, u store.User) (*SnapshotOut, err
 	if people == nil {
 		people = []PersonOut{}
 	}
+	// Stories: contacts of the viewer (the whole workspace for an admin).
+	// Two days is the widest window; each story expires after its own
+	// 6/12/24 hours, so rows still in the two-day window can be dropped
+	// here. Photo bytes are not part of the snapshot.
+	storyUserIDs := []string{u.ID}
+	if u.Role == "admin" {
+		for _, p := range visibleRows {
+			if p.ID != u.ID {
+				storyUserIDs = append(storyUserIDs, p.ID)
+			}
+		}
+	} else {
+		for id := range contactSet {
+			if id != u.ID {
+				storyUserIDs = append(storyUserIDs, id)
+			}
+		}
+	}
+	storyRows, err := s.Store.StoriesForUsers(ctx, storyUserIDs, now.Add(-48*time.Hour))
+	if err != nil {
+		return nil, err
+	}
+	stories := make([]StoryOut, 0, len(storyRows))
+	for _, st := range storyRows {
+		if !st.ExpiresAt().After(now) {
+			continue
+		}
+		stories = append(stories, StoryOut{
+			ID: st.ID, UserID: st.UserID, Kind: st.Kind,
+			PeriodHours: st.PeriodHours, Text: st.Text,
+			CreatedAt: ISO(st.CreatedAt),
+		})
+	}
 	return &SnapshotOut{
 		Me: me, People: people, ContactIDs: contactIds,
-		Chats: chats, Messages: messages, Calls: calls,
+		Chats: chats, Messages: messages, Calls: calls, Stories: stories,
 	}, nil
+}
+
+// People exposes buildPeople for the write-path handlers (lookup,
+// search) so public person JSON stays identical to the snapshot.
+func (s *Service) People(ctx context.Context, rows []store.User, viewer store.User, contactSet map[string]bool) ([]PersonOut, error) {
+	return s.buildPeople(ctx, rows, viewer, contactSet, time.Now())
 }
 
 // buildPeople mirrors publicUsersWithDevices + visibleAvatar +
@@ -595,6 +649,20 @@ func (s *Service) runSweeps(ctx context.Context, ids []string, now time.Time) {
 		s.lastMedia = now
 		if err := s.Store.SweepMedia(ctx, ids, now); err != nil {
 			s.logger().Error("media sweep failed", "error", err)
+		}
+	}
+	if now.Sub(s.lastStory) > time.Minute {
+		s.lastStory = now
+		files, err := s.Store.DeleteExpiredStories(ctx, now.Add(-48*time.Hour))
+		if err != nil {
+			s.logger().Error("story sweep failed", "error", err)
+		}
+		if s.Files != nil {
+			for _, file := range files {
+				if err := s.Files.Delete(file); err != nil {
+					s.logger().Error("story photo delete failed", "error", err)
+				}
+			}
 		}
 	}
 }

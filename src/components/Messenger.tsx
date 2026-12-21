@@ -124,7 +124,7 @@ import { MobileSettings } from "./MobileSettings";
 import { PersonProfile } from "./PersonProfile";
 import { useScreenHistory } from "@/lib/nav";
 import { bindHorizontalSwipe } from "@/lib/swipe";
-import { isTGMobileViewport, TGChatRoom, TGHeader, TGNavigationStack, useTGMobileViewport } from "./tg-ios-kit";
+import { isTGMobileViewport, TGChatRoom, TGHeader, TGNavigationStack, TGPhotoViewer, useTGMobileViewport } from "./tg-ios-kit";
 import {
   Avatar,
   Dialog,
@@ -140,6 +140,7 @@ import { Admin } from "./Admin";
 import { CallDialog, type CallTarget } from "./CallDialog";
 import { haptic, tapHaptic } from "@/lib/haptics";
 import { isImage, preparePhoto } from "@/lib/image";
+import { formatBytes, MAX_UPLOAD_BYTES, uploadChatFile } from "@/lib/upload";
 import { markAppReady } from "./Splash";
 import { useKeyboard } from "@/lib/keyboard";
 import { PasscodeLock } from "./PasscodeLock";
@@ -170,10 +171,16 @@ import {
 
 
 type Attachment = {
-  type: "photo" | "file" | "voice";
+  type: "photo" | "video" | "file" | "voice";
   media: string;
   fileName: string;
   duration?: number;
+  // Present for freshly picked attachments that still need to be streamed
+  // to /api/files/* before the message is sent. Voice messages stay inline.
+  file?: Blob;
+  size?: number;
+  mime?: string;
+  serverMedia?: string;
 };
 type AuthorSignatureMode = "none" | "name" | "handle";
 type InstallPrompt = Event & {
@@ -221,6 +228,15 @@ const refreshedMedia = async (m: Message): Promise<Record<string, unknown>> => {
     throw new Error(
       "Вложение больше не хранится на сервере. Отправьте его заново с устройства, где оно сохранено.",
     );
+  // Forwarding/saving re-uploads the bytes inline; never pull a multi-hundred
+  // megabyte (or 4 GB) document into browser memory for that.
+  const length = Number(response.headers.get("content-length") || 0);
+  if (length > 24 * 1024 * 1024) {
+    void response.body?.cancel();
+    throw new Error(
+      "Большой файл нельзя переслать или сохранить таким способом — скачайте его на устройство.",
+    );
+  }
   return { media: await toData(await response.blob()) };
 };
 const safeStore = (key: string, value: string) => {
@@ -350,6 +366,7 @@ export default function Messenger({
     [articleDoc, setArticleDoc] = useState<RichDoc | null>(null),
     [sending, setSending] = useState(false),
     [attachment, setAttachment] = useState<Attachment | null>(null),
+    [uploadProgress, setUploadProgress] = useState<number | null>(null),
     [link, setLink] = useState<{
       kind: "reply" | "edit";
       m: Message;
@@ -392,6 +409,7 @@ export default function Messenger({
   const searchRef = useRef<HTMLInputElement>(null),
     inputRef = useRef<HTMLTextAreaElement>(null),
     uploadRef = useRef<HTMLInputElement>(null),
+    uploadAbortRef = useRef<AbortController | null>(null),
     threadRef = useRef<HTMLDivElement>(null),
     conversationRef = useRef<HTMLElement>(null),
     messengerRef = useRef<HTMLElement>(null),
@@ -2449,6 +2467,37 @@ export default function Messenger({
           );
         effectiveChatId = await materializeDraft(chat.id);
       }
+      // The upload id doubles as the future message id: /api/media/<id>
+      // then resolves to the file on disk without an extra DB column.
+      const uploadTargetId =
+        oldLink?.kind === "edit" ? oldLink.m.id : crypto.randomUUID();
+      let uploadedMedia: string | null = null;
+      let uploadedDisplay: string | null = null;
+      if (a && a.file && a.type !== "voice") {
+        if (!navigator.onLine || !connected)
+          throw new Error("Для отправки файла нужно подключение к сети");
+        setUploadProgress(0);
+        const controller = new AbortController();
+        uploadAbortRef.current = controller;
+        try {
+          const uploaded = await uploadChatFile({
+            id: uploadTargetId,
+            chatId: effectiveChatId,
+            file: a.file,
+            fileName: a.fileName || "file",
+            mime: a.mime || a.file.type || "application/octet-stream",
+            onProgress: (value) => setUploadProgress(value),
+            signal: controller.signal,
+          });
+          uploadedMedia = uploaded.url;
+          uploadedDisplay = withBase(uploaded.url);
+        } finally {
+          uploadAbortRef.current = null;
+          setUploadProgress(null);
+        }
+      }
+      const mediaForPayload = uploadedMedia || a?.media || null;
+      const mediaForDisplay = uploadedDisplay || a?.media || null;
       let text = voice ? "" : articlePayload ? articleText : original;
       if (oldLink?.kind === "edit") {
         await act("edit-message", {
@@ -2464,7 +2513,7 @@ export default function Messenger({
           ...(a && a.type !== "voice"
             ? {
                 type: a.type,
-                media: a.media,
+                media: mediaForPayload,
                 fileName: a.fileName || null,
                 duration: a.duration || 0,
               }
@@ -2473,6 +2522,7 @@ export default function Messenger({
             ? { authorSignatureMode }
             : {}),
         });
+        id = oldLink.m.id;
         setLink(null);
         setDraft("");
         draftBeforeEditRef.current = null;
@@ -2481,7 +2531,7 @@ export default function Messenger({
         notify("Сообщение изменено");
         return true;
       }
-      id = crypto.randomUUID();
+      id = uploadTargetId;
       const createdAt = new Date().toISOString();
       const signatureLabel =
         chat.kind === "channel"
@@ -2498,7 +2548,7 @@ export default function Messenger({
         chatId: effectiveChatId,
         text,
         type: a?.type || "text",
-        media: a?.media || null,
+        media: mediaForPayload,
         fileName: a?.fileName || null,
         duration: a?.duration || 0,
         replyTo: oldLink?.m.id || null,
@@ -2514,9 +2564,11 @@ export default function Messenger({
         senderId: data.me.id,
         text,
         type: a?.type || "text",
-        media: a?.media || null,
+        media: mediaForDisplay,
         fileName: a?.fileName || null,
         duration: a?.duration || 0,
+        mime: a?.mime || null,
+        fileSize: a?.size || null,
         replyTo: oldLink?.m.id || null,
         encrypted: false,
         edited: false,
@@ -2567,6 +2619,7 @@ export default function Messenger({
       notify((e as Error).message);
     } finally {
       if (optimistic) pending.current--;
+      setUploadProgress(null);
       setSending(false);
       if (connected && !pending.current)
         void sync().catch(() => setConnected(false));
@@ -2666,8 +2719,8 @@ export default function Messenger({
       return;
     }
     try {
-      // HEIC and large camera photos are re-encoded first, so the size limit
-      // applies to what is actually sent.
+      // HEIC and large camera photos are re-encoded first; this also strips
+      // EXIF/location and keeps a chat photo close to Telegram's ~10 MB cap.
       const photo = isImage(file)
         ? await preparePhoto(file).catch(() => null)
         : null;
@@ -2677,7 +2730,7 @@ export default function Messenger({
       // document flow instead of making it the post's top-level caption.
       if (postEditorOpen && postMode === "article" && isPhoto && photo) {
         if (photo.blob.size > 4 * 1024 * 1024) {
-          notify("Максимальный размер вложения — 4 МБ");
+          notify("Максимальный размер изображения для статьи — 4 МБ");
           return;
         }
         articleEditorRef.current?.insertImage(
@@ -2687,17 +2740,37 @@ export default function Messenger({
         articleEditorRef.current?.focus();
         return;
       }
-      const blob = isPhoto
-        ? photo.blob
-        : new Blob([file], { type: "application/octet-stream" });
-      if (blob.size > 4 * 1024 * 1024) {
-        notify("Максимальный размер вложения — 4 МБ");
+      const photoImage = isImage(file);
+      const isVideo =
+        !isPhoto &&
+        !photoImage &&
+        (/^video\//i.test(file.type) ||
+          /\.(mp4|m4v|mov|webm|mkv|ogv|avi)$/i.test(file.name));
+      const blob: Blob = isPhoto ? photo.blob : file;
+      if (blob.size > MAX_UPLOAD_BYTES) {
+        notify("Максимальный размер вложения — 4 ГБ");
         return;
       }
+      const fileName = isPhoto ? photo.name : file.name;
+      const mime = isPhoto
+        ? blob.type || "image/jpeg"
+        : isVideo
+          ? file.type ||
+            (/\.mov$/i.test(file.name)
+              ? "video/quicktime"
+              : /\.webm$/i.test(file.name)
+                ? "video/webm"
+                : "video/mp4")
+          : file.type || "application/octet-stream";
+      const preview =
+        isPhoto || isVideo ? URL.createObjectURL(blob) : "";
       setAttachment({
-        type: isPhoto ? "photo" : "file",
-        media: await toData(blob),
-        fileName: isPhoto ? photo.name : file.name,
+        type: isPhoto ? "photo" : isVideo ? "video" : "file",
+        media: preview,
+        fileName,
+        file: blob,
+        size: blob.size,
+        mime,
       });
       if (postEditorOpen && postMode === "article")
         articleEditorRef.current?.focus();
@@ -3000,6 +3073,7 @@ export default function Messenger({
             onContact={direct}
             onDataChanged={() => void sync().catch(() => {})}
             onCall={callFromLog}
+            onNotify={(message) => notify(message)}
             onPinChat={(chatId) => void doAct("chat-pin", { chatId })}
             onDeleteChat={(chatId) => void doAct("chat-delete", { chatId })}
             onDeleteCalls={(ids) => void doAct("call-delete", { ids })}
@@ -3555,10 +3629,12 @@ export default function Messenger({
                   </div>
                 )}
                 {(link || attachment) && (
-                  <div className="composition-preview">
+                  <div className={"composition-preview" + (uploadProgress != null ? " uploading" : "")}>
                     {attachment ? (
                       attachment.type === "photo" ? (
                         <img src={attachment.media} alt="Вложение" />
+                      ) : attachment.type === "video" ? (
+                        <Video size={23} />
                       ) : (
                         <FileText size={23} />
                       )
@@ -3570,7 +3646,9 @@ export default function Messenger({
                     <span>
                       <strong>
                         {attachment
-                          ? "Вложение"
+                          ? uploadProgress != null
+                            ? `Загрузка · ${Math.round(uploadProgress * 100)}%`
+                            : "Вложение"
                           : link?.kind === "edit"
                             ? "Редактирование"
                             : "Ответ · " +
@@ -3578,18 +3656,33 @@ export default function Messenger({
                                 "Пользователь")}
                       </strong>
                       <small>
-                        {attachment?.fileName ||
-                          (chat.kind === "channel" ||
-                          chat.kind === "saved"
-                            ? stripRichText(link?.text || "")
-                            : link?.text) ||
-                          "Сообщение"}
+                        {attachment
+                          ? `${attachment.fileName || "Файл"}${
+                              attachment.size
+                                ? " · " + formatBytes(attachment.size)
+                                : ""
+                            }${
+                              uploadProgress != null
+                                ? " · " + Math.round(uploadProgress * 100) + "%"
+                                : ""
+                            }`
+                          : (chat.kind === "channel" ||
+                            chat.kind === "saved"
+                              ? stripRichText(link?.text || "")
+                              : link?.text) ||
+                            "Сообщение"}
                       </small>
                     </span>
+                    {attachment && uploadProgress != null && (
+                      <i className="composition-progress" aria-hidden="true">
+                        <b style={{ width: `${Math.round(uploadProgress * 100)}%` }} />
+                      </i>
+                    )}
                     <IconButton
                       icon={X}
                       label="Отменить"
                       onClick={() => {
+                        if (uploadProgress != null) uploadAbortRef.current?.abort();
                         if (link?.kind === "edit") {
                           setDraft(draftBeforeEditRef.current ?? "");
                           draftBeforeEditRef.current = null;
@@ -4012,12 +4105,19 @@ export default function Messenger({
                   <>
                     {attachment.type === "photo" ? (
                       <img src={attachment.media} alt="Вложение" />
+                    ) : attachment.type === "video" ? (
+                      <Video size={20} />
                     ) : (
                       <FileText size={20} />
                     )}
                     <span>
                       <strong>Вложение</strong>
-                      <small>{attachment.fileName || "Файл"}</small>
+                      <small>
+                        {attachment.fileName || "Файл"}
+                        {attachment.size
+                          ? " · " + formatBytes(attachment.size)
+                          : ""}
+                      </small>
                     </span>
                     <button
                       type="button"
@@ -4451,15 +4551,16 @@ export default function Messenger({
           }}
         />
       )}
-      {modal === "admin" && data.me.role === "admin" && (
-        <Admin
-          data={data}
-          action={act}
-          onClose={() => setModal(null)}
-          notify={notify}
-          initialTab={adminTab}
-        />
-      )}
+      {modal === "admin" &&
+        (data.me.role === "admin" || data.me.role === "moderator") && (
+          <Admin
+            data={data}
+            action={act}
+            onClose={() => setModal(null)}
+            notify={notify}
+            initialTab={data.me.role === "moderator" ? "security" : adminTab}
+          />
+        )}
       {(modal === "call-picker" || modal === "new-call") && (
         <Dialog
           title="Кому позвонить?"
@@ -4698,30 +4799,25 @@ export default function Messenger({
         </Dialog>
       )}
       {photo && (
-        <Dialog
-          title={photo.fileName || "Фотография"}
-          kicker={persons.get(photo.senderId)?.name || "МЕДИА"}
-          wide
-          className="photo-dialog"
-          onClose={() => setPhoto(null)}
-        >
-          <img
-            className="expanded-photo"
-            src={photo.media!}
-            alt={photo.fileName || "Фотография"}
-          />
-          <div className="photo-detail-footer">
-            <span>{photo.text}</span>
+        <TGPhotoViewer
+          open
+          src={photo.media || undefined}
+          name={photo.fileName || (photo.type === "video" ? "Видео" : "Фотография")}
+          title={persons.get(photo.senderId)?.name || (photo.type === "video" ? "Видео" : "Фото")}
+          subtitle={time(photo.createdAt)}
+          video={photo.type === "video"}
+          actions={
             <a
-              title="Скачать фотографию"
-              aria-label="Скачать фотографию"
-              href={photo.media!}
-              download={photo.fileName || "photo.jpg"}
+              className="tg-photo-download"
+              href={photo.media || "#"}
+              download={photo.fileName || (photo.type === "video" ? "video.mp4" : "photo.jpg")}
             >
-              <Download size={19} />
+              <Download size={18} />
+              Скачать
             </a>
-          </div>
-        </Dialog>
+          }
+          onClose={() => setPhoto(null)}
+        />
       )}
       {deleteTarget && (
         <Dialog

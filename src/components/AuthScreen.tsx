@@ -402,6 +402,9 @@ export function AuthScreen({
             Регистрация закрыта. Обратитесь к администратору сервера.
           </p>
         )}
+        <p className="auth-platform-links">
+          <a href={withBase("/android")}>Приложение для Android (APK)</a>
+        </p>
       </section>
     </main>
   );

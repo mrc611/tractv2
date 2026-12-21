@@ -30,30 +30,26 @@ type anomaly struct {
 	Detail string `json:"detail"`
 }
 
+// overviewStats holds aggregates only. No per-account data and no chat
+// contents or chat-kind counts: the console answers "is something wrong?",
+// not "who talks to whom".
 type overviewStats struct {
-	TotalUsers          int `json:"totalUsers"`
-	OnlineNow           int `json:"onlineNow"`
-	Admins              int `json:"admins"`
-	ActiveCalls         int `json:"activeCalls"`
-	RingingCalls        int `json:"ringingCalls"`
-	ConnectedCalls      int `json:"connectedCalls"`
-	Calls24h            int `json:"calls24h"`
-	FailedCalls24h      int `json:"failedCalls24h"`
-	SecretChats         int `json:"secretChats"`
-	Channels            int `json:"channels"`
-	Groups              int `json:"groups"`
-	Envelopes6112       int `json:"envelopes611_2"`
-	Envelopes6111Legacy int `json:"envelopes611_1legacy"`
-	SessionsLive        int `json:"sessionsLive"`
-	Sessions24h         int `json:"sessions24h"`
-	Lockouts            int `json:"lockouts"`
-	FailedLogins24h     int `json:"failedLogins24h"`
-	FailedLogins7d      int `json:"failedLogins7d"`
-	Logins24h           int `json:"logins24h"`
-	Events24h           int `json:"events24h"`
-	Events7d            int `json:"events7d"`
-	InviteFailures24h   int `json:"inviteFailures24h"`
-	BadEnvelopes24h     int `json:"badEnvelopes24h"`
+	OnlineNow         int `json:"onlineNow"`
+	ActiveCalls       int `json:"activeCalls"`
+	RingingCalls      int `json:"ringingCalls"`
+	ConnectedCalls    int `json:"connectedCalls"`
+	Calls24h          int `json:"calls24h"`
+	FailedCalls24h    int `json:"failedCalls24h"`
+	SessionsLive      int `json:"sessionsLive"`
+	Sessions24h       int `json:"sessions24h"`
+	Lockouts          int `json:"lockouts"`
+	FailedLogins24h   int `json:"failedLogins24h"`
+	FailedLogins7d    int `json:"failedLogins7d"`
+	Logins24h         int `json:"logins24h"`
+	Events24h         int `json:"events24h"`
+	Events7d          int `json:"events7d"`
+	InviteFailures24h int `json:"inviteFailures24h"`
+	BadEnvelopes24h   int `json:"badEnvelopes24h"`
 }
 
 type activeCallOut struct {
@@ -66,11 +62,11 @@ type activeCallOut struct {
 	CreatedAt string  `json:"createdAt"`
 }
 
+// recentSessionOut has no account id at all: a session list with ids is
+// still a list of people. Only the device family and times remain.
 type recentSessionOut struct {
-	User      *string `json:"user"`
-	Agent     string  `json:"agent"`
-	CreatedAt string  `json:"createdAt"`
-	Expires   string  `json:"expires"`
+	Agent     string `json:"agent"`
+	CreatedAt string `json:"createdAt"`
 }
 
 type lockoutOut struct {
@@ -79,17 +75,34 @@ type lockoutOut struct {
 	Since string `json:"since"`
 }
 
+// recentEventOut keeps the kind, the time and the short IP hash. The account
+// id and the free-text detail (which used to carry handles) are removed.
 type recentEventOut struct {
 	Kind      string  `json:"kind"`
-	User      *string `json:"user"`
 	IPHash    *string `json:"ipHash"`
-	Detail    *string `json:"detail"`
 	CreatedAt string  `json:"createdAt"`
+}
+
+// overviewSummary is the plain-language line at the top of the console, for
+// a moderator who is not an IT specialist.
+type overviewSummary struct {
+	Status   string   `json:"status"`
+	Headline string   `json:"headline"`
+	Hints    []string `json:"hints"`
+}
+
+type banOut struct {
+	ID        string `json:"id"`
+	Kind      string `json:"kind"`
+	Value     string `json:"value"`
+	Reason    string `json:"reason"`
+	CreatedAt string `json:"createdAt"`
 }
 
 // actionSecurityOverview ports the admin security console from route.ts.
 func (s *Server) actionSecurityOverview(ctx context.Context, w http.ResponseWriter, ip string, u store.User) error {
-	if u.Role != "admin" {
+	// Moderators watch the same console but get no management actions.
+	if u.Role != "admin" && u.Role != "moderator" {
 		action := "security-overview"
 		s.Store.LogSecurity(ctx, "admin_forbidden", &u.ID, ip, &action)
 		return apierr.Api("Нужны права администратора", 403)
@@ -102,26 +115,8 @@ func (s *Server) actionSecurityOverview(ctx context.Context, w http.ResponseWrit
 	}
 
 	wsIDs := map[string]bool{}
-	byID := map[string]store.OverviewUser{}
 	for _, usr := range data.Users {
 		wsIDs[usr.ID] = true
-		byID[usr.ID] = usr
-	}
-	personLabel := func(id *string) *string {
-		if id == nil {
-			return nil
-		}
-		usr, ok := byID[*id]
-		if !ok {
-			return nil
-		}
-		var label string
-		if usr.Handle != nil && *usr.Handle != "" {
-			label = "@" + *usr.Handle
-		} else {
-			label = usr.Name
-		}
-		return &label
 	}
 	inWorkspace := func(c store.OverviewCall) bool {
 		return wsIDs[c.Caller] || wsIDs[c.Callee]
@@ -178,17 +173,10 @@ func (s *Server) actionSecurityOverview(ctx context.Context, w http.ResponseWrit
 		return out
 	}
 	failureByIPValues := make([]*string, 0, len(failedLogins7))
-	failureByTargetValues := make([]*string, 0, len(failedLogins7))
 	for _, e := range failedLogins7 {
 		failureByIPValues = append(failureByIPValues, e.IPHash)
-		target := personLabel(e.UserID)
-		if target == nil {
-			target = e.Detail
-		}
-		failureByTargetValues = append(failureByTargetValues, target)
 	}
 	failureByIp := groupCount(failureByIPValues)
-	failureByTarget := groupCount(failureByTargetValues)
 
 	sortedLive := append([]store.OverviewSession(nil), liveSessions...)
 	sort.SliceStable(sortedLive, func(i, j int) bool {
@@ -199,12 +187,9 @@ func (s *Server) actionSecurityOverview(ctx context.Context, w http.ResponseWrit
 		if i >= 10 {
 			break
 		}
-		uid := sess.UserID
 		recentSessions = append(recentSessions, recentSessionOut{
-			User:      personLabel(&uid),
 			Agent:     sess.Agent,
 			CreatedAt: snapshot.ISO(sess.CreatedAt),
-			Expires:   snapshot.ISO(sess.Expires),
 		})
 	}
 
@@ -281,11 +266,7 @@ func (s *Server) actionSecurityOverview(ctx context.Context, w http.ResponseWrit
 	}
 
 	onlineNow := 0
-	admins := 0
 	for _, usr := range data.Users {
-		if usr.Role == "admin" {
-			admins++
-		}
 		prefs := map[string]any{}
 		if len(usr.Preferences) > 0 {
 			_ = json.Unmarshal(usr.Preferences, &prefs)
@@ -306,9 +287,11 @@ func (s *Server) actionSecurityOverview(ctx context.Context, w http.ResponseWrit
 		} else if c.Status == "connected" {
 			connected++
 		}
+		// Account ids only: the console needs to find the call, not to know
+		// who the people are.
 		caller, callee := c.Caller, c.Callee
 		activeOut = append(activeOut, activeCallOut{
-			ID: c.ID, Caller: personLabel(&caller), Callee: personLabel(&callee),
+			ID: c.ID, Caller: &caller, Callee: &callee,
 			Video: c.Video, Status: c.Status, Duration: c.Duration,
 			CreatedAt: snapshot.ISO(c.CreatedAt),
 		})
@@ -346,8 +329,7 @@ func (s *Server) actionSecurityOverview(ctx context.Context, w http.ResponseWrit
 	recentEvents := []recentEventOut{}
 	for _, e := range data.RecentEvents {
 		recentEvents = append(recentEvents, recentEventOut{
-			Kind: e.Kind, User: personLabel(e.UserID), IPHash: e.IPHash,
-			Detail: e.Detail, CreatedAt: snapshot.ISO(e.CreatedAt),
+			Kind: e.Kind, IPHash: e.IPHash, CreatedAt: snapshot.ISO(e.CreatedAt),
 		})
 	}
 	events24h := 0
@@ -356,56 +338,77 @@ func (s *Server) actionSecurityOverview(ctx context.Context, w http.ResponseWrit
 			events24h++
 		}
 	}
-	secretChats, channels, groups := 0, 0, 0
-	for _, kind := range data.ChatKinds {
-		switch kind {
-		case "secret":
-			secretChats++
-		case "channel":
-			channels++
-		case "group":
-			groups++
+
+	summary := overviewSummary{Status: "ok", Hints: []string{}}
+	for _, a := range anomalies {
+		if a.Level == "alert" {
+			summary.Status = "alert"
+		} else if summary.Status != "alert" {
+			summary.Status = "warn"
 		}
+		summary.Hints = append(summary.Hints, a.Title+": "+a.Detail)
+	}
+	switch summary.Status {
+	case "alert":
+		summary.Headline = "Нужно ваше внимание: есть тревожные события"
+	case "warn":
+		summary.Headline = "Есть подозрительная активность"
+	default:
+		summary.Headline = "Всё спокойно"
+	}
+	if summary.Status != "ok" {
+		summary.Hints = append(summary.Hints,
+			"Если вы не узнаёте эти события, сообщите суперюзеру @611.")
 	}
 
-	s.writeTractJSON(w, http.StatusOK, map[string]any{
+	payload := map[string]any{
 		"stats": overviewStats{
-			TotalUsers:          len(data.Users),
-			OnlineNow:           onlineNow,
-			Admins:              admins,
-			ActiveCalls:         len(activeCalls),
-			RingingCalls:        ringing,
-			ConnectedCalls:      connected,
-			Calls24h:            len(calls24),
-			FailedCalls24h:      failedCalls24,
-			SecretChats:         secretChats,
-			Channels:            channels,
-			Groups:              groups,
-			Envelopes6112:       data.Env2,
-			Envelopes6111Legacy: data.Env1,
-			SessionsLive:        len(liveSessions),
-			Sessions24h:         sessions24h,
-			Lockouts:            len(lockouts),
-			FailedLogins24h:     failedLogins,
-			FailedLogins7d:      len(failedLogins7),
-			Logins24h:           countKind24("login_ok"),
-			Events24h:           events24h,
-			Events7d:            len(data.Events7),
-			InviteFailures24h:   badInvites,
-			BadEnvelopes24h:     badEnvelopes,
+			OnlineNow:         onlineNow,
+			ActiveCalls:       len(activeCalls),
+			RingingCalls:      ringing,
+			ConnectedCalls:    connected,
+			Calls24h:          len(calls24),
+			FailedCalls24h:    failedCalls24,
+			SessionsLive:      len(liveSessions),
+			Sessions24h:       sessions24h,
+			Lockouts:          len(lockouts),
+			FailedLogins24h:   failedLogins,
+			FailedLogins7d:    len(failedLogins7),
+			Logins24h:         countKind24("login_ok"),
+			Events24h:         events24h,
+			Events7d:          len(data.Events7),
+			InviteFailures24h: badInvites,
+			BadEnvelopes24h:   badEnvelopes,
 		},
 		"activeCalls":     activeOut,
 		"eventsByKind24h": kindCounts(true),
 		"eventsByKind7d":  kindCounts(false),
 		"failureByIp":     failureByIp,
-		"failureByTarget": failureByTarget,
 		"recentSessions":  recentSessions,
 		"lockoutKeys":     lockoutKeys,
 		"events7dTotal":   len(data.Events7),
 		"recentEvents":    recentEvents,
 		"anomalies":       anomalies,
+		"summary":         summary,
+		"moderator":       u.Role == "moderator",
 		"generatedAt":     snapshot.ISO(now),
-	})
+	}
+	// The ban list is management data: only the superuser sees and changes it.
+	if isSuperuser(u) {
+		bans, err := s.Store.ListBans(ctx)
+		if err != nil {
+			return err
+		}
+		out := make([]banOut, 0, len(bans))
+		for _, b := range bans {
+			out = append(out, banOut{
+				ID: b.ID, Kind: b.Kind, Value: b.Value,
+				Reason: b.Reason, CreatedAt: snapshot.ISO(b.CreatedAt),
+			})
+		}
+		payload["bans"] = out
+	}
+	s.writeTractJSON(w, http.StatusOK, payload)
 	return nil
 }
 

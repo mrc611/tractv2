@@ -55,10 +55,16 @@ export type Message = {
   chatId: string;
   senderId: string;
   text: string;
-  type: "text" | "photo" | "voice" | "file" | "sticker";
+  type: "text" | "photo" | "video" | "voice" | "file" | "sticker";
   media: string | null;
   fileName: string | null;
   duration: number;
+  // Optional client-side hints (not stored in the messages table): the
+  // upload mime/size speed up the Telegram-style document/video card, and
+  // uploadProgress drives the sending progress ring on optimistic bubbles.
+  mime?: string | null;
+  fileSize?: number | null;
+  uploadProgress?: number | null;
   replyTo: string | null;
   encrypted: boolean;
   edited: boolean;
@@ -83,6 +89,24 @@ export type Call = {
   createdAt: string;
   duration: number;
 };
+export type Story = {
+  id: string;
+  userId: string;
+  kind: "photo" | "video" | "text";
+  // Publication lifetime in hours (Telegram offers 6/12/24; 24 is default).
+  periodHours: number;
+  // Caption for photo stories, body for text stories. Photo bytes are served
+  // from /api/story/<id> and never ride along in the snapshot.
+  text: string;
+  // Playback length in seconds for video stories (0 for photo/text).
+  duration?: number;
+  // Server transcode state for uploaded media; absent on legacy rows.
+  status?: "processing" | "ready" | "failed";
+  // A poster frame exists at /api/story/<id>?poster=1 (shown while the
+  // video itself is still processing or loading).
+  hasPoster?: boolean;
+  createdAt: string;
+};
 export type Snapshot = {
   me: Me;
   people: Person[];
@@ -91,6 +115,7 @@ export type Snapshot = {
   chats: Chat[];
   messages: Message[];
   calls: Call[];
+  stories: Story[];
 };
 export type Action = (
   action: string,

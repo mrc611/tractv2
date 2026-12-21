@@ -34,6 +34,14 @@ func (s *Server) dispatchAuthed(ctx context.Context, w http.ResponseWriter, r *h
 	switch action {
 	case "push-config":
 		return s.actionPushConfig(ctx, w)
+	case "push-subscribe":
+		return s.actionPushSubscribe(ctx, w, body, u)
+	case "push-unsubscribe":
+		return s.actionPushUnsubscribe(ctx, w, body, u)
+	case "typing":
+		return s.actionTyping(ctx, w, body, u)
+	case "chat-timer":
+		return s.actionChatTimer(ctx, w, body, u)
 	case "handoff-create":
 		return s.actionHandoffCreate(ctx, w, u)
 	case "change-password":
@@ -65,8 +73,72 @@ func (s *Server) dispatchAuthed(ctx context.Context, w http.ResponseWriter, r *h
 		return s.actionDeviceKey(ctx, w, body, ip, u)
 	case "device-revoke":
 		return s.actionDeviceRevoke(ctx, w, body, ip, u)
+	case "invite-create":
+		return s.actionInviteCreate(ctx, w, ip, u)
+	case "admin-edit", "admin-delete":
+		return s.actionAdminEditOrDelete(ctx, w, body, ip, u, action)
 	case "security-overview":
 		return s.actionSecurityOverview(ctx, w, ip, u)
+	case "ban-add":
+		return s.actionBanAdd(ctx, w, body, ip, u)
+	case "ban-remove":
+		return s.actionBanRemove(ctx, w, body, ip, u)
+	case "story-create":
+		return s.actionStoryCreate(ctx, w, body, u)
+	case "story-delete":
+		return s.actionStoryDelete(ctx, w, body, u)
+	case "lookup":
+		return s.actionLookup(ctx, w, body, u)
+	case "search":
+		return s.actionSearch(ctx, w, body, u)
+	case "secret-send":
+		return s.actionSecretSend(ctx, w, body, u)
+	case "secret-fetch":
+		return s.actionSecretFetch(ctx, w, body, u)
+	case "secret-ack":
+		return s.actionSecretAck(ctx, w, u)
+	case "call-start":
+		return s.actionCallStart(ctx, w, body, u)
+	case "ice-config":
+		return s.actionIceConfig(ctx, w, u)
+	case "call-status", "call-answer", "call-end", "call-ice":
+		return s.actionCallSignal(ctx, w, body, u, action)
+	case "call-delete":
+		return s.actionCallDelete(ctx, w, body, u)
+	case "create-chat":
+		return s.actionCreateChat(ctx, w, body, u)
+	case "create-channel":
+		return s.actionCreateChannel(ctx, w, body, u)
+	case "channel-leave":
+		return s.actionChannelLeave(ctx, w, body, u)
+	case "channel-join":
+		return s.actionChannelJoin(ctx, w, body, u)
+	case "add-contact":
+		return s.actionAddContact(ctx, w, body, u)
+	case "remove-contact":
+		return s.actionRemoveContact(ctx, w, body, u)
+	case "read", "chat-pin", "chat-mute", "chat-unread":
+		return s.actionMemberState(ctx, w, body, u, action)
+	case "mark-views":
+		return s.actionMarkViews(ctx, w, body, u)
+	case "chat-edit":
+		return s.actionChatEdit(ctx, w, body, u)
+	case "chat-delete":
+		return s.actionChatDelete(ctx, w, body, u)
+	case "send":
+		return s.actionSend(ctx, w, body, u)
+	case "edit-message", "delete-message":
+		return s.actionEditOrDeleteMessage(ctx, w, body, u, action)
+	case "delete-messages":
+		return s.actionDeleteMessages(ctx, w, body, u)
+	case "react":
+		return s.actionReact(ctx, w, body, u)
+	case "pin-message":
+		return s.actionPinMessage(ctx, w, body, u)
+	case "forward-message":
+		return s.actionForwardMessage(ctx, w, body, u)
+	case "save-message":
+		return s.actionSaveMessage(ctx, w, body, u)
 	}
 	return apierr.Api("Действие не найдено", 404)
 }
@@ -399,6 +471,11 @@ func (s *Server) actionDeviceKey(ctx context.Context, w http.ResponseWriter, bod
 	}
 	if !deviceIDRe.MatchString(deviceID) {
 		return apierr.Api("Некорректный идентификатор устройства", 400)
+	}
+	if banned, err := s.banFor(ctx, "", deviceID); err != nil {
+		return err
+	} else if banned {
+		return apierr.Api(banMessage, 403)
 	}
 	deviceName := ""
 	if _, isStr := apierr.StringField(body, "name"); isStr {

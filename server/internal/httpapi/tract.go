@@ -27,6 +27,40 @@ const maxTractBody = 6600000
 
 var handleRe = regexp.MustCompile(`^[a-z0-9_]{3,32}$`)
 
+// mutatingActions mirrors MUTATING in route.ts: every successful one wakes
+// the other devices of the workspace through GET /api/events.
+var mutatingActions = map[string]bool{
+	"profile": true, "preferences": true, "device-key": true,
+	"device-revoke": true, "create-chat": true, "create-channel": true,
+	"channel-join": true, "channel-leave": true, "add-contact": true,
+	"remove-contact": true, "chat-edit": true, "chat-delete": true,
+	"chat-pin": true, "chat-mute": true, "chat-timer": true, "send": true,
+	"edit-message": true, "delete-message": true, "delete-messages": true,
+	"react": true, "pin-message": true, "forward-message": true,
+	"save-message": true, "mark-views": true, "read": true, "typing": true,
+	"call-start": true, "call-answer": true, "call-end": true,
+	"call-delete": true, "push-subscribe": true, "push-unsubscribe": true,
+	"admin-edit": true, "admin-delete": true,
+	"ban-add": true, "ban-remove": true,
+	"story-create": true, "story-delete": true,
+}
+
+// ipKey carries the resolved client address to handlers that audit-log.
+type ipKey struct{}
+
+func clientIPFrom(ctx context.Context) string {
+	v, _ := ctx.Value(ipKey{}).(string)
+	return v
+}
+
+// originKey carries the public origin (for VAPID subject) to handlers.
+type originKey struct{}
+
+func originFrom(ctx context.Context) string {
+	v, _ := ctx.Value(originKey{}).(string)
+	return v
+}
+
 // writeTractJSON mirrors the TS json() helper: Cache-Control header on
 // every response of the tract endpoint.
 func (s *Server) writeTractJSON(w http.ResponseWriter, status int, v any) {
@@ -100,6 +134,11 @@ func normalizeID(raw string) string {
 // src/app/api/tract/route.ts (origin checks, body cap, JSON, action).
 func (s *Server) handleTractPost(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
+	originHost := r.Header.Get("X-Forwarded-Host")
+	if originHost == "" {
+		originHost = r.Host
+	}
+	ctx = context.WithValue(ctx, originKey{}, "https://"+originHost)
 	if fs := r.Header.Get("Sec-Fetch-Site"); fs != "" && fs != "same-origin" && fs != "none" {
 		s.writeTractJSON(w, 403, map[string]string{"error": "Запрос с другого сайта запрещён"})
 		return
@@ -151,39 +190,52 @@ func (s *Server) handleTractPost(w http.ResponseWriter, r *http.Request) {
 	}
 	policy := auth.PolicyFromRequest(r, s.Cfg)
 	ip := s.clientIP(r)
-	if err := s.dispatchPost(ctx, w, r, body, action, ip, policy); err != nil {
+	ctx = context.WithValue(ctx, ipKey{}, ip)
+	workspace, err := s.dispatchPost(ctx, w, r, body, action, ip, policy)
+	if err != nil {
 		s.writeApiError(w, err)
+		return
 	}
-	// NOTE: TS publishes an SSE wake-up here for MUTATING actions;
-	// the Go realtime hub lands in phase 5 (no-op until then).
+	if workspace != "" && mutatingActions[action] {
+		s.Hub.Publish(workspace)
+	}
 }
 
 // dispatchPost routes the pre-auth actions, then loads the session user
-// and hands off to the authed dispatcher — same order as route.ts.
-func (s *Server) dispatchPost(ctx context.Context, w http.ResponseWriter, r *http.Request, body map[string]any, action, ip string, policy auth.Policy) error {
+// and hands off to the authed dispatcher — same order as route.ts. It
+// returns the user's workspace so the caller can publish the SSE wake-up.
+func (s *Server) dispatchPost(ctx context.Context, w http.ResponseWriter, r *http.Request, body map[string]any, action, ip string, policy auth.Policy) (string, error) {
 	switch action {
 	case "logout":
 		auth.Clear(ctx, w, r, s.Store, policy)
 		s.writeTractOK(w)
-		return nil
+		return "", nil
 	case "handoff-login":
-		return s.actionHandoffLogin(ctx, w, r, body, ip, policy)
+		return "", s.actionHandoffLogin(ctx, w, r, body, ip, policy)
 	case "login":
-		return s.actionLogin(ctx, w, r, body, ip, policy)
+		return "", s.actionLogin(ctx, w, r, body, ip, policy)
 	case "register":
-		return s.actionRegister(ctx, w, r, body, ip, policy)
+		return "", s.actionRegister(ctx, w, r, body, ip, policy)
 	case "recovery-redeem":
-		return s.actionRecoveryRedeem(ctx, w, r, body, ip)
+		return "", s.actionRecoveryRedeem(ctx, w, r, body, ip)
 	}
 	token := auth.CookieToken(r)
 	u, ok, err := s.Store.UserBySessionToken(ctx, token)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if !ok {
-		return apierr.Api("Сессия завершена. Войдите ещё раз.", 401)
+		return "", apierr.Api("Сессия завершена. Войдите ещё раз.", 401)
 	}
-	return s.dispatchAuthed(ctx, w, r, body, action, ip, policy, u)
+	if banned, err := s.banFor(ctx, u.ID, ""); err != nil {
+		return "", err
+	} else if banned {
+		return "", apierr.Api(banMessage, 403)
+	}
+	if err := s.dispatchAuthed(ctx, w, r, body, action, ip, policy, u); err != nil {
+		return "", err
+	}
+	return u.Workspace, nil
 }
 
 func (s *Server) writeTractOK(w http.ResponseWriter) {
@@ -264,6 +316,11 @@ func (s *Server) actionLogin(ctx context.Context, w http.ResponseWriter, r *http
 		}
 		s.Store.LogSecurity(ctx, "login_failed", uid, ip, strPtrOrNil(login))
 		return apierr.Api("Неверный логин или пароль", 401)
+	}
+	if banned, err := s.banFor(ctx, user.ID, ""); err != nil {
+		return err
+	} else if banned {
+		return apierr.Api(banMessage, 403)
 	}
 	s.Store.LogSecurity(ctx, "login_ok", &user.ID, ip, strPtrOrNil(login))
 	auth.Clear(ctx, w, r, s.Store, policy)

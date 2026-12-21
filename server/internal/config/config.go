@@ -35,6 +35,27 @@ type Config struct {
 	// stored tract_app_keys row (same precedence as TS vapid()).
 	VapidPublicKey  string
 	VapidPrivateKey string
+	// VapidSubject is the VAPID JWT subject (VAPID_SUBJECT); empty means
+	// the request origin is used, like TS.
+	VapidSubject string
+	// TURN_* feed ice-config: comma-separated URLs, static login/password
+	// or the TURN REST API secret (time-limited credentials).
+	TurnURLs       []string
+	TurnUsername   string
+	TurnCredential string
+	TurnAuthSecret string
+	// BotSecret mirrors TELEGRAM_BOT_SECRET: shared secret for /api/bot/*.
+	BotSecret string
+	// PublicURL mirrors TRACT_PUBLIC_URL: the browser-facing base URL the
+	// bot uses to build invite links.
+	PublicURL string
+	// StoriesDir is the directory that holds story photos (STORIES_DIR).
+	// Production points it at the 400 GB data disk mounted in the
+	// container, so photos never fill the 30 GB root disk.
+	StoriesDir string
+	// FilesDir holds chat attachments (FILES_DIR). Same disk rationale
+	// as StoriesDir: 4 GB uploads never touch the small root disk.
+	FilesDir string
 }
 
 func FromEnv() Config {
@@ -50,6 +71,15 @@ func FromEnv() Config {
 		SessionCookiePartitioned: os.Getenv("SESSION_COOKIE_PARTITIONED") == "true",
 		VapidPublicKey:           os.Getenv("VAPID_PUBLIC_KEY"),
 		VapidPrivateKey:          os.Getenv("VAPID_PRIVATE_KEY"),
+		VapidSubject:             os.Getenv("VAPID_SUBJECT"),
+		TurnURLs:                 splitList(os.Getenv("TURN_URLS")),
+		TurnUsername:             os.Getenv("TURN_USERNAME"),
+		TurnCredential:           os.Getenv("TURN_CREDENTIAL"),
+		TurnAuthSecret:           os.Getenv("TURN_AUTH_SECRET"),
+		BotSecret:                os.Getenv("TELEGRAM_BOT_SECRET"),
+		PublicURL:                os.Getenv("TRACT_PUBLIC_URL"),
+		StoriesDir:               envOr("STORIES_DIR", "/var/lib/tract/stories"),
+		FilesDir:                 envOr("FILES_DIR", "/var/lib/tract/files"),
 	}
 	if cfg.WorkspaceID == "" {
 		cfg.WorkspaceID = "tract-main"
@@ -58,6 +88,17 @@ func FromEnv() Config {
 		cfg.AppVersion = "1.0.0"
 	}
 	return cfg
+}
+
+// splitList mirrors `env.split(",").map(trim).filter(Boolean)`.
+func splitList(raw string) []string {
+	out := []string{}
+	for _, part := range strings.Split(raw, ",") {
+		if v := strings.TrimSpace(part); v != "" {
+			out = append(out, v)
+		}
+	}
+	return out
 }
 
 func envOr(key, fallback string) string {

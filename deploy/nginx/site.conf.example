@@ -79,7 +79,7 @@ server {
         # Server-sent events (/api/events) must not be buffered.
         proxy_buffering off;
         proxy_read_timeout 1h;
-        client_max_body_size 50m;
+        client_max_body_size 32m;
     }
 }
 

@@ -15,9 +15,14 @@ import (
 	"time"
 
 	"tract/server/internal/config"
+	"tract/server/internal/filestore"
 	"tract/server/internal/httpapi"
+	"tract/server/internal/push"
+	"tract/server/internal/realtime"
+	"tract/server/internal/secretrelay"
 	"tract/server/internal/snapshot"
 	"tract/server/internal/store"
+	"tract/server/internal/storyfiles"
 )
 
 // Injected at image build time (-ldflags "-X main.buildID=...").
@@ -61,12 +66,32 @@ func main() {
 		Logger:  logger,
 		Store:   st,
 		Cfg:     cfg,
+		Hub:     realtime.New(),
+		Relay:   secretrelay.New(),
+	}
+	if files, err := storyfiles.New(cfg.StoriesDir); err != nil {
+		logger.Error("story directory unavailable, stories are off",
+			"dir", cfg.StoriesDir, "error", err)
+	} else {
+		srv.StoryFiles = files
+	}
+	if files, err := filestore.New(cfg.FilesDir); err != nil {
+		logger.Error("file storage unavailable, large uploads are off",
+			"dir", cfg.FilesDir, "error", err)
+	} else {
+		srv.Files = files
 	}
 	if st != nil {
 		srv.Snapshot = &snapshot.Service{
+			Files:    srv.StoryFiles,
 			Store:    st,
 			BasePath: cfg.BasePath,
 			Logger:   logger,
+		}
+		srv.Push = &push.Service{
+			Store:   st,
+			Subject: cfg.VapidSubject,
+			Logger:  logger,
 		}
 	}
 

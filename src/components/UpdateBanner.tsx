@@ -14,6 +14,29 @@ function shortBuild(build: string) {
   return build ? build.slice(0, 7) : "dev";
 }
 
+// Build the user already tapped "Обновить" for. If /api/version keeps
+// reporting that same build after the reload (e.g. its build id does not
+// track the frontend build), the banner must not come back forever: the
+// user is already on whatever that build describes. A genuinely newer
+// build has a different id and shows the banner again.
+const ACK_KEY = "tract-update-acked-build";
+
+function ackedBuild(): string | null {
+  try {
+    return window.localStorage.getItem(ACK_KEY);
+  } catch {
+    return null;
+  }
+}
+
+function ackBuild(build: string) {
+  try {
+    window.localStorage.setItem(ACK_KEY, build);
+  } catch {
+    /* Storage can be unavailable in private mode. */
+  }
+}
+
 export function UpdateBanner({
   build,
   version,
@@ -33,7 +56,7 @@ export function UpdateBanner({
       });
       if (!response.ok) return;
       const data = (await response.json()) as VersionPayload;
-      if (!data.build || data.build === build) {
+      if (!data.build || data.build === build || data.build === ackedBuild()) {
         setLatest(null);
         setState((current) => (current === "busy" ? current : "idle"));
         return;
@@ -70,10 +93,15 @@ export function UpdateBanner({
 
   const label = latest.version || version || "1.0.0";
 
+  const updatingTo = latest.build || "";
   const run = async () => {
     if (state === "busy") return;
     setState("busy");
     const result = await forcePwaUpdate();
+    // forcePwaUpdate reloads the page ~180ms later; remember the build we
+    // updated to so a still-differing /api/version cannot resurrect the
+    // banner on the fresh page.
+    if (result === "reload" && updatingTo) ackBuild(updatingTo);
     if (result === "offline") setState("offline");
     else if (result === "unsupported") setState("error");
   };

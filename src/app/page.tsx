@@ -4,7 +4,7 @@ import { UpdateBanner } from "@/components/UpdateBanner";
 import { WhatsNew } from "@/components/WhatsNew";
 import { InstallPrompt } from "@/components/InstallGuide";
 import { appVersion, buildId } from "@/lib/build";
-import { currentUser, snapshot } from "@/lib/server";
+import { fetchSnapshot } from "@/lib/server";
 
 export const dynamic = "force-dynamic";
 
@@ -13,12 +13,12 @@ export default async function Page({
 }: {
   searchParams: Promise<{ session?: string }>;
 }) {
-  const [account, build, version] = await Promise.all([
-    currentUser(),
+  const [snap, build, version] = await Promise.all([
+    fetchSnapshot(),
     buildId(),
     appVersion(),
   ]);
-  if (!account) {
+  if (!snap) {
     const params = await searchParams;
     return (
       <>
@@ -37,7 +37,7 @@ export default async function Page({
       <WhatsNew />
       <InstallPrompt loggedIn />
       <Messenger
-        initial={await snapshot(account)}
+        initial={snap}
         build={build}
         version={version}
       />

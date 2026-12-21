@@ -46,6 +46,23 @@ if (process.env.NODE_ENV === "production")
     ].join("; "),
   });
 
+// API_BACKEND=go makes Next proxy the API routes to the Go server; the UI
+// stays on Next. Default is still the in-process TypeScript handlers.
+const apiBackend = (process.env.API_BACKEND || "node").trim().toLowerCase();
+const apiBackendUrl = (process.env.API_BACKEND_URL || "http://127.0.0.1:8080")
+  .trim()
+  .replace(/\/+$/, "");
+const PROXIED = [
+  "/api/tract",
+  "/api/events",
+  "/api/health",
+  "/api/version",
+  "/api/media/:path*",
+  "/api/files/:path*",
+  "/api/avatar/:path*",
+  "/api/bot/:path*",
+];
+
 const nextConfig: NextConfig = {
   output: "standalone",
   poweredByHeader: false,
@@ -62,6 +79,13 @@ const nextConfig: NextConfig = {
   ],
   async headers() {
     return [{ source: "/(.*)", headers: securityHeaders }];
+  },
+  async rewrites() {
+    if (apiBackend !== "go") return [];
+    return PROXIED.map((source) => ({
+      source,
+      destination: apiBackendUrl + source,
+    }));
   },
 };
 

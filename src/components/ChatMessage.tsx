@@ -38,6 +38,27 @@ import { RichBlocks } from "./RichBlocks";
 import { haptic } from "@/lib/haptics";
 import { trackTouchHold } from "@/lib/hold";
 import { TG_SPRING, useTGActionSwipe } from "./tg-ios-kit";
+import { formatBytes } from "@/lib/upload";
+const remoteMediaMeta = new Map<string, { size?: number; mime?: string }>();
+function fitPhotoFrame(w: number, h: number, maxW: number, maxH: number) {
+  const ratio = w > 0 && h > 0 ? w / h : 4 / 3;
+  let width = Math.min(maxW, w || maxW);
+  let height = width / ratio;
+  if (height > maxH) {
+    height = maxH;
+    width = height * ratio;
+  }
+  // Tiny stickers/avatars sent as photos still get a comfortable frame.
+  if (width < 140) {
+    width = 140;
+    height = width / ratio;
+  }
+  if (height > maxH) {
+    height = maxH;
+    width = height * ratio;
+  }
+  return { width: Math.round(width), height: Math.round(height) };
+}
 const heights = Array.from({ length: 54 }, (_, i) =>
   Math.round(
     4 +
@@ -230,6 +251,13 @@ export default function ChatMessage({
       h: number;
       src: string;
     } | null>(null),
+    [loadedPhotoSrc, setLoadedPhotoSrc] = useState<string | null>(null),
+    [remoteMeta, setRemoteMeta] = useState<{
+      url: string;
+      size?: number;
+      mime?: string;
+    } | null>(null),
+    [videoDuration, setVideoDuration] = useState(m.duration || 0),
     [menu, setMenu] = useState<"pointer" | "keyboard" | null>(null),
     [more, setMore] = useState(false),
     [decoded, setDecoded] = useState<{
@@ -238,10 +266,63 @@ export default function ChatMessage({
       failed: boolean;
     } | null>(null);
   const menuRef = useRef<HTMLDialogElement>(null),
+    photoImgRef = useRef<HTMLImageElement>(null),
     press = useRef<ReturnType<typeof trackTouchHold> | null>(null),
     menuPress = useRef<"content" | "backdrop" | null>(null);
   const moreId = useId();
   const canOpenMenu = !selecting && !callActive;
+  const mediaUrl = m.media || "";
+  // SSR/hydration race: an image from the snapshot can finish loading before
+  // React attaches onLoad. Check the live element once mounted so the frame
+  // gets its aspect ratio and the photo fades in instead of staying a block.
+  useEffect(() => {
+    if (m.type !== "photo") return;
+    const img = photoImgRef.current;
+    if (!img) return;
+    const apply = () => {
+      if (!img.complete || !img.naturalWidth || !img.naturalHeight) return;
+      setLoadedPhotoSrc(mediaUrl);
+      setPhotoSize({
+        w: img.naturalWidth,
+        h: img.naturalHeight,
+        src: mediaUrl,
+      });
+    };
+    apply();
+    img.addEventListener("load", apply);
+    return () => img.removeEventListener("load", apply);
+  }, [m.type, mediaUrl]);
+  // Large document/video bubbles show size and type like Telegram. The
+  // snapshot carries no size column, so a HEAD against /api/media/<id> (which
+  // supports Content-Length) fills it in once and caches the result. Cached
+  // and data-URL values are derived during render; the effect only updates
+  // state asynchronously after a fresh HEAD.
+  useEffect(() => {
+    if (m.type !== "file" && m.type !== "video") return;
+    if (!mediaUrl || mediaUrl.startsWith("data:")) return;
+    if (remoteMediaMeta.has(mediaUrl)) return;
+    const controller = new AbortController();
+    fetch(mediaUrl, {
+      method: "HEAD",
+      credentials: "same-origin",
+      signal: controller.signal,
+    })
+      .then((response) => {
+        if (!response.ok) return;
+        const length =
+          Number(response.headers.get("content-length")) || undefined;
+        const mime =
+          response.headers.get("content-type")?.split(";")[0]?.trim() ||
+          undefined;
+        const meta = { size: length, mime };
+        remoteMediaMeta.set(mediaUrl, meta);
+        if (!controller.signal.aborted) {
+          setRemoteMeta({ url: mediaUrl, ...meta });
+        }
+      })
+      .catch(() => {});
+    return () => controller.abort();
+  }, [m.type, m.media, m.fileSize, m.mime, mediaUrl]);
   // A modal in the browser's top layer must yield to an incoming call.
   if (menu && !canOpenMenu) setMenu(null);
   const openMenu = (source: "pointer" | "keyboard") => {
@@ -365,6 +446,45 @@ export default function ChatMessage({
     onOpenChat,
     onOpenMessage,
   };
+  const photoNatural =
+    photoSize && photoSize.src === mediaUrl ? photoSize : null;
+  const photoFrame = photoNatural
+    ? fitPhotoFrame(
+        photoNatural.w,
+        photoNatural.h,
+        channelPost ? 460 : 300,
+        channelPost ? 520 : 420,
+      )
+    : null;
+  const hasCaption = Boolean(text || rx.length);
+  const dataMeta = (() => {
+    if (!mediaUrl.startsWith("data:")) return null;
+    const comma = mediaUrl.indexOf(",");
+    const head = comma > 0 ? mediaUrl.slice(5, comma) : "";
+    const mime = head.split(";")[0] || undefined;
+    const size =
+      m.fileSize ||
+      (head.includes("base64") && comma > 0
+        ? Math.floor(((mediaUrl.length - comma - 1) * 3) / 4)
+        : undefined);
+    return { size, mime };
+  })();
+  const mediaMeta =
+    (remoteMeta && remoteMeta.url === mediaUrl ? remoteMeta : null) ||
+    remoteMediaMeta.get(mediaUrl) ||
+    dataMeta ||
+    (m.fileSize || m.mime
+      ? { size: m.fileSize || undefined, mime: m.mime || undefined }
+      : null);
+  const fileName = m.fileName || "Файл";
+  const ext = (/\.([a-z0-9]{1,5})$/i.exec(fileName)?.[1] || "").toUpperCase();
+  const fileSize = mediaMeta?.size ?? m.fileSize ?? undefined;
+  const fileSubtitle = [
+    ext ? `${ext} · документ` : "Документ",
+    fileSize ? formatBytes(fileSize) : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
   return (
     <motion.div
       id={"msg-" + m.id}
@@ -373,7 +493,7 @@ export default function ChatMessage({
       initial={arrive ? { opacity: 0, y: 16, scale: 0.97 } : false}
       animate={{ opacity: 1, y: 0, scale: 1 }}
       transition={TG_SPRING}
-      className={`message-row ${own ? "outgoing" : "incoming"} ${channelPost ? "channel-post-row" : ""} ${m.type === "photo" ? "with-photo" : ""} ${m.type === "voice" ? "with-voice" : ""} ${selecting ? "selecting" : ""} ${selected ? "selected" : ""} ${highlight ? "message-highlighted" : ""}`}
+      className={`message-row ${own ? "outgoing" : "incoming"} ${channelPost ? "channel-post-row" : ""} ${m.type === "photo" || m.type === "video" ? "with-photo" : ""} ${m.type === "voice" ? "with-voice" : ""} ${selecting ? "selecting" : ""} ${selected ? "selected" : ""} ${highlight ? "message-highlighted" : ""}`}
     >
       {selecting && (
         <>
@@ -404,7 +524,7 @@ export default function ChatMessage({
         <Reply size={18} />
       </motion.span>
       <motion.div
-        className={`bubble ${m.type}${richText ? " rich" : ""}${channelPost ? " channel-post" : ""}${m.pending ? " pending" : ""}${showTail ? " has-tail" : ""}`}
+        className={`bubble ${m.type}${richText ? " rich" : ""}${channelPost ? " channel-post" : ""}${m.pending ? " pending" : ""}${showTail ? " has-tail" : ""}${(m.type === "photo" || m.type === "video") ? (hasCaption ? " has-caption" : " no-caption") : ""}`}
         style={{ x: swipe.x }}
         data-tg-swipe={canSwipeReply ? "message" : undefined}
         {...swipe.handlers}
@@ -472,6 +592,8 @@ export default function ChatMessage({
           <div className="reply-quote">
             {reply.type === "photo" && reply.media ? (
               <img src={reply.media} alt="Фото в ответе" />
+            ) : reply.type === "video" ? (
+              <Play size={14} fill="currentColor" />
             ) : (
               <Reply size={14} />
             )}
@@ -482,23 +604,25 @@ export default function ChatMessage({
                   ? "Секретное сообщение"
                   : reply.type === "photo"
                     ? "Фотография"
-                    : reply.type === "sticker"
-                      ? "Вложение"
-                      : (richText ? stripRichText(reply.text) : reply.text) ||
-                      reply.fileName ||
-                      "Вложение"}
+                    : reply.type === "video"
+                      ? "Видео"
+                      : reply.type === "sticker"
+                        ? "Вложение"
+                        : (richText ? stripRichText(reply.text) : reply.text) ||
+                        reply.fileName ||
+                        "Вложение"}
               </span>
             </div>
           </div>
         )}
         {m.type === "photo" && (
           <button
-            className="photo-content"
+            className={`photo-content${photoFrame ? " sized" : ""}${loadedPhotoSrc === mediaUrl ? " loaded" : ""}`}
             style={
-              channelPost && photoSize && photoSize.src === (m.media || "")
+              photoFrame && photoNatural
                 ? {
-                    aspectRatio: `${photoSize.w} / ${photoSize.h}`,
-                    width: `min(${photoSize.w}px, calc(min(480px, 60vh) * ${photoSize.w / photoSize.h}))`,
+                    width: `${photoFrame.width}px`,
+                    aspectRatio: `${photoNatural.w} / ${photoNatural.h}`,
                   }
                 : undefined
             }
@@ -506,16 +630,20 @@ export default function ChatMessage({
             aria-label="Открыть фотографию"
           >
             <img
-              src={m.media || ""}
+              ref={photoImgRef}
+              src={mediaUrl}
               alt={m.fileName || "Фотография в чате"}
               loading="eager"
+              decoding="async"
+              draggable={false}
               onLoad={(event) => {
                 const t = event.currentTarget;
-                if (channelPost && t.naturalWidth > 0 && t.naturalHeight > 0)
+                setLoadedPhotoSrc(mediaUrl);
+                if (t.naturalWidth > 0 && t.naturalHeight > 0)
                   setPhotoSize({
                     w: t.naturalWidth,
                     h: t.naturalHeight,
-                    src: m.media || "",
+                    src: mediaUrl,
                   });
               }}
               onError={(event) => {
@@ -527,6 +655,34 @@ export default function ChatMessage({
             />
           </button>
         )}
+        {m.type === "video" && (
+          <button
+            className="video-content"
+            onClick={() => actions.photo(m)}
+            aria-label="Открыть видео"
+          >
+            <video
+              src={mediaUrl || undefined}
+              preload="metadata"
+              muted
+              playsInline
+              tabIndex={-1}
+              onLoadedMetadata={(event) => {
+                const duration = event.currentTarget.duration;
+                if (Number.isFinite(duration) && duration > 0)
+                  setVideoDuration(Math.round(duration));
+              }}
+            />
+            <span className="video-play" aria-hidden="true">
+              <Play size={22} fill="currentColor" />
+            </span>
+            {videoDuration > 0 && (
+              <span className="video-duration">
+                {formatDuration(videoDuration)}
+              </span>
+            )}
+          </button>
+        )}
         {m.type === "sticker" && (
           <div className="message-text sticker-unavailable">
             Стикер недоступен
@@ -536,18 +692,23 @@ export default function ChatMessage({
           <Voice message={m} onError={actions.notice} richText={richText} />
         ) : m.type === "file" ? (
           <a
-            className="file-message"
+            className="file-message tg-file-card"
             href={m.media || "#"}
-            download={m.fileName || "Файл"}
+            download={fileName}
+            onClick={(event) => {
+              if (!m.media) event.preventDefault();
+            }}
           >
-            <span>
-              <FileText size={24} />
+            <span className="tg-file-icon" aria-hidden="true">
+              {ext ? <b>{ext}</b> : <FileText size={20} />}
             </span>
-            <div>
-              <strong>{m.fileName}</strong>
-              <small>Документ</small>
+            <div className="tg-file-info">
+              <strong>{fileName}</strong>
+              <small>{fileSubtitle}</small>
             </div>
-            <Download size={16} />
+            <span className="tg-file-download" aria-hidden="true">
+              <Download size={18} />
+            </span>
           </a>
         ) : null}
         {m.type !== "voice" && text && (
@@ -694,6 +855,8 @@ export default function ChatMessage({
                 <div className="message-preview">
                   {m.type === "photo" && m.media ? (
                     <img src={m.media} alt={m.fileName || "Фотография"} />
+                  ) : m.type === "video" ? (
+                    <p>Видео · {formatDuration(m.duration)}</p>
                   ) : m.type === "voice" ? (
                     <p>Голосовое сообщение · {formatDuration(m.duration)}</p>
                   ) : m.type === "file" ? (

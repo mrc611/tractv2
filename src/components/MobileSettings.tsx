@@ -755,6 +755,7 @@ export function MobileSettings({
             avatar={<Avatar src={data.me.avatar} name={data.me.name} size={104} />}
             expanded={expanded}
             onExpand={expandProfile}
+            onCollapse={() => setExpanded(false)}
             onPhoto={() => (data.me.avatar ? setFull(true) : openEdit())}
             onEdit={openEdit}
             scrollRef={scroll}
@@ -891,12 +892,16 @@ export function MobileSettings({
             </button>
           </TGSectionGroup>
 
-          {data.me.role === "admin" && (
+          {(data.me.role === "admin" || data.me.role === "moderator") && (
             <TGSectionGroup>
               {navRow(
                 "admin",
-                "Администрирование",
-                "Приглашения и регистрация пользователей",
+                data.me.role === "moderator"
+                  ? "Мониторинг безопасности"
+                  : "Администрирование",
+                data.me.role === "moderator"
+                  ? "Тревоги и события входа"
+                  : "Приглашения и регистрация пользователей",
                 ShieldCheck,
                 "blue",
               )}

@@ -4,7 +4,7 @@ import {
   Pencil,
   Trash2,
   ArrowLeft,
-  UsersRound,
+  Ban,
   ShieldCheck,
   LoaderCircle,
   Check,
@@ -15,28 +15,30 @@ import {
   TriangleAlert,
   KeyRound,
   Globe,
-  UserRoundCheck,
 } from "lucide-react";
 import type { Snapshot, Person, Action } from "@/lib/types";
 import { Avatar, Dialog, SearchBox, IconButton, FormError, Empty } from "./ui";
 import { withBase } from "@/lib/base";
 
 type Hotspot = { label: string; count: number };
+type Ban = {
+  id: string;
+  kind: "user" | "device";
+  value: string;
+  reason: string;
+  createdAt: string;
+};
+// The console answers one question: is something wrong? It shows totals,
+// event kinds and short IP hashes. No names, no per-account rows, no chat
+// counts: those stay out of every role, including the superuser.
 type SecurityOverview = {
   stats: {
-    totalUsers: number;
     onlineNow: number;
-    admins: number;
     activeCalls: number;
     ringingCalls: number;
     connectedCalls: number;
     calls24h: number;
     failedCalls24h: number;
-    secretChats: number;
-    channels: number;
-    groups: number;
-    envelopes611_2: number;
-    envelopes611_1legacy: number;
     sessionsLive: number;
     sessions24h: number;
     lockouts: number;
@@ -60,17 +62,13 @@ type SecurityOverview = {
   eventsByKind24h: { kind: string; count: number }[];
   eventsByKind7d: { kind: string; count: number }[];
   failureByIp: Hotspot[];
-  failureByTarget: Hotspot[];
-  recentSessions: { user: string | null; agent: string; createdAt: string }[];
+  recentSessions: { agent: string; createdAt: string }[];
   lockoutKeys: { scope: string; count: number; since: string }[];
-  recentEvents: {
-    kind: string;
-    user: string | null;
-    ipHash: string | null;
-    detail: string | null;
-    createdAt: string;
-  }[];
+  recentEvents: { kind: string; ipHash: string | null; createdAt: string }[];
   anomalies: { level: string; title: string; detail: string }[];
+  summary: { status: "ok" | "warn" | "alert"; headline: string; hints: string[] };
+  bans?: Ban[];
+  moderator: boolean;
   generatedAt: string;
 };
 const EVENT_LABELS: Record<string, string> = {
@@ -136,8 +134,12 @@ export function Admin({
   // @611 is the workspace superuser: it edits and deletes accounts. Delegated
   // administrators see the same user list, mint invite links and open the
   // security console.
-  const superuser = data.me.handle === "611" && data.me.role === "admin",
+    const superuser = data.me.handle === "611" && data.me.role === "admin",
     admin = data.me.role === "admin",
+    // A moderator opens the same monitoring view read-only and cannot
+    // invite, edit or ban anyone.
+    moderator = data.me.role === "moderator",
+    console = admin || moderator,
     people = data.people.filter(
       (p) =>
         p.workspaceMember !== false &&
@@ -150,7 +152,7 @@ export function Admin({
           .includes(search.toLowerCase()),
     );
   async function loadOverview() {
-    if (!admin) return;
+    if (!console) return;
     setOverviewBusy(true);
     try {
       const result = (await action("security-overview")) as unknown as SecurityOverview;
@@ -162,7 +164,7 @@ export function Admin({
     }
   }
   useEffect(() => {
-    if (!admin) return;
+    if (!console) return;
     let live = true;
     void action("security-overview")
       .then((result) => {
@@ -174,7 +176,7 @@ export function Admin({
     };
     // Initial load only; the refresh button reloads it.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [admin]);
+  }, [console]);
   async function createInvite() {
     setInviteBusy(true);
     setError("");
@@ -230,7 +232,7 @@ export function Admin({
             ? "Редактирование профиля"
             : "Консоль пространства"
       }
-      kicker="УПРАВЛЕНИЕ"
+      kicker={moderator ? "НАБЛЮДЕНИЕ" : "УПРАВЛЕНИЕ"}
       onClose={onClose}
       wide
     >
@@ -294,6 +296,13 @@ export function Admin({
                     </button>
                     <button
                       type="button"
+                      className={role === "moderator" ? "selected" : ""}
+                      onClick={() => setRole("moderator")}
+                    >
+                      Модератор
+                    </button>
+                    <button
+                      type="button"
                       className={role === "admin" ? "selected" : ""}
                       onClick={() => setRole("admin")}
                     >
@@ -344,7 +353,7 @@ export function Admin({
                 </button>
               </div>
             )}
-            {(tab === "users" || !admin) && (
+            {admin && tab === "users" && (
               <>
                 {admin && (
                   <>
@@ -486,7 +495,7 @@ export function Admin({
                 </p>
               </>
             )}
-            {admin && tab === "security" && (
+            {console && (moderator || tab === "security") && (
               <section className="sec-overview">
                 <div className="sec-head">
                   <strong>
@@ -512,21 +521,25 @@ export function Admin({
                   </p>
                 ) : (
                   <>
-                    <div className="stat-grid">
-                      <div>
-                        <UsersRound />
-                        <strong>{stats?.totalUsers ?? 0}</strong>
-                        <span>Пользователей</span>
+                    {overview.summary && (
+                      <div className={"sec-summary " + overview.summary.status}>
+                        <strong>{overview.summary.headline}</strong>
+                        {overview.summary.hints.length ? (
+                          <ul>
+                            {overview.summary.hints.map((h) => (
+                              <li key={h}>{h}</li>
+                            ))}
+                          </ul>
+                        ) : (
+                          <p>Подозрительных событий за сутки нет.</p>
+                        )}
                       </div>
+                    )}
+                    <div className="stat-grid">
                       <div>
                         <i className="status-dot" />
                         <strong>{stats?.onlineNow ?? 0}</strong>
                         <span>Сейчас в сети</span>
-                      </div>
-                      <div>
-                        <ShieldCheck />
-                        <strong>{stats?.admins ?? 0}</strong>
-                        <span>Администраторов</span>
                       </div>
                       <div>
                         <KeyRound />
@@ -624,23 +637,6 @@ export function Admin({
                       <p className="privacy-caption">Попыток не было.</p>
                     )}
 
-                    <strong className="sec-sub">
-                      Какие аккаунты подбирали (7 дней)
-                    </strong>
-                    {overview.failureByTarget.length ? (
-                      <div className="sec-list">
-                        {overview.failureByTarget.map((row) => (
-                          <div className="sec-row" key={row.label}>
-                            <UserRoundCheck size={14} />
-                            <span>{row.label}</span>
-                            <small>{row.count} попыток</small>
-                          </div>
-                        ))}
-                      </div>
-                    ) : (
-                      <p className="privacy-caption">Попыток не было.</p>
-                    )}
-
                     <strong className="sec-sub">Лимиты сейчас</strong>
                     {overview.lockoutKeys.length ? (
                       <div className="sec-chips">
@@ -679,14 +675,10 @@ export function Admin({
                       <div className="sec-list">
                         {overview.recentEvents.map((e, i) => (
                           <div className="sec-row" key={i}>
-                            <span>
-                              {EVENT_LABELS[e.kind] || e.kind}
-                              {e.user ? " · " + e.user : ""}
-                            </span>
+                            <span>{EVENT_LABELS[e.kind] || e.kind}</span>
                             <small>
                               {time(e.createdAt)}
                               {e.ipHash ? " · IP #" + e.ipHash : ""}
-                              {e.detail ? " · " + e.detail : ""}
                             </small>
                           </div>
                         ))}
@@ -721,7 +713,7 @@ export function Admin({
                         {overview.recentSessions.map((s, i) => (
                           <div className="sec-row" key={i}>
                             <KeyRound size={14} />
-                            <span>{s.user || "Неизвестный"}</span>
+                            <span>Сессия</span>
                             <small>
                               {(s.agent || "устройство не указано").slice(0, 48)}{" "}
                               · с {time(s.createdAt)}
@@ -733,13 +725,15 @@ export function Admin({
                       <p className="privacy-caption">Сессий нет.</p>
                     )}
 
+                    {superuser && <BanPanel action={action} bans={overview.bans ?? []} notify={notify} onChanged={() => void loadOverview()} />}
+
                     <p className="privacy-caption">
                       <ShieldCheck size={14} /> Обновлено {time(overview.generatedAt)}.
                       Событий всего: {stats?.events24h ?? 0} за 24 ч,{" "}
-                      {stats?.events7d ?? 0} за 7 дней. Секретные чаты — 611/2
-                      (X25519 + AES-256-GCM): конвертов {stats?.envelopes611_2 ?? 0},
-                      легаси {stats?.envelopes611_1legacy ?? 0}. IP хранятся
-                      только коротким хешем, журнал живёт 30 дней.
+                      {stats?.events7d ?? 0} за 7 дней. Имена и содержимое чатов
+                      здесь не показываются никому. IP хранятся только коротким
+                      хешем, журнал живёт 30 дней.
+                      {moderator && " Блокировки снимает суперюзер @611."}
                     </p>
                   </>
                 )}
@@ -749,5 +743,142 @@ export function Admin({
         )}
       </div>
     </Dialog>
+  );
+}
+
+// Blocks by account id, secret-chat device id or the short IP hash from the
+// event log. Superuser only; a moderator sees the same console read-only.
+function BanPanel({
+  action,
+  bans,
+  notify,
+  onChanged,
+}: {
+  action: Action;
+  bans: Ban[];
+  notify: (s: string) => void;
+  onChanged: () => void;
+}) {
+  const [kind, setKind] = useState<Ban["kind"]>("user"),
+    [value, setValue] = useState(""),
+    [reason, setReason] = useState(""),
+    [busy, setBusy] = useState(false),
+    [error, setError] = useState("");
+  const kindLabel: Record<Ban["kind"], string> = {
+    user: "Аккаунт",
+    device: "Устройство",
+  };
+  const placeholder: Record<Ban["kind"], string> = {
+    user: "ID аккаунта, например 3f2a…",
+    device: "ID устройства из журнала",
+  };
+  async function add(e: React.FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    setError("");
+    try {
+      await action("ban-add", { kind, value, reason });
+      setValue("");
+      setReason("");
+      notify("Заблокировано");
+      onChanged();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function remove(id: string) {
+    setBusy(true);
+    setError("");
+    try {
+      await action("ban-remove", { id });
+      notify("Блокировка снята");
+      onChanged();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <>
+      <strong className="sec-sub">
+        <Ban size={14} /> Блокировки доступа
+      </strong>
+      <p className="privacy-caption">
+        Блокировка сразу закрывает вход. Снять её можно в любой момент.
+      </p>
+      <form className="form-stack" onSubmit={add}>
+        <div className="field">
+          Что блокируем
+          <div className="segmented-tabs">
+            {(Object.keys(kindLabel) as Ban["kind"][]).map((k) => (
+              <button
+                type="button"
+                key={k}
+                className={kind === k ? "selected" : ""}
+                onClick={() => setKind(k)}
+              >
+                {kindLabel[k]}
+              </button>
+            ))}
+          </div>
+        </div>
+        <label className="field">
+          Значение
+          <input
+            required
+            value={value}
+            maxLength={160}
+            placeholder={placeholder[kind]}
+            onChange={(e) => setValue(e.target.value)}
+          />
+        </label>
+        <label className="field">
+          Причина (не обязательно)
+          <input
+            value={reason}
+            maxLength={120}
+            onChange={(e) => setReason(e.target.value)}
+          />
+        </label>
+        <FormError error={error} />
+        <button className="danger-btn" disabled={busy || !value.trim()}>
+          {busy ? (
+            <LoaderCircle size={16} className="spin" />
+          ) : (
+            <Ban size={16} />
+          )}{" "}
+          Заблокировать
+        </button>
+      </form>
+      {bans.length ? (
+        <div className="sec-list">
+          {bans.map((b) => (
+            <div className="sec-row" key={b.id}>
+              <Ban size={14} />
+              <span>
+                {kindLabel[b.kind] || b.kind} {b.value}
+              </span>
+              <small>
+                {b.reason ? b.reason + " · " : ""}
+                {time(b.createdAt)}{" "}
+                <button
+                  type="button"
+                  className="secondary-btn"
+                  disabled={busy}
+                  onClick={() => void remove(b.id)}
+                >
+                  Снять
+                </button>
+              </small>
+            </div>
+          ))}
+        </div>
+      ) : (
+        <p className="privacy-caption">Блокировок нет.</p>
+      )}
+    </>
   );
 }

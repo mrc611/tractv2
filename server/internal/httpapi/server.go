@@ -6,11 +6,17 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"sync"
 	"time"
 
 	"tract/server/internal/config"
+	"tract/server/internal/filestore"
+	"tract/server/internal/push"
+	"tract/server/internal/realtime"
+	"tract/server/internal/secretrelay"
 	"tract/server/internal/snapshot"
 	"tract/server/internal/store"
+	"tract/server/internal/storyfiles"
 )
 
 // Pinger abstracts the DB readiness check so handlers stay testable
@@ -28,9 +34,25 @@ type Server struct {
 	Snapshot *snapshot.Service
 	// Store + Cfg back POST /api/tract (phase 3+). POST is registered
 	// only when Store is set, mirroring the snapshot gate.
-	Store      *store.Store
+	Store *store.Store
+	// Hub fans out SSE wake-ups; nil disables GET /api/events.
+	Hub *realtime.Hub
+	// Push sends WebPush notifications; nil disables the push actions.
+	Push *push.Service
+	// Relay holds secret-chat envelopes in RAM only.
+	Relay *secretrelay.Relay
+	// StoryFiles keeps story photos on the data disk; nil disables story
+	// photos (the actions answer 500 and the route answers 404).
+	StoryFiles *storyfiles.Store
+	// Files keeps chat attachments on the data disk; nil disables chunked
+	// uploads and file-backed attachments (legacy inline media still works).
+	Files      *filestore.Store
 	Cfg        config.Config
 	httpServer *http.Server
+
+	eventsMu      sync.Mutex
+	eventsPerUser map[string]int
+	eventsTotal   int
 }
 
 // Handler returns the API mux. Routes added here must keep byte-level
@@ -39,13 +61,37 @@ func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/health", s.handleHealth)
 	mux.HandleFunc("GET /api/version", s.handleVersion)
+	// The Android updater checks /api/android/latest first and falls back to
+	// the static manifest in the Next public folder. Redirect to the single
+	// source of truth so both URLs always agree.
+	mux.HandleFunc("GET /api/android/latest", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		http.Redirect(w, r, s.Cfg.BasePath+"/android/latest.json", http.StatusFound)
+	})
 	if s.Snapshot != nil {
 		mux.HandleFunc("GET /api/tract", s.handleSnapshot)
 	}
 	if s.Store != nil {
 		mux.HandleFunc("POST /api/tract", s.handleTractPost)
+		mux.HandleFunc("GET /api/media/{id}", s.handleMedia)
+		mux.HandleFunc("GET /api/avatar/{id}", s.handleAvatar)
+		mux.HandleFunc("GET /api/story/{id}", s.handleStory)
+		mux.HandleFunc("POST /api/files/init", s.handleFileInit)
+		mux.HandleFunc("PUT /api/files/{id}", s.handleFileChunk)
+		mux.HandleFunc("POST /api/files/{id}/complete", s.handleFileComplete)
+		mux.HandleFunc("DELETE /api/files/{id}", s.handleFileCancel)
+		mux.HandleFunc("POST /api/bot/invite", s.handleBotInvite)
+		mux.HandleFunc("POST /api/bot/stats", s.handleBotStats)
 	}
-	return mux
+	if s.Store != nil && s.Hub != nil {
+		mux.HandleFunc("GET /api/events", s.handleEvents)
+	}
+	// Next.js adds X-Content-Type-Options: nosniff to every response; the
+	// handled routes keep the same header for byte-level parity.
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		mux.ServeHTTP(w, r)
+	})
 }
 
 func (s *Server) ListenAndServe(addr string) error {
@@ -115,6 +161,15 @@ func (s *Server) handleSnapshot(w http.ResponseWriter, r *http.Request) {
 	token := ""
 	if cookie, err := r.Cookie("tract_session"); err == nil {
 		token = cookie.Value
+	}
+	// A blocked account gets no data, even with a live session.
+	if s.Store != nil && token != "" {
+		if u, ok, err := s.Store.UserBySessionToken(r.Context(), token); err == nil && ok {
+			if banned, berr := s.banFor(r.Context(), u.ID, ""); berr == nil && banned {
+				writeJSON(w, http.StatusForbidden, map[string]string{"error": banMessage})
+				return
+			}
+		}
 	}
 	out, err := s.Snapshot.SnapshotByToken(r.Context(), token)
 	if err != nil {

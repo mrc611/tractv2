@@ -58,6 +58,7 @@ services:
       TURN_AUTH_SECRET: ${TURN_AUTH_SECRET:-}
       TELEGRAM_BOT_SECRET: ${TELEGRAM_BOT_SECRET:-}
       TRACT_PUBLIC_URL: ${TRACT_PUBLIC_URL:-}
+      API_BASE_URL: ${API_BASE_URL:-http://tract-api:8080}
     ports:
       - "${APP_BIND_ADDRESS:-0.0.0.0}:${APP_PORT:-3000}:3000"
     healthcheck:
@@ -100,6 +101,23 @@ services:
       APP_VERSION: ${APP_VERSION:-}
       TRACT_BUILD_ID: ${TRACT_BUILD_ID:-}
       API_PORT: "8080"
+      TRACT_WORKSPACE_ID: ${TRACT_WORKSPACE_ID:-tract-main}
+      TRACT_BASE_PATH: ${TRACT_BASE_PATH:-}
+      TRUST_PROXY: ${TRUST_PROXY:-false}
+      SESSION_COOKIE_SAMESITE: ${SESSION_COOKIE_SAMESITE:-lax}
+      SESSION_COOKIE_PARTITIONED: ${SESSION_COOKIE_PARTITIONED:-false}
+      VAPID_SUBJECT: ${VAPID_SUBJECT:-}
+      VAPID_PUBLIC_KEY: ${VAPID_PUBLIC_KEY:-}
+      VAPID_PRIVATE_KEY: ${VAPID_PRIVATE_KEY:-}
+      TURN_URLS: ${TURN_URLS:-}
+      TURN_USERNAME: ${TURN_USERNAME:-}
+      TURN_CREDENTIAL: ${TURN_CREDENTIAL:-}
+      TURN_AUTH_SECRET: ${TURN_AUTH_SECRET:-}
+      TELEGRAM_BOT_SECRET: ${TELEGRAM_BOT_SECRET:-}
+      TRACT_PUBLIC_URL: ${TRACT_PUBLIC_URL:-}
+      FILES_DIR: ${FILES_DIR:-/data/files}
+    volumes:
+      - ${FILES_DATA_DIR:-/data}:/data
     ports:
       - "127.0.0.1:${API_BIND_PORT:-8080}:8080"
     healthcheck:
@@ -184,8 +202,7 @@ services:
       TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
       TELEGRAM_BOT_SECRET: ${TELEGRAM_BOT_SECRET:-}
       TELEGRAM_BOT_ADMINS: ${TELEGRAM_BOT_ADMINS:-@marco_611}
-      TRACT_BOT_API: http://app:3000
-      TRACT_BASE_PATH: ${TRACT_BASE_PATH:-}
+      TRACT_BOT_API: http://tract-api:8080
     volumes:
       - ./scripts/telegram-bot.mjs:/app/bot.mjs:ro
     command: ["node", "/app/bot.mjs"]

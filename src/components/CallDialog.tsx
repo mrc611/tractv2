@@ -13,6 +13,7 @@ import {
   AlertCircle,
   Volume2,
   ChevronDown,
+  SwitchCamera,
 } from "lucide-react";
 import { api, type Person } from "@/lib/types";
 import { haptic, stopHaptic, tapHaptic } from "@/lib/haptics";
@@ -69,8 +70,16 @@ export function CallDialog({
     // the loudspeaker, since the phone is held away from the ear.
     [speaker, setSpeaker] = useState(target.video),
     [minimized, setMinimized] = useState(false),
+    [videoFacing, setVideoFacing] = useState<"user" | "environment">("user"),
+    [flipping, setFlipping] = useState(false),
     [seconds, setSeconds] = useState(0);
   const speakerRef = useRef(target.video);
+  // Remote sound goes through a Web Audio graph into one <audio> element:
+  // iOS 26 ignores setSinkId on an element that plays a WebRTC stream
+  // directly, but honours it on the graph's output stream.
+  const outCtx = useRef<AudioContext | null>(null),
+    outSource = useRef<MediaStreamAudioSourceNode | null>(null),
+    outMix = useRef<MediaStreamAudioDestinationNode | null>(null);
   const wakeLock = useRef<WakeLockSentinel | null>(null);
   const pc = useRef<RTCPeerConnection | null>(null),
     local = useRef<MediaStream | null>(null),
@@ -140,6 +149,24 @@ export function CallDialog({
     if (relayRef.current) relayRef.current.volume = speaker ? 1 : 0.35;
     if (remoteRef.current) remoteRef.current.volume = speaker ? 1 : 0.35;
   }, [speaker]);
+
+  // Release the Web Audio graph with the call; the ringtone context is a
+  // different one and must stay open.
+  useEffect(
+    () => () => {
+      try {
+        outSource.current?.disconnect();
+        outMix.current?.disconnect();
+        void outCtx.current?.close();
+      } catch {
+        /* Already closed. */
+      }
+      outCtx.current = null;
+      outSource.current = null;
+      outMix.current = null;
+    },
+    [],
+  );
 
   // Keep the screen awake while a call is open so the OS does not suspend
   // the page and drop the microphone / connection. Reacquire the lock when
@@ -316,19 +343,11 @@ export function CallDialog({
         throw new Error(
           "Для звонков нужен современный браузер и соединение HTTPS.",
         );
-      // On Android Chrome the WebRTC audio route follows the chosen input
-      // device: an earpiece input routes output to the earpiece. Pick the
-      // device that matches the requested speaker state.
-      const audioDeviceId = await pickAudioInput(speakerRef.current);
-      const audioConstraints: MediaTrackConstraints = audioDeviceId
-        ? {
-            deviceId: { exact: audioDeviceId },
-            echoCancellation: true,
-            noiseSuppression: true,
-          }
-        : { echoCancellation: true, noiseSuppression: true };
+      // One output mechanism only: the remote stream goes through Web Audio
+      // and setSinkId picks the loudspeaker or the earpiece. The microphone
+      // stays on the browser default, so no two routers can fight each other.
       const stream = await navigator.mediaDevices.getUserMedia({
-        audio: audioConstraints,
+        audio: { echoCancellation: true, noiseSuppression: true },
         video: target.video
           ? { facingMode: "user", width: 640, height: 480 }
           : false,
@@ -359,16 +378,7 @@ export function CallDialog({
           remoteRef.current.muted = true;
           void remoteRef.current.play().catch(() => {});
         }
-        const audio = relayRef.current;
-        if (audio) {
-          const audioTracks = stream.getAudioTracks();
-          audio.srcObject = audioTracks.length
-            ? new MediaStream(audioTracks)
-            : stream;
-          audio.volume = speakerRef.current ? 1 : 0.35;
-          void audio.play().catch(() => {});
-        }
-        void applyOutputRoute(speakerRef.current);
+        playRemoteAudio(stream);
       };
       conn.onicecandidate = (e) => {
         if (!e.candidate) return;
@@ -502,120 +512,113 @@ export function CallDialog({
     }, 700);
     return () => clearInterval(timer);
   }, [phase, finish, meId, stop]);
-  async function pickAudioInput(speakerOn: boolean): Promise<string | undefined> {
-    // iOS routing is handled by the audio session type; do not touch input
-    // devices there, since labels are unavailable and switching can break.
-    const ios =
-      /iPhone|iPad|iPod/.test(navigator.userAgent) ||
-      (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
-    if (ios) return undefined;
-    if (!navigator.mediaDevices?.enumerateDevices) return undefined;
+  // Route the remote stream through Web Audio into a single <audio> element.
+  // A plain setSinkId on an element that plays a WebRTC stream is ignored on
+  // iOS 26; on the graph's own stream it follows the selected output device.
+  function playRemoteAudio(stream: MediaStream) {
+    const audio = relayRef.current;
+    const audioTracks = stream.getAudioTracks();
+    if (!audio || !audioTracks.length) return;
+    const plain = new MediaStream(audioTracks);
     try {
-      // Labels are only available after permission has been granted.
-      const probe = await navigator.mediaDevices.getUserMedia({ audio: true });
-      probe.getTracks().forEach((t) => t.stop());
-      const devices = await navigator.mediaDevices.enumerateDevices();
-      const inputs = devices.filter((d) => d.kind === "audioinput");
-      const label = (d: MediaDeviceInfo) => (d.label || "").toLowerCase();
-      const earpiece = inputs.find(
-        (d) =>
-          label(d).includes("earpiece") ||
-          label(d).includes("ear piece") ||
-          label(d).includes("receiver"),
-      );
-      const speakerphone = inputs.find(
-        (d) =>
-          label(d).includes("speakerphone") ||
-          label(d).includes("speaker phone") ||
-          label(d).includes("loud"),
-      );
-      const fallback =
-        inputs.find((d) => label(d).includes("default")) || inputs[0];
-      const chosen = speakerOn
-        ? speakerphone || fallback
-        : earpiece || fallback;
-      return chosen?.deviceId;
-    } catch {
-      return undefined;
-    }
-  }
-
-  async function switchAudioRoute(speakerOn: boolean) {
-    const conn = pc.current;
-    if (!conn || !local.current) {
-      if (remoteRef.current) remoteRef.current.volume = speakerOn ? 1 : 0.35;
-      return;
-    }
-    const newDeviceId = await pickAudioInput(speakerOn);
-    if (!newDeviceId) {
-      if (remoteRef.current) remoteRef.current.volume = speakerOn ? 1 : 0.35;
-      return;
-    }
-    try {
-      const newStream = await navigator.mediaDevices.getUserMedia({
-        audio: {
-          deviceId: { exact: newDeviceId },
-          echoCancellation: true,
-          noiseSuppression: true,
-        },
-        video: false,
-      });
-      const newTrack = newStream.getAudioTracks()[0];
-      const oldTrack = local.current.getAudioTracks()[0];
-      if (newTrack && oldTrack) {
-        const sender = conn
-          .getSenders()
-          .find((s) => s.track?.kind === "audio");
-        if (sender) await sender.replaceTrack(newTrack);
-        oldTrack.stop();
-        local.current.removeTrack(oldTrack);
-        local.current.addTrack(newTrack);
+      const w = window as Window & {
+        webkitAudioContext?: typeof AudioContext;
+      };
+      const Ctx = window.AudioContext || w.webkitAudioContext;
+      if (!Ctx) throw new Error("no audio context");
+      if (!outCtx.current || outCtx.current.state === "closed")
+        outCtx.current = new Ctx();
+      const ctx = outCtx.current;
+      void ctx.resume().catch(() => {});
+      try {
+        outSource.current?.disconnect();
+        outMix.current?.disconnect();
+      } catch {
+        /* Previous graph may be gone already. */
       }
-      newStream.getTracks().forEach((t) => {
-        if (t !== newTrack) t.stop();
-      });
-      if (localRef.current) localRef.current.srcObject = local.current;
-      if (remoteRef.current) remoteRef.current.volume = 1;
+      const source = ctx.createMediaStreamSource(plain);
+      const mix = ctx.createMediaStreamDestination();
+      source.connect(mix);
+      outSource.current = source;
+      outMix.current = mix;
+      audio.srcObject = mix.stream;
     } catch {
-      if (remoteRef.current) remoteRef.current.volume = speakerOn ? 1 : 0.35;
+      // No Web Audio: play the tracks directly. Sound still works, only the
+      // output device cannot be chosen.
+      audio.srcObject = plain;
     }
+    audio.volume = speakerRef.current ? 1 : 0.35;
+    void audio.play().catch(() => {});
+    void applyOutputRoute(speakerRef.current);
   }
 
+  // speakerOn=true is the loudspeaker (default output, setSinkId("")),
+  // false is the earpiece/receiver next to the ear. Must be called from a
+  // user gesture on iOS so the audio context is allowed to resume.
   async function applyOutputRoute(speakerOn: boolean) {
-    const el = relayRef.current || remoteRef.current;
+    const el = relayRef.current;
     if (!el) return;
-    const ios =
-      /iPhone|iPad|iPod/.test(navigator.userAgent) ||
-      (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
-    if (!ios) return;
-    if (typeof el.setSinkId !== "function") {
-      el.volume = speakerOn ? 1 : 0.35;
-      return;
-    }
+    void outCtx.current?.resume().catch(() => {});
+    el.volume = speakerOn ? 1 : 0.35;
+    if (typeof el.setSinkId !== "function") return;
     try {
+      if (speakerOn) {
+        await el.setSinkId("");
+        return;
+      }
       const devices = await navigator.mediaDevices.enumerateDevices();
       const outputs = devices.filter((d) => d.kind === "audiooutput");
       const label = (d: MediaDeviceInfo) => (d.label || "").toLowerCase();
-      let chosen: MediaDeviceInfo | undefined;
-      if (speakerOn) {
-        chosen = outputs.find(
-          (d) => label(d).includes("speaker") || label(d).includes("loud"),
-        );
-      } else {
-        chosen = outputs.find(
-          (d) =>
-            label(d).includes("receiver") ||
-            label(d).includes("earpiece") ||
-            label(d).includes("ear"),
-        );
-      }
-      if (!chosen)
-        chosen =
-          outputs.find((d) => label(d).includes("default")) || outputs[0];
-      if (chosen?.deviceId !== undefined) await el.setSinkId(chosen.deviceId);
-      el.volume = speakerOn ? 1 : 0.35;
+      const earpiece = outputs.find(
+        (d) =>
+          /receiver|earpiece|ear piece|iphone/.test(label(d)) &&
+          !/speaker/.test(label(d)),
+      );
+      if (earpiece) await el.setSinkId(earpiece.deviceId);
+      // No earpiece in the list (some Android builds hide it): keep the
+      // current route and rely on the lower volume.
     } catch {
-      el.volume = speakerOn ? 1 : 0.35;
+      /* setSinkId may reject without a user gesture; volume stays. */
+    }
+  }
+
+  // Front/back camera switch. Only the video track is replaced, so the call
+  // keeps running with the same peer connection and the same audio track.
+  async function flipCamera() {
+    const conn = pc.current;
+    const stream = local.current;
+    if (!conn || !stream || flipping) return;
+    const track = stream.getVideoTracks()[0];
+    const sender = conn.getSenders().find((s) => s.track?.kind === "video");
+    if (!track || !sender) return;
+    const settings = track.getSettings() as MediaTrackSettings & {
+      facingMode?: string;
+    };
+    const current = settings.facingMode || videoFacing;
+    const next = current === "user" ? "environment" : "user";
+    setFlipping(true);
+    try {
+      const fresh = await navigator.mediaDevices.getUserMedia({
+        audio: false,
+        video: { facingMode: { exact: next }, width: 1280, height: 720 },
+      });
+      const nextTrack = fresh.getVideoTracks()[0];
+      if (!nextTrack) {
+        fresh.getTracks().forEach((t) => t.stop());
+        return;
+      }
+      nextTrack.enabled = camera;
+      await sender.replaceTrack(nextTrack);
+      stream.removeTrack(track);
+      track.stop();
+      stream.addTrack(nextTrack);
+      if (localRef.current) localRef.current.srcObject = stream;
+      setVideoFacing(next);
+    } catch {
+      // A desktop with one camera rejects the exact constraint; keep the
+      // current track and report nothing, the call is unaffected.
+    } finally {
+      setFlipping(false);
     }
   }
 
@@ -750,8 +753,32 @@ export function CallDialog({
             autoPlay
             muted
             playsInline
-            className="local-video"
+            className={
+              "local-video" + (videoFacing === "user" ? " mirrored" : "")
+            }
           />
+          {videoLive && (
+            <button
+              type="button"
+              className="call-flip"
+              aria-label={
+                videoFacing === "user"
+                  ? "Переключить на заднюю камеру"
+                  : "Переключить на фронтальную камеру"
+              }
+              disabled={flipping}
+              onClick={() => {
+                tapHaptic();
+                void flipCamera();
+              }}
+            >
+              {flipping ? (
+                <LoaderCircle size={20} className="spin" />
+              ) : (
+                <SwitchCamera size={20} />
+              )}
+            </button>
+          )}
         </div>
         {phase === "error" && (
           <div className="call-error">
@@ -798,7 +825,8 @@ export function CallDialog({
                 <button
                   type="button"
                   className={"call-btn" + (camera ? "" : " off")}
-                  aria-label="Переключить камеру"
+                  aria-label={camera ? "Выключить камеру" : "Включить камеру"}
+                  aria-pressed={!camera}
                   onClick={() => {
                     tapHaptic();
                     local.current
@@ -810,13 +838,14 @@ export function CallDialog({
                   <span className="call-btn-icon">
                     {camera ? <Video size={24} /> : <VideoOff size={24} />}
                   </span>
-                  <small>Камера</small>
+                  <small>{camera ? "Камера" : "Камера off"}</small>
                 </button>
               )}
               <button
                 type="button"
                 className={"call-btn" + (muted ? " off" : "")}
                 aria-label={muted ? "Включить микрофон" : "Выключить микрофон"}
+                aria-pressed={muted}
                 onClick={() => {
                   tapHaptic();
                   local.current
@@ -847,23 +876,26 @@ export function CallDialog({
               <button
                 type="button"
                 className={"call-btn" + (speaker ? "" : " off")}
+                aria-pressed={!speaker}
                 aria-label={
                   speaker
-                    ? "Выключить громкую связь"
+                    ? "Переключить звук в ухо"
                     : "Включить громкую связь"
                 }
                 onClick={() => {
                   tapHaptic();
                   const next = !speaker;
                   setSpeaker(next);
-                  void switchAudioRoute(next);
+                  // Runs inside the tap: iOS only allows the audio context to
+                  // resume and setSinkId from a user gesture. This is the only
+                  // route switch; the microphone is never touched.
                   void applyOutputRoute(next);
                 }}
               >
                 <span className="call-btn-icon">
                   {speaker ? <Volume2 size={24} /> : <Phone size={24} />}
                 </span>
-                <small>Динамик</small>
+                <small>{speaker ? "Динамик" : "Ухо"}</small>
               </button>
             </>
           )}

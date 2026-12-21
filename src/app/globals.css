@@ -2764,6 +2764,39 @@ html[data-tract-theme="light"] .photo-content.photo-missing::after {
   border-radius: 10px;
   background: #1a242f;
 }
+/* Plain-language status line above the numbers, sized for a moderator. */
+.sec-summary {
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid #2d6a44;
+  background: #16281f;
+  display: grid;
+  gap: 6px;
+}
+.sec-summary strong {
+  font-size: 15px;
+}
+.sec-summary p {
+  margin: 0;
+  font-size: 13px;
+  color: #9fb6a7;
+}
+.sec-summary ul {
+  margin: 0;
+  padding-left: 18px;
+  display: grid;
+  gap: 4px;
+  font-size: 13px;
+  line-height: 1.45;
+}
+.sec-summary.warn {
+  border-color: #8a6a1f;
+  background: #2a2314;
+}
+.sec-summary.alert {
+  border-color: #8a3232;
+  background: #2c1717;
+}
 .sec-head {
   display: flex;
   align-items: center;
@@ -7716,8 +7749,32 @@ html[data-keyboard="open"] .message-menu {
   width: 104px;
   border: 0;
   border-radius: 16px;
-  transform: scaleX(-1);
   box-shadow: 0 12px 30px #000000a6;
+}
+/* Only the front camera is mirrored; the back camera is not. */
+.local-video.mirrored {
+  transform: scaleX(-1);
+}
+.call-flip {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  width: 40px;
+  height: 40px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 20px;
+  background: #00000073;
+  color: #fff;
+  backdrop-filter: blur(12px);
+}
+.call-flip:active {
+  background: #ffffff2e;
+}
+.call-flip:disabled {
+  opacity: 0.6;
 }
 .call-error {
   display: flex;
@@ -7772,7 +7829,13 @@ html[data-keyboard="open"] .message-menu {
   background: rgba(255, 255, 255, 0.26);
 }
 .call-btn small {
-  display: none;
+  display: block;
+  font-size: 11px;
+  line-height: 1;
+  color: #ffffffb3;
+  letter-spacing: 0.2px;
+  text-align: center;
+  white-space: nowrap;
 }
 .call-screen .call-controls > button.call-btn.hangup {
   width: 80px;

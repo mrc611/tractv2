@@ -1,5 +1,12 @@
 "use client";
-import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type WheelEvent,
+} from "react";
 import {
   MessagesSquare,
   Phone,
@@ -33,7 +40,6 @@ import {
   MessageCircle,
   WifiOff,
   Signal,
-  Image as ImageIcon,
   Trash2,
   CheckCheck,
 } from "lucide-react";
@@ -45,17 +51,21 @@ import {
   Empty,
   formatDuration,
 } from "./ui";
-import type { Snapshot, Chat, Person, Call } from "@/lib/types";
+import type { Snapshot, Chat, Person, Call, Story } from "@/lib/types";
+import { withBase } from "@/lib/base";
 import { isDraftChatId } from "@/lib/secret-store";
 import { stripRichText } from "@/lib/rich-text";
 import { api, preview, subscriberLabel, time } from "@/lib/types";
+import { animate, type Timeline } from "framer-motion";
 import {
   TGHeader,
+  TG_SPRING,
   TGPillTabs,
   TGSwipeableRow,
   useTGMobileViewport,
 } from "./tg-ios-kit";
 import { tapHaptic } from "@/lib/haptics";
+import { StoryCamera } from "./StoryCamera";
 export type Section = "chats" | "calls" | "contacts" | "saved";
 export function Rail({
   section,
@@ -130,6 +140,25 @@ export function Rail({
     </nav>
   );
 }
+function storyTimeAgo(iso: string) {
+  const mins = Math.max(
+    0,
+    Math.floor((Date.now() - new Date(iso).getTime()) / 60000),
+  );
+  if (mins < 1) return "только что";
+  if (mins < 60) return `${mins} мин назад`;
+  return `${Math.floor(mins / 60)} ч назад`;
+}
+// Telegram story parameters: publication terms of 6/12/24 hours (24 by
+// default), a photo segment shows for about 5 seconds, captions are capped
+// at 200 characters, and video segments run up to 60 seconds. Text stories
+// get reading time scaled by length.
+function storyDurationMs(story: Story) {
+  if (story.kind === "photo") return 5000;
+  if (story.kind === "video")
+    return Math.min(60000, Math.max(1000, (story.duration || 15) * 1000));
+  return Math.min(15000, Math.max(5000, 5000 + story.text.length * 25));
+}
 type RemoteChannel = {
   id: string;
   name: string;
@@ -149,6 +178,7 @@ export function Sidebar({
   onContact,
   onDataChanged,
   onCall,
+  onNotify,
   onPinChat,
   onDeleteChat,
   onDeleteCalls,
@@ -182,6 +212,7 @@ export function Sidebar({
   onContact: (p: Person) => void;
   onDataChanged?: () => void;
   onCall: (c: Call) => void;
+  onNotify?: (message: string) => void;
   onPinChat: (id: string) => void;
   onDeleteChat: (id: string) => void;
   onDeleteCalls?: (ids: string[]) => void;
@@ -213,7 +244,11 @@ export function Sidebar({
     [navMenu, setNavMenu] = useState(false),
     [composeOpen, setComposeOpen] = useState(false),
     [composeSearch, setComposeSearch] = useState(""),
-    [revealed, setRevealed] = useState<string | null>(null);
+    [revealed, setRevealed] = useState<string | null>(null),
+    [storyComposer, setStoryComposer] = useState(false),
+    [storyViewerUser, setStoryViewerUser] = useState<string | null>(null),
+    [storyIndex, setStoryIndex] = useState(0),
+    [storiesOpen, setStoriesOpen] = useState(false);
   const mobile = useTGMobileViewport(),
     composeListRef = useRef<HTMLDivElement | null>(null);
   const closeCompose = () => {
@@ -300,6 +335,87 @@ export function Sidebar({
     () => new Map(data.people.map((p) => [p.id, p])),
     [data.people],
   );
+  // Stories grouped by author (oldest first for viewing); the header tray
+  // shows the three authors whose latest story is newest.
+  const storiesByUser = useMemo(() => {
+    const map = new Map<string, Story[]>();
+    for (const story of data.stories ?? []) {
+      const list = map.get(story.userId);
+      if (list) list.push(story);
+      else map.set(story.userId, [story]);
+    }
+    for (const list of map.values())
+      list.sort(
+        (a, b) =>
+          new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime(),
+      );
+    return map;
+  }, [data.stories]);
+  const storyAuthors = useMemo(
+    () =>
+      [...storiesByUser.entries()]
+        .filter(([userId]) => userId !== data.me.id)
+        .sort(
+          (a, b) =>
+            new Date(b[1].at(-1)!.createdAt).getTime() -
+            new Date(a[1].at(-1)!.createdAt).getTime(),
+        ),
+    [storiesByUser, data.me.id],
+  );
+  const myStories = storiesByUser.get(data.me.id) ?? [];
+  // Telegram paints the author's latest story as the circle itself; video
+  // stories use the poster frame the backend extracts while encoding.
+  const storyThumb = (story: Story | undefined) => {
+    if (!story) return null;
+    if (story.kind === "photo") return withBase(`/api/story/${story.id}`);
+    if (story.kind === "video" && story.hasPoster)
+      return withBase(`/api/story/${story.id}?poster=1`);
+    return null;
+  };
+  // `people` excludes me, so my own stories resolve through `me` instead.
+  const storyAuthor = (userId: string) =>
+    userId === data.me.id ? data.me : persons.get(userId);
+  const viewerStories = storyViewerUser
+    ? (storiesByUser.get(storyViewerUser) ?? [])
+    : [];
+  const safeStoryIndex = Math.min(
+    storyIndex,
+    Math.max(0, viewerStories.length - 1),
+  );
+  const currentStory = viewerStories[safeStoryIndex];
+  const openStory = (userId: string) => {
+    setStoryViewerUser(userId);
+    setStoryIndex(0);
+  };
+  const stepStory = (dir: 1 | -1) => {
+    const next = safeStoryIndex + dir;
+    if (next < 0) return;
+    if (next >= viewerStories.length) {
+      setStoryViewerUser(null);
+      return;
+    }
+    setStoryIndex(next);
+  };
+  // Auto-advance through an author's stories, then close.
+  useEffect(() => {
+    if (!currentStory) return;
+    const timer = window.setTimeout(
+      () => stepStory(1),
+      storyDurationMs(currentStory),
+    );
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentStory?.id, safeStoryIndex, viewerStories.length]);
+  const deleteCurrentStory = async () => {
+    if (!currentStory) return;
+    try {
+      await api("story-delete", { id: currentStory.id });
+      onDataChanged?.();
+      onNotify?.("Сторис удалена");
+    } catch (e) {
+      onNotify?.((e as Error).message);
+    }
+  };
   const q = search.toLowerCase().trim();
   // Live discovery on nearly every keystroke: people matched by handle or
   // name and channels matched by name are fetched from the server (briefly
@@ -411,6 +527,224 @@ export function Sidebar({
     return { contactGroups, contactLetters };
   }, [data.people, data.me.id, data.contactIds, mode, q]);
   const listRef = useRef<HTMLDivElement>(null);
+  // Telegram's resting state is the compact circles in the title row, left
+  // of "Чаты". The full row — my own tile first, then everyone else —
+  // only rolls out when the chat list is pulled down at the very top, and
+  // folds back away as soon as the list is scrolled up again. My avatar is
+  // deliberately not part of the compact tray. The row height is driven
+  // through --stories-reveal; the boolean only switches the compact title
+  // circles and pointer events once the row is (almost) fully closed/open.
+  const storiesOpenRef = useRef(false);
+  const storiesLatchedRef = useRef(false);
+  const storiesPullingRef = useRef(false);
+  const storiesRevealRef = useRef(0);
+  const storiesSpringRef = useRef<Timeline | null>(null);
+  const storiesWheelRef = useRef(0);
+  const storiesWheelTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
+    null,
+  );
+  const applyStoriesReveal = useCallback((value: number) => {
+    // A little travel past both ends is the spring's visible overshoot:
+    // a flick stretches the row slightly past full height, then settles.
+    const reveal = Math.max(-0.08, Math.min(1.18, value));
+    storiesRevealRef.current = reveal;
+    listRef.current
+      ?.closest<HTMLElement>(".sidebar")
+      ?.style.setProperty("--stories-reveal", reveal.toFixed(3));
+    const next = reveal > 0.01;
+    if (next !== storiesOpenRef.current) {
+      storiesOpenRef.current = next;
+      setStoriesOpen(next);
+    }
+    return reveal;
+  }, []);
+  const stopStoriesSpring = useCallback(() => {
+    storiesSpringRef.current?.stop();
+    storiesSpringRef.current = null;
+  }, []);
+  const animateStoriesReveal = useCallback(
+    (target: number, velocity = 0) => {
+      stopStoriesSpring();
+      const from = storiesRevealRef.current;
+      if (from === target) return;
+      if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+        applyStoriesReveal(target);
+        return;
+      }
+      // The shared TG_SPRING token (same spring as the profile morph),
+      // seeded with the finger's release velocity in progress/second so
+      // a flick carries through instead of restarting from rest.
+      const controls = animate(from, target, {
+        ...TG_SPRING,
+        velocity: Math.max(-8, Math.min(8, velocity)),
+        onUpdate: (value) => applyStoriesReveal(value),
+        onComplete: () => {
+          if (storiesSpringRef.current === controls)
+            storiesSpringRef.current = null;
+        },
+      });
+      storiesSpringRef.current = controls;
+    },
+    [applyStoriesReveal, stopStoriesSpring],
+  );
+  const syncStoriesOpen = useCallback(() => {
+    const container = listRef.current;
+    if (!container || storiesPullingRef.current) return;
+    if (storiesLatchedRef.current) {
+      // A real scroll owns the row now: stop any settle spring and fold
+      // the row away in step with scrollTop, exactly like the finger pull.
+      stopStoriesSpring();
+      const reveal = applyStoriesReveal(1 - container.scrollTop / 120);
+      if (reveal <= 0.01) storiesLatchedRef.current = false;
+      return;
+    }
+    // Not latched: reaching the top alone does not reopen the row, and a
+    // settle spring already heading to closed is left to finish instead
+    // of being restarted (or snapped) by every scroll event.
+    if (!storiesSpringRef.current && storiesRevealRef.current !== 0)
+      animateStoriesReveal(0);
+  }, [applyStoriesReveal, animateStoriesReveal, stopStoriesSpring]);
+  useEffect(() => {
+    stopStoriesSpring();
+    storiesPullingRef.current = false;
+    if (mode === "chats") syncStoriesOpen();
+    return () => stopStoriesSpring();
+  }, [mode, syncStoriesOpen, stopStoriesSpring]);
+  // Pull down at the top of the chat list to roll the story row out. Once
+  // latched open the row stays until the list scrolls up (see
+  // syncStoriesOpen); a short pull snaps back to the compact tray.
+  useEffect(() => {
+    const el = listRef.current;
+    if (!el || mode !== "chats" || q || editing) return;
+    let startY = 0;
+    let lastDy = 0;
+    let lastAt = 0;
+    // Finger velocity in reveal-progress per second, smoothed over moves.
+    let velocity = 0;
+    const onStart = (e: TouchEvent) => {
+      // Arming a pull does not cancel a running settle spring: a plain
+      // tap must let it finish (a cancelled spring strands the row at a
+      // partial reveal). The spring is only taken over once the finger
+      // actually travels (onMove) or the list really scrolls (sync).
+      storiesPullingRef.current = false;
+      if (e.touches.length !== 1 || storiesLatchedRef.current) return;
+      if (el.scrollTop > 0.5) return;
+      startY = e.touches[0].clientY;
+      lastDy = 0;
+      lastAt = 0;
+      velocity = 0;
+      storiesPullingRef.current = true;
+    };
+    const onMove = (e: TouchEvent) => {
+      if (!storiesPullingRef.current || e.touches.length !== 1) return;
+      const dy = e.touches[0].clientY - startY;
+      const now = performance.now();
+      if (!lastAt) {
+        lastDy = dy;
+        lastAt = now;
+      } else if (now - lastAt >= 8) {
+        const instant =
+          (((dy - lastDy) / Math.max(8, now - lastAt)) * 1000) / 110;
+        velocity = velocity * 0.65 + instant * 0.35;
+        lastDy = dy;
+        lastAt = now;
+      }
+      if (dy <= 6) {
+        if (dy < 0) {
+          // Scrolling back up takes over from a closing spring; stopping
+          // it here keeps its next frame from resurrecting the row.
+          stopStoriesSpring();
+          applyStoriesReveal(0);
+        }
+        return;
+      }
+      // We own this gesture: stop the native rubber-band so the row grows
+      // with the finger instead of fighting the overscroll. Past the
+      // full 110 px the row resists: extra finger travel only stretches
+      // it asymptotically, and the spring eats the stretch on release.
+      e.preventDefault();
+      stopStoriesSpring();
+      applyStoriesReveal(dy <= 110 ? dy / 110 : 1 + 0.14 * (1 - 110 / dy));
+    };
+    const onEnd = () => {
+      if (!storiesPullingRef.current) return;
+      storiesPullingRef.current = false;
+      // A finger held still stops reporting moves; drop its stale speed.
+      if (performance.now() - lastAt > 90) velocity = 0;
+      const reveal = storiesRevealRef.current;
+      // iOS-style projection: where the flick is heading decides, not
+      // just where the finger let go.
+      if (reveal + velocity * 0.16 > 0.5 || reveal > 0.45) {
+        storiesLatchedRef.current = true;
+        animateStoriesReveal(1, velocity);
+      } else {
+        storiesLatchedRef.current = false;
+        animateStoriesReveal(0, velocity);
+      }
+    };
+    el.addEventListener("touchstart", onStart, { passive: true });
+    el.addEventListener("touchmove", onMove, { passive: false });
+    el.addEventListener("touchend", onEnd);
+    el.addEventListener("touchcancel", onEnd);
+    return () => {
+      el.removeEventListener("touchstart", onStart);
+      el.removeEventListener("touchmove", onMove);
+      el.removeEventListener("touchend", onEnd);
+      el.removeEventListener("touchcancel", onEnd);
+    };
+  }, [
+    mode,
+    q,
+    editing,
+    applyStoriesReveal,
+    animateStoriesReveal,
+    stopStoriesSpring,
+  ]);
+  // Desktop equivalent of the pull: wheeling up while pinned at the top
+  // accumulates into the same reveal and latches open; wheeling the list
+  // down (a real scroll) then folds it away again via syncStoriesOpen.
+  const onStoriesWheel = (e: WheelEvent<HTMLDivElement>) => {
+    if (mode !== "chats" || q || editing) return;
+    const el = listRef.current;
+    if (!el || storiesLatchedRef.current || storiesPullingRef.current) return;
+    if (el.scrollTop > 0.5) return;
+    const delta = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
+    if (delta < 0) {
+      stopStoriesSpring();
+      storiesWheelRef.current = Math.min(
+        1,
+        storiesWheelRef.current - delta / 120,
+      );
+      applyStoriesReveal(storiesWheelRef.current);
+      if (storiesWheelRef.current >= 1) {
+        storiesLatchedRef.current = true;
+        storiesWheelRef.current = 0;
+      }
+      // A wheel gesture that stops halfway must settle on the spring,
+      // not strand the row at a partial reveal.
+      if (storiesWheelTimerRef.current)
+        clearTimeout(storiesWheelTimerRef.current);
+      storiesWheelTimerRef.current = setTimeout(() => {
+        storiesWheelTimerRef.current = null;
+        if (storiesLatchedRef.current) return;
+        const reveal = storiesRevealRef.current;
+        if (reveal <= 0 || reveal >= 1) return;
+        if (reveal > 0.45) {
+          storiesLatchedRef.current = true;
+          animateStoriesReveal(1);
+        } else {
+          animateStoriesReveal(0);
+        }
+      }, 160);
+    } else if (delta > 0) {
+      if (storiesWheelTimerRef.current) {
+        clearTimeout(storiesWheelTimerRef.current);
+        storiesWheelTimerRef.current = null;
+      }
+      storiesWheelRef.current = 0;
+      animateStoriesReveal(0);
+    }
+  };
   // Chats that actually render as rows: everything except the saved cloud
   // and the Messenger-style invisible never-written conversations
   // (device-local drafts, empty direct rooms incl. legacy ones, untouched
@@ -741,6 +1075,24 @@ export function Sidebar({
         }
         compactTitle={
           <span className="tg-chats-title">
+            {mode === "chats" && !storiesOpen && !q && storyAuthors.length > 0 && (
+              <span className="tg-story-tray" aria-label="Сторис">
+                {storyAuthors.slice(0, 3).map(([userId]) => {
+                  const person = storyAuthor(userId);
+                  return person ? (
+                    <button
+                      key={userId}
+                      type="button"
+                      className="tg-story-ring"
+                      aria-label={`Сторис: ${person.name}`}
+                      onClick={() => openStory(userId)}
+                    >
+                      <Avatar name={person.name} src={person.avatar} size={32} />
+                    </button>
+                  ) : null;
+                })}
+              </span>
+            )}
             {mode === "chats"
               ? "Чаты"
               : mode === "contacts"
@@ -755,22 +1107,21 @@ export function Sidebar({
                 type="button"
                 className="tg-circle-btn"
                 aria-label="Секретные чаты"
-                aria-pressed={filter === "secret"}
-                onClick={() => setFilter(filter === "secret" ? "all" : "secret")}
+                onClick={() => onNotify?.("Функционал в разработке")}
               >
                 <ShieldCheck size={18} />
               </button>
+              <button
+                type="button"
+                className="tg-circle-btn"
+                aria-label="Выложить сторис"
+                aria-haspopup="dialog"
+                title="Выложить сторис"
+                onClick={() => setStoryComposer(true)}
+              >
+                <Plus size={18} />
+              </button>
               <span className="tg-compose-wrap">
-                <button
-                  type="button"
-                  className="tg-circle-btn"
-                  aria-label="Новый чат"
-                  aria-haspopup="menu"
-                  aria-expanded={composeOpen}
-                  onClick={() => (onCompose ? setComposeOpen(true) : onNew())}
-                >
-                  <Plus size={18} />
-                </button>
                 <IconButton
                   icon={SquarePen}
                   label="Новый чат"
@@ -843,6 +1194,90 @@ export function Sidebar({
           )
         }
       >
+        {mode === "chats" && !editing && !q && (
+          <div
+            className={`tg-stories${storiesOpen ? " open" : ""}`}
+            aria-label="Истории"
+            aria-hidden={!storiesOpen}
+          >
+            <div className="tg-stories-row">
+              <div className="tg-story-item me">
+                <button
+                  type="button"
+                  className="tg-story-hit"
+                  aria-label={
+                    myStories.length ? "Моя история" : "Выложить сторис"
+                  }
+                  tabIndex={storiesOpen ? undefined : -1}
+                  onClick={() =>
+                    myStories.length
+                      ? openStory(data.me.id)
+                      : setStoryComposer(true)
+                  }
+                >
+                  <span
+                    className={`tg-story-circle${myStories.length ? "" : " empty"}`}
+                  >
+                    <span className="tg-story-face">
+                      <Avatar
+                        name={data.me.name}
+                        src={data.me.avatar}
+                        size={54}
+                      />
+                    </span>
+                  </span>
+                  <span className="tg-story-label">Моя история</span>
+                </button>
+                <button
+                  type="button"
+                  className="tg-story-add"
+                  aria-label="Выложить сторис"
+                  tabIndex={storiesOpen ? undefined : -1}
+                  onClick={() => setStoryComposer(true)}
+                >
+                  <Plus size={12} aria-hidden="true" />
+                </button>
+              </div>
+              {storyAuthors.slice(0, 20).map(([userId, list]) => {
+                const person = storyAuthor(userId);
+                if (!person) return null;
+                const thumb = storyThumb(list.at(-1));
+                return (
+                  <div key={userId} className="tg-story-item">
+                    <button
+                      type="button"
+                      className="tg-story-hit"
+                      aria-label={`Сторис: ${person.name}`}
+                      tabIndex={storiesOpen ? undefined : -1}
+                      onClick={() => openStory(userId)}
+                    >
+                      <span className="tg-story-circle">
+                        <span className="tg-story-face">
+                          {thumb ? (
+                            // eslint-disable-next-line @next/next/no-img-element
+                            <img
+                              src={thumb}
+                              alt=""
+                              loading="lazy"
+                              draggable={false}
+                            />
+                          ) : (
+                            <Avatar
+                              name={person.name}
+                              src={person.avatar}
+                              size={54}
+                            />
+                          )}
+                        </span>
+                      </span>
+                      <span className="tg-story-label">{person.name}</span>
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
         <SearchBox
           value={search}
           onChange={setSearch}
@@ -937,7 +1372,12 @@ export function Sidebar({
           </div>
         )}
       </TGHeader>
-      <div className="sidebar-scroll" ref={listRef}>
+      <div
+        className="sidebar-scroll"
+        ref={listRef}
+        onScroll={syncStoriesOpen}
+        onWheel={onStoriesWheel}
+      >
         {q &&
           mode !== "calls" &&
           (peopleResults.length > 0 || channelResults.length > 0) && (
@@ -1428,6 +1868,142 @@ export function Sidebar({
             >
               Отмена
             </button>
+          </div>
+        </div>
+      )}
+      {storyComposer && (
+        <StoryCamera
+          me={data.me}
+          onClose={() => setStoryComposer(false)}
+          onPublished={() => {
+            setStoryComposer(false);
+            onDataChanged?.();
+            onNotify?.("Сторис опубликована");
+          }}
+        />
+      )}
+      {currentStory && (
+        <div
+          className="tg-story-viewer-backdrop"
+          onClick={() => setStoryViewerUser(null)}
+        >
+          <div
+            className="tg-story-viewer"
+            role="dialog"
+            aria-modal="true"
+            aria-label={`Сторис: ${storyAuthor(currentStory.userId)?.name || ""}`}
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="tg-story-progress" aria-hidden="true">
+              {viewerStories.map((story, index) => (
+                <i
+                  key={story.id}
+                  className={
+                    index < safeStoryIndex
+                      ? "done"
+                      : index === safeStoryIndex
+                        ? "current"
+                        : ""
+                  }
+                >
+                  {index === safeStoryIndex && (
+                    <b
+                      key={story.id}
+                      style={{ animationDuration: `${storyDurationMs(story)}ms` }}
+                    />
+                  )}
+                </i>
+              ))}
+            </div>
+            <div className="tg-story-head">
+              <Avatar
+                name={storyAuthor(currentStory.userId)?.name || "Пользователь"}
+                src={storyAuthor(currentStory.userId)?.avatar}
+                size={38}
+              />
+              <span className="tg-story-head-copy">
+                <strong>{storyAuthor(currentStory.userId)?.name || "Пользователь"}</strong>
+                <small>{storyTimeAgo(currentStory.createdAt)}</small>
+              </span>
+              <span className="tg-story-head-spacer" />
+              {currentStory.userId === data.me.id && (
+                <button
+                  type="button"
+                  className="tg-story-icon-btn"
+                  aria-label="Удалить сторис"
+                  onClick={() => void deleteCurrentStory()}
+                >
+                  <Trash2 size={17} />
+                </button>
+              )}
+              <button
+                type="button"
+                className="tg-story-icon-btn"
+                aria-label="Закрыть сторис"
+                onClick={() => setStoryViewerUser(null)}
+              >
+                <X size={18} />
+              </button>
+            </div>
+            <button
+              type="button"
+              className="tg-story-tap left"
+              aria-label="Предыдущая сторис"
+              onClick={() => stepStory(-1)}
+            />
+            <button
+              type="button"
+              className="tg-story-tap right"
+              aria-label="Следующая сторис"
+              onClick={() => stepStory(1)}
+            />
+            <div className="tg-story-media">
+              {currentStory.kind === "text" ? (
+                <div className="tg-story-textbody">{currentStory.text}</div>
+              ) : currentStory.status === "processing" ? (
+                currentStory.hasPoster ? (
+                  <>
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={withBase(
+                        `/api/story/${currentStory.id}?poster=1`,
+                      )}
+                      alt="Сторис обрабатывается"
+                    />
+                    {currentStory.text && (
+                      <p className="tg-story-caption">{currentStory.text}</p>
+                    )}
+                  </>
+                ) : (
+                  <div className="tg-story-textbody">Обработка…</div>
+                )
+              ) : currentStory.kind === "photo" ? (
+                <>
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={withBase(`/api/story/${currentStory.id}`)}
+                    alt="Сторис"
+                  />
+                  {currentStory.text && (
+                    <p className="tg-story-caption">{currentStory.text}</p>
+                  )}
+                </>
+              ) : (
+                <>
+                  <video
+                    key={currentStory.id}
+                    src={withBase(`/api/story/${currentStory.id}`)}
+                    autoPlay
+                    playsInline
+                    onEnded={() => stepStory(1)}
+                    className="tg-story-video"
+                  />
+                  {currentStory.text && (
+                    <p className="tg-story-caption">{currentStory.text}</p>
+                  )}
+                </>
+              )}
+            </div>
           </div>
         </div>
       )}

@@ -107,7 +107,25 @@ export function startPwa(build: string) {
       const latest = ((await response.json()) as VersionResponse).build || "";
       if (!latest) return;
       if (!knownBuild) knownBuild = latest;
-      else if (latest !== knownBuild) applyUpdate();
+      else if (latest !== knownBuild) {
+        // Reload at most once per latest build in this tab: if the version
+        // endpoint keeps reporting a build that never equals the page's
+        // (split frontend/backend serving), reloading cannot converge and
+        // must not loop. A different future build may reload again.
+        let attempted: string | null = null;
+        try {
+          attempted = window.sessionStorage.getItem("tract-pwa-reload-build");
+        } catch {
+          /* Storage can be unavailable in private mode. */
+        }
+        if (attempted === latest) return;
+        try {
+          window.sessionStorage.setItem("tract-pwa-reload-build", latest);
+        } catch {
+          /* Storage can be unavailable in private mode. */
+        }
+        applyUpdate();
+      }
     } catch {
       /* The next visibility change retries. */
     }
