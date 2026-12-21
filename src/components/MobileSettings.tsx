@@ -26,9 +26,11 @@ import {
   LockKeyhole,
   MonitorSmartphone,
   Palette,
+  Pencil,
   RefreshCw,
   ShieldCheck,
   Smartphone,
+  Sparkles,
   Trash2,
   UserRound,
   Volume2,
@@ -251,9 +253,8 @@ export function MobileSettings({
     scroll = useRef<HTMLDivElement>(null),
     bar = useRef<HTMLDivElement>(null);
   const pickPhoto = useCallback(() => photoInput.current?.click(), []);
-  // The root screen has no title of its own: the profile name is the large
-  // title. Once it scrolls up to the top bar it cross-fades into a compact
-  // title and stays pinned there, like a native navigation bar.
+  // Root top bar stays pinned like the other tab roots; scrolling only
+  // strengthens its glass background (the large title is the hero name).
   useEffect(() => {
     const scroller = scroll.current;
     const topbar = bar.current;
@@ -264,13 +265,10 @@ export function MobileSettings({
       const heroInfo = scroller.querySelector<HTMLElement>(".tg-hero-info");
       const title = topbar.querySelector<HTMLElement>(".tg-topbar-title");
       if (!heroInfo || !title) return;
-      // Start fading 18 px before the name reaches the title line, so the two
-      // labels cross-fade instead of swapping at a single threshold.
       const gap =
         heroInfo.getBoundingClientRect().top -
         title.getBoundingClientRect().top;
       const progress = Math.min(1, Math.max(0, 1 - gap / 18));
-      topbar.style.opacity = String(progress);
       topbar.classList.toggle("pinned", progress > 0);
     };
     const schedule = () => {
@@ -745,8 +743,17 @@ export function MobileSettings({
         className={`tg-settings-page tg-settings-root${expanded ? " expanded" : ""}`}
         inert={screen !== null || full}
       >
-        <div className="tg-settings-root-bar" ref={bar} aria-hidden="true">
-          <span className="tg-topbar-title">{name || data.me.name}</span>
+        <div className="tg-topbar tg-settings-root-bar" ref={bar}>
+          <button
+            type="button"
+            className="tg-circle"
+            onClick={openEdit}
+            aria-label="Редактировать профиль"
+          >
+            <Pencil size={18} />
+          </button>
+          <span className="tg-topbar-title">Настройки</span>
+          <span className="tg-circle ghost" aria-hidden="true" />
         </div>
         <div className="tg-settings-scroll" ref={scroll}>
           <TGExpandableProfileHeader
@@ -1725,7 +1732,7 @@ export function MobileSettings({
                     "animations",
                     "Плавные анимации",
                     "Переходы между экранами",
-                    Smartphone,
+                    Sparkles,
                     "teal",
                     true,
                   )}

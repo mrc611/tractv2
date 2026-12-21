@@ -712,7 +712,7 @@ export default function ChatMessage({
           </a>
         ) : null}
         {m.type !== "voice" && text && (
-          <div className="message-text">
+          <div className="message-text" dir="auto">
             {richText && !m.encrypted && channelPost && m.richJson ? (
               <RichBlocks json={m.richJson} fallbackText={text} links={linksCtx} />
             ) : richText && !m.encrypted ? (

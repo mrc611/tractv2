@@ -260,6 +260,26 @@ export function Sidebar({
     if (onCompose) onCompose(kind);
     else onNew();
   };
+  // The compose screen is a full-screen iOS-style modal: hide the floating
+  // tab bar beneath it and let Escape dismiss it, like a native sheet.
+  useEffect(() => {
+    const root = document.documentElement;
+    if (composeOpen && mobile) root.dataset.tgCompose = "1";
+    else delete root.dataset.tgCompose;
+    if (!composeOpen || !mobile) {
+      return () => {
+        delete root.dataset.tgCompose;
+      };
+    }
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") closeCompose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => {
+      delete root.dataset.tgCompose;
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [composeOpen, mobile]);
   const composeContacts = useMemo(() => {
     const q = composeSearch.trim().toLowerCase().replace(/^@/, "");
     return data.people
@@ -793,6 +813,30 @@ export function Sidebar({
           new Date(last.get(a.id)?.createdAt || a.createdAt).getTime(),
       );
   }, [visibleChats, data.messages, mode, q, filter, last]);
+  // Calls list: search matches the visible peer name (including the
+  // fallback for a peer that is no longer in the directory). The empty
+  // state is driven by the filtered result, not the raw server list, so a
+  // filter or query can never leave a blank screen.
+  const visibleCalls = useMemo(() => {
+    if (mode !== "calls") return [];
+    return data.calls
+      .filter((c) => callFilter === "all" || c.status === "missed")
+      .filter((c) => {
+        const peer = persons.get(
+          c.caller === data.me.id ? c.callee : c.caller,
+        );
+        const name = (peer?.name || "Пользователь").toLowerCase();
+        return !q || name.includes(q);
+      });
+  }, [mode, data.calls, callFilter, persons, data.me.id, q]);
+  const headerTitle =
+    mode === "chats"
+      ? section === "saved"
+        ? "Избранное"
+        : "Чаты"
+      : mode === "contacts"
+        ? "Контакты"
+        : "Звонки";
   const askDeleteChat = (c: Chat) =>
     setConfirmDelete({
       kind: "chat",
@@ -1056,11 +1100,11 @@ export function Sidebar({
       )}
       <TGHeader
         className="sidebar-top"
-        title={mode === "chats" ? "Чаты" : mode === "contacts" ? "Контакты" : "Звонки"}
+        title={headerTitle}
         scrollRef={listRef}
         largeTitle={false}
         leading={
-          mode === "contacts" ? undefined : (
+          mode === "contacts" && !contactLetters.length ? undefined : (
             <button
               type="button"
               className="tg-edit-toggle"
@@ -1093,11 +1137,7 @@ export function Sidebar({
                 })}
               </span>
             )}
-            {mode === "chats"
-              ? "Чаты"
-              : mode === "contacts"
-                ? "Контакты"
-                : "Звонки"}
+            {headerTitle}
           </span>
         }
         rightAction={
@@ -1281,9 +1321,7 @@ export function Sidebar({
         <SearchBox
           value={search}
           onChange={setSearch}
-          placeholder={
-            mode === "chats" ? "Поиск людей и каналов" : "Поиск"
-          }
+          placeholder="Поиск"
           shortcut
           inputRef={searchRef}
         />
@@ -1490,55 +1528,92 @@ export function Sidebar({
             {contactLetters.map((letter) => (
               <div key={letter} data-letter={letter}>
                 <div className="contact-letter">{letter}</div>
-                {contactGroups.get(letter)!.map((p) => swipeRow(p.id, "Профиль", () => onPerson(p), (
-                  <button
-                    className="person-row contact"
-                    onClick={() => onContact(p)}
-                  >
-                    <Avatar
-                      name={p.name}
-                      src={p.avatar}
-                      online={p.online}
-                      size={54}
-                    />
-                    <span className="row-copy">
-                      <strong>{p.name}</strong>
-                      <small className={p.online ? "online-text" : ""}>
-                        {p.online ? "в сети" : "был(а) недавно"}
-                      </small>
-                    </span>
-                  </button>
-                ), data.contactIds.includes(p.id) && onRemoveContact
-                  ? [
-                      {
-                        label: "Удалить",
-                        tone: "danger" as const,
-                        icon: <UserMinus size={18} />,
-                        onAction: () => onRemoveContact(p),
-                      },
-                    ]
-                  : undefined))}
+                {contactGroups.get(letter)!.map((p) =>
+                  editing ? (
+                    <div
+                      key={p.id}
+                      className="person-row contact editing"
+                      role="button"
+                      tabIndex={0}
+                      onClick={() => toggleSelected(p.id)}
+                      onKeyDown={(event) => {
+                        if (event.key === "Enter" || event.key === " ") {
+                          event.preventDefault();
+                          toggleSelected(p.id);
+                        }
+                      }}
+                    >
+                      <span
+                        className={`tg-check ${selected.has(p.id) ? "on" : ""}`}
+                        aria-hidden="true"
+                      >
+                        {selected.has(p.id) && <Check size={14} />}
+                      </span>
+                      <Avatar
+                        name={p.name}
+                        src={p.avatar}
+                        online={p.online}
+                        size={54}
+                      />
+                      <span className="row-copy">
+                        <strong>{p.name}</strong>
+                        <small className={p.online ? "online-text" : ""}>
+                          {p.online ? "в сети" : "был(а) недавно"}
+                        </small>
+                      </span>
+                    </div>
+                  ) : (
+                    swipeRow(
+                      p.id,
+                      "Профиль",
+                      () => onPerson(p),
+                      <button
+                        className="person-row contact"
+                        onClick={() => onContact(p)}
+                      >
+                        <Avatar
+                          name={p.name}
+                          src={p.avatar}
+                          online={p.online}
+                          size={54}
+                        />
+                        <span className="row-copy">
+                          <strong>{p.name}</strong>
+                          <small className={p.online ? "online-text" : ""}>
+                            {p.online ? "в сети" : "был(а) недавно"}
+                          </small>
+                        </span>
+                      </button>,
+                      data.contactIds.includes(p.id) && onRemoveContact
+                        ? [
+                            {
+                              label: "Удалить",
+                              tone: "danger" as const,
+                              icon: <UserMinus size={18} />,
+                              onAction: () => onRemoveContact(p),
+                            },
+                          ]
+                        : undefined,
+                    )
+                  ),
+                )}
               </div>
             ))}
             {!contactLetters.length && (
               <Empty
-                icon={UsersRound}
-                title="Нет контактов"
-                text="Добавьте человека по его @ID в «Новом чате». Найти по ID можно только того, кто открыл свой ID для поиска в настройках."
+                icon={q ? Search : UsersRound}
+                title={q ? "Контакты не найдены" : "Нет контактов"}
+                text={
+                  q
+                    ? "Проверьте запрос или очистите поиск."
+                    : "Добавьте человека по его @ID в «Новом чате». Найти по ID можно только того, кто открыл свой ID для поиска в настройках."
+                }
               />
             )}
           </div>
         ) : (
           <>
-            {data.calls
-              .filter((c) => callFilter === "all" || c.status === "missed")
-              .filter((c) =>
-                persons
-                  .get(c.caller === data.me.id ? c.callee : c.caller)
-                  ?.name.toLowerCase()
-                  .includes(q),
-              )
-              .map((c) => {
+            {visibleCalls.map((c) => {
                 const p = persons.get(
                   c.caller === data.me.id ? c.callee : c.caller,
                 );
@@ -1625,11 +1700,23 @@ export function Sidebar({
                   </button>,
                 );
               })}
-            {!data.calls.length && (
+            {!visibleCalls.length && (
               <Empty
-                icon={Phone}
-                title="Пока нет звонков"
-                text="Позвоните контакту — история появится здесь."
+                icon={q ? Search : Phone}
+                title={
+                  q
+                    ? "Ничего не найдено"
+                    : callFilter === "missed"
+                      ? "Нет пропущенных звонков"
+                      : "Пока нет звонков"
+                }
+                text={
+                  q
+                    ? "Проверьте запрос или очистите поиск."
+                    : callFilter === "missed"
+                      ? "Пропущенные вызовы появятся в этом списке."
+                      : "Позвоните контакту — история появится здесь."
+                }
               />
             )}
           </>
@@ -1706,6 +1793,24 @@ export function Sidebar({
               Очистить всё
             </button>
           )}
+          {mode === "contacts" && (
+            <button
+              type="button"
+              className="tg-edit-bar-btn danger"
+              disabled={!selected.size}
+              onClick={() => {
+                selected.forEach((id) => {
+                  const person = persons.get(id);
+                  if (person) onRemoveContact?.(person);
+                });
+                setEditing(false);
+                setSelected(new Set());
+              }}
+            >
+              Удалить
+            </button>
+          )}
+          {mode !== "contacts" && (
           <button
             type="button"
             className="tg-edit-bar-btn danger"
@@ -1737,6 +1842,7 @@ export function Sidebar({
           >
             Удалить
           </button>
+          )}
         </div>
       )}
       {peek && (
@@ -2015,9 +2121,7 @@ export function Sidebar({
           aria-label="Написать сообщение"
         >
           <div className="tg-compose-sheet-head">
-            <span className="tg-compose-head-btn" aria-hidden="true">
-              <Menu size={20} />
-            </span>
+            <span className="tg-compose-head-btn ghost" aria-hidden="true" />
             <strong>Написать сообщение</strong>
             <button
               type="button"

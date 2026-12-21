@@ -3820,6 +3820,12 @@ export default function Messenger({
                       <textarea
                         rows={1}
                         ref={inputRef}
+                        dir="auto"
+                        enterKeyHint={
+                          chat.kind === "channel" && chat.owner === data.me.id
+                            ? "enter"
+                            : "send"
+                        }
                         placeholder={
                           chat.kind === "secret"
                             ? "Секретное сообщение…"

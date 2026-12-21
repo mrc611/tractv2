@@ -4650,3 +4650,169 @@ html[data-tract-theme="light"] .tg-compose-rail button {
   font-size: 13px;
   line-height: 1.45;
 }
+
+/* ---------- Cross-screen UX polish: Telegram iOS conventions ---------- */
+/* Keyboard focus stays visible without changing the resting palette. */
+:where(button, a[href], [role="button"], [role="tab"], summary):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* Lists own their overscroll (no accidental browser pull-to-refresh). */
+.sidebar-scroll,
+.thread-scroll,
+.tg-settings-scroll,
+.tg-compose-list,
+.contacts-view {
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+
+/* Settings root: same pinned title bar as the other tab roots. */
+.tg-settings-root-bar {
+  opacity: 1;
+  pointer-events: none;
+}
+.tg-settings-root-bar > * {
+  pointer-events: auto;
+}
+.tg-settings-root-bar > .tg-circle.ghost {
+  pointer-events: none;
+}
+.tg-settings-root-bar.pinned {
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--ink) 72%, transparent),
+    color-mix(in srgb, var(--ink) 18%, transparent) 72%,
+    transparent
+  );
+}
+.tg-settings-page.expanded .tg-settings-root-bar {
+  opacity: 0;
+  pointer-events: none;
+}
+.tg-settings-root .tg-settings-scroll {
+  padding-top: calc(var(--sat) + 62px);
+}
+html[data-tract-theme="light"] .tg-settings-root-bar.pinned {
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, #f2f2f7 86%, transparent),
+    transparent
+  );
+}
+
+/* Contact profile top bar: keep the centered title on phones too. */
+@media (max-width: 760px) {
+  .tg-profile-screen .tg-topbar-title {
+    display: block;
+  }
+}
+
+/* New-message screen: full-screen sheet hides the floating tab bar. */
+html[data-tg-compose] .tg-tabs {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+.tg-tabs {
+  transition: opacity 0.16s ease, visibility 0.16s ease;
+}
+.tg-compose-head-btn.ghost {
+  visibility: hidden;
+}
+.tg-compose-actions button {
+  position: relative;
+  border-bottom: 0;
+}
+.tg-compose-actions button + button::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 62px;
+  right: 0;
+  height: 0.5px;
+  background: color-mix(in srgb, currentColor 13%, transparent);
+  pointer-events: none;
+}
+.tg-compose-actions button:active {
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+}
+
+/* Empty states in list panels sit comfortably in the middle of the screen. */
+.sidebar-scroll > .empty-state {
+  min-height: 44vh;
+}
+
+/* Telegram date chip on phones (subtle glass pill instead of bare text). */
+@media (max-width: 760px) {
+  .tg-thread-content .date-divider button {
+    background: color-mix(in srgb, var(--surface) 62%, transparent);
+    border: 0.5px solid color-mix(in srgb, var(--border) 58%, transparent);
+    color: var(--muted);
+    font-size: 12px;
+    font-weight: 600;
+    padding: 4px 11px;
+    border-radius: 999px;
+    backdrop-filter: blur(12px) saturate(140%);
+    -webkit-backdrop-filter: blur(12px) saturate(140%);
+  }
+}
+
+/* Unread rows read stronger, as in Telegram's chat list. */
+.sidebar .chat-row:has(.unread-badge) .chat-row-head strong {
+  font-weight: 700;
+}
+.sidebar .chat-row:has(.unread-badge) .preview-text {
+  color: var(--text);
+}
+
+/* Comfortable touch targets on coarse pointers without resizing visuals. */
+@media (pointer: coarse) {
+  .tg-circle:not(.ghost),
+  .tg-circle-btn,
+  .icon-button,
+  .tg-compose-head-btn:not(.ghost) {
+    position: relative;
+  }
+  .tg-circle:not(.ghost)::after,
+  .tg-circle-btn::after,
+  .icon-button::after,
+  .tg-compose-head-btn:not(.ghost)::after {
+    content: "";
+    position: absolute;
+    inset: -4px;
+    border-radius: inherit;
+  }
+}
+
+/* Respect the system reduced-motion preference for the custom chrome. */
+@media (prefers-reduced-motion: reduce) {
+  .tg-compose-sheet,
+  .tg-photo-viewer,
+  .tg-photo-image,
+  .tg-photo-video,
+  .photo-content,
+  .tg-story-tray,
+  .tg-confirm,
+  .tg-confirm-backdrop,
+  .tg-alert,
+  .tg-alert-card {
+    animation: none !important;
+  }
+  .tg-tabs,
+  .tg-photo-stage {
+    transition: none !important;
+  }
+  .sidebar-scroll,
+  .thread-scroll,
+  .tg-settings-scroll,
+  .tg-compose-list {
+    scroll-behavior: auto !important;
+  }
+}
+
+/* Auth brand follows the active text token in both system themes. */
+.auth-screen .auth-form-brand {
+  color: var(--text);
+}

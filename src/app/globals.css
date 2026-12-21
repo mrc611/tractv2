@@ -6365,7 +6365,7 @@ textarea:-webkit-autofill {
   border-radius: 15px;
 }
 .auth-form-brand {
-  color: #f1f8f7;
+  color: var(--text);
 }
 
 .call-row small {

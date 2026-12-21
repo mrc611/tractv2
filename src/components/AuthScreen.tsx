@@ -300,6 +300,10 @@ export function AuthScreen({
             <input
               name="login"
               autoComplete="username"
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
+              placeholder="Например, @username"
               required
               minLength={3}
               maxLength={32}
