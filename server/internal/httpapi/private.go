@@ -65,7 +65,7 @@ func (b *mailbox) send(p packet, now time.Time) bool {
 	if len(b.items) >= 4096 || b.size+len(p.Cipher) > 64<<20 || used+len(p.Cipher) > 16<<20 {
 		return false
 	}
-	p.until = now.Add(5 * time.Minute)
+	p.until = now.Add(7 * 24 * time.Hour)
 	b.size += len(p.Cipher)
 	b.items = append(b.items, p)
 	return true
@@ -105,7 +105,7 @@ func (b *mailbox) ack(a address, id, from, device string, now time.Time) {
 					b.items[j] = packet{}
 				}
 			}
-			b.items[i] = packet{ID: id, Chat: p.Chat, From: a.user, Device: a.device, target: address{from, device}, until: now.Add(5 * time.Minute)}
+			b.items[i] = packet{ID: id, Chat: p.Chat, From: a.user, Device: a.device, target: address{from, device}, until: now.Add(7 * 24 * time.Hour)}
 		}
 		break
 	}

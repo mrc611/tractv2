@@ -450,7 +450,8 @@ export default function Messenger({
     deliveredIds = useRef(new Set<string>()),
     dismissedCalls = useRef(new Set<string>()),
     pendingCall = useRef(""),
-    activeIdRef = useRef(activeId);
+    activeIdRef = useRef(activeId),
+    privateNoticeAt = useRef(0);
   useEffect(() => {
     activeIdRef.current = activeId;
   }, [activeId]);
@@ -714,11 +715,23 @@ export default function Messenger({
         if (localStorage.getItem("tract-offline")) localStorage.removeItem("tract-offline");
         setData(d => mergeSecret(d));
         if (navigator.onLine) {
-          await pumpPrivate(dataRef.current);
+          // Device keys can be registered after this tab's last snapshot.
+          // Refresh the device directory before choosing encrypted relay targets.
+          const response = await fetch(withBase("/api/tract"), { cache: "no-store" });
+          if (!response.ok) throw new Error("Не удалось обновить список устройств");
+          const freshSnapshot: Snapshot = await response.json();
+          if (freshSnapshot.me.id !== uid) throw new Error("Сменился аккаунт. Обновите страницу");
+          await pumpPrivate(freshSnapshot);
         }
         if (alive) setData(d => mergeSecret(d));
       } catch (e) {
-        if (alive && !(e instanceof TypeError)) notify((e as Error).message);
+        if (alive && !(e instanceof TypeError)) {
+          const now = Date.now();
+          if (now - privateNoticeAt.current > 30000) {
+            privateNoticeAt.current = now;
+            notify((e as Error).message);
+          }
+        }
       }
     };
     void tick();

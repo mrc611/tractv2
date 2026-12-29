@@ -29,7 +29,7 @@ func TestPrivateDelivery(t *testing.T) {
 		t.Fatal("receipt retained")
 	}
 	b.send(p, now)
-	if len(b.fetch(bob, now.Add(5*time.Minute))) != 0 || b.size != 0 {
+	if len(b.fetch(bob, now.Add(7*24*time.Hour))) != 0 || b.size != 0 {
 		t.Fatal("expired payload retained")
 	}
 }
