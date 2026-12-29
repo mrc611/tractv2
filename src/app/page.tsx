@@ -34,7 +34,7 @@ export default async function Page({
   return (
     <>
       <UpdateBanner build={build} version={version} />
-      <WhatsNew />
+      <WhatsNew uid={snap.me.id} />
       <InstallPrompt loggedIn />
       <Messenger
         initial={snap}

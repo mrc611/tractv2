@@ -137,7 +137,7 @@ func (s *Server) actionIceConfig(ctx context.Context, w http.ResponseWriter, u s
 		credential := s.Cfg.TurnCredential
 		if s.Cfg.TurnAuthSecret != "" {
 			expiry := time.Now().Unix() + 3600
-			username = fmt.Sprintf("%d:%s", expiry, u.ID)
+			username = fmt.Sprintf("%d:%s", expiry, newUUID())
 			mac := hmac.New(sha1.New, []byte(s.Cfg.TurnAuthSecret))
 			mac.Write([]byte(username))
 			credential = base64.StdEncoding.EncodeToString(mac.Sum(nil))

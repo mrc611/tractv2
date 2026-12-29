@@ -58,8 +58,8 @@ func (s *Server) accessMessage(ctx context.Context, userID string, body map[stri
 	if err != nil {
 		return store.MessageRow{}, store.Chat{}, store.Member{}, err
 	}
-	if !ok {
-		return store.MessageRow{}, store.Chat{}, store.Member{}, apierr.Api("Чат недоступен", 403)
+	if !ok || chat.Kind != "channel" {
+		return store.MessageRow{}, store.Chat{}, store.Member{}, apierr.Api("История доступна только на устройстве", 403)
 	}
 	return m, chat, member, nil
 }
@@ -173,8 +173,8 @@ func (s *Server) actionSend(ctx context.Context, w http.ResponseWriter, body map
 	if err != nil {
 		return err
 	}
-	if chat.Kind == "secret" {
-		return apierr.Fail("Секретные сообщения передаются напрямую между устройствами", 400)
+	if chat.Kind != "channel" {
+		return apierr.Fail("Обновите Tract для защищённой отправки", 400)
 	}
 	if chat.Kind == "channel" && chat.Owner != u.ID {
 		return apierr.Fail("Только создатель канала может публиковать сообщения", 403)
@@ -469,7 +469,7 @@ func (s *Server) actionDeleteMessages(ctx context.Context, w http.ResponseWriter
 	if err != nil {
 		return err
 	}
-	if chat.Kind == "secret" {
+	if chat.Kind != "channel" {
 		return apierr.Fail("Секретные сообщения удаляются только на устройстве", 400)
 	}
 	scope := "everyone"
@@ -587,7 +587,7 @@ func (s *Server) actionForwardMessage(ctx context.Context, w http.ResponseWriter
 	if err != nil {
 		return err
 	}
-	if m.Encrypted || dest.Kind == "secret" {
+	if m.Encrypted || dest.Kind != "channel" {
 		return apierr.Fail("Секретные сообщения нельзя пересылать", 400)
 	}
 	var media *string
@@ -655,45 +655,6 @@ func (s *Server) actionForwardMessage(ctx context.Context, w http.ResponseWriter
 	}
 	s.scheduleChatPush(ctx, dest, u)
 	s.writeTractJSON(w, http.StatusOK, map[string]string{"id": id})
-	return nil
-}
-
-func (s *Server) actionSaveMessage(ctx context.Context, w http.ResponseWriter, body map[string]any, u store.User) error {
-	if err := s.rateLimit(ctx, "save:"+u.ID, 300); err != nil {
-		return err
-	}
-	m, _, _, err := s.accessMessage(ctx, u.ID, body)
-	if err != nil {
-		return err
-	}
-	if m.Encrypted {
-		return apierr.Fail("Секретные сообщения нельзя пересылать", 400)
-	}
-	savedID, found, err := s.Store.SavedChatID(ctx, u.ID)
-	if err != nil {
-		return err
-	}
-	if !found {
-		return apierr.Fail("Избранное не найдено", 404)
-	}
-	var media *string
-	if m.Type == "sticker" {
-		path, err := stickerMedia(m.Media)
-		if err != nil {
-			return err
-		}
-		media = &path
-	} else if media, err = copiedMedia(m.Media, body["media"]); err != nil {
-		return err
-	}
-	if _, err := s.Store.InsertMessage(ctx, store.SendParams{
-		ID: newUUID(), ChatID: savedID, SenderID: u.ID, Text: m.Text,
-		Type: m.Type, Media: media, FileName: m.FileName, Duration: m.Duration,
-		RichJSON: m.RichJSON, Edited: m.Edited, ForwardedFrom: m.ForwardedFrom,
-	}); err != nil {
-		return err
-	}
-	s.writeTractOK(w)
 	return nil
 }
 

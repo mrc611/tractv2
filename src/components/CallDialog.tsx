@@ -346,10 +346,13 @@ export function CallDialog({
       // One output mechanism only: the remote stream goes through Web Audio
       // and setSinkId picks the loudspeaker or the earpiece. The microphone
       // stays on the browser default, so no two routers can fight each other.
+      // Overlap TURN credential retrieval with the permission prompt.
+      // Keep the audio path intact if camera permissions take time.
+      const ice = api("ice-config").then(config => ({config}), error => ({error}));
       const stream = await navigator.mediaDevices.getUserMedia({
-        audio: { echoCancellation: true, noiseSuppression: true },
+        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
         video: target.video
-          ? { facingMode: "user", width: 640, height: 480 }
+          ? { facingMode: "user", width: {ideal:1280}, height: {ideal:720}, frameRate: {ideal:24, max:30} }
           : false,
       });
       if (!alive.current) {
@@ -358,7 +361,10 @@ export function CallDialog({
       }
       local.current = stream;
       if (localRef.current) localRef.current.srcObject = stream;
-      const config = await api("ice-config");
+      const result = await ice;
+      if (!alive.current || ended.current) { stream.getTracks().forEach(t => t.stop()); return; }
+      if ("error" in result) throw result.error;
+      const {config} = result;
       const conn = new RTCPeerConnection({
         iceServers: config.iceServers,
         iceCandidatePoolSize: 2,
@@ -509,7 +515,7 @@ export function CallDialog({
       } finally {
         pollBusy.current = false;
       }
-    }, 700);
+    }, phase === "active" ? 700 : 300);
     return () => clearInterval(timer);
   }, [phase, finish, meId, stop]);
   // Route the remote stream through Web Audio into a single <audio> element.

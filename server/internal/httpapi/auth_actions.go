@@ -91,12 +91,16 @@ func (s *Server) dispatchAuthed(ctx context.Context, w http.ResponseWriter, r *h
 		return s.actionLookup(ctx, w, body, u)
 	case "search":
 		return s.actionSearch(ctx, w, body, u)
+	case "notice-current", "notice-list", "notice-save":
+		return s.notices(ctx, w, body, action, u)
+	case "private-send", "private-fetch", "private-ack":
+		return s.privateTransport(ctx, w, body, action, u)
 	case "secret-send":
 		return s.actionSecretSend(ctx, w, body, u)
 	case "secret-fetch":
 		return s.actionSecretFetch(ctx, w, body, u)
 	case "secret-ack":
-		return s.actionSecretAck(ctx, w, u)
+		return s.actionSecretAck(ctx, w, body, u)
 	case "call-start":
 		return s.actionCallStart(ctx, w, body, u)
 	case "ice-config":
@@ -138,7 +142,7 @@ func (s *Server) dispatchAuthed(ctx context.Context, w http.ResponseWriter, r *h
 	case "forward-message":
 		return s.actionForwardMessage(ctx, w, body, u)
 	case "save-message":
-		return s.actionSaveMessage(ctx, w, body, u)
+		return apierr.Fail("Избранное хранится на устройстве. Обновите Tract", 400)
 	}
 	return apierr.Api("Действие не найдено", 404)
 }

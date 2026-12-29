@@ -1,4 +1,5 @@
 "use client";
+import { cleanMedia } from "@/lib/clean-upload";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   ArrowUp,
@@ -134,6 +135,7 @@ export function StoryCamera({
   const cameraSupported = typeof navigator !== "undefined" && !!navigator.mediaDevices?.getUserMedia;
   const needsAudio = mode === "video";
   const cameraMode = stage === "camera";
+  const [cameraEnabled, enableCamera] = useState(() => typeof window !== "undefined" && !window.matchMedia("(pointer: fine)").matches);
   // Mirror only a camera that really is the front one, so the preview and
   // the saved photo agree with what the sensor sees.
   const mirror = (actualFacing ?? facing) === "user";
@@ -167,7 +169,7 @@ export function StoryCamera({
 
   useEffect(() => {
     const video = videoRef.current;
-    if (!cameraMode || !video || !cameraSupported) return;
+    if (!cameraMode || !cameraEnabled || !video || !cameraSupported) return;
     let cancelled = false;
     // Ask for the camera exactly as Apple delivers it: no forced portrait
     // resolution. Requesting 1080x1920 used to select a digitally cropped
@@ -212,7 +214,7 @@ export function StoryCamera({
       streamRef.current = null;
       video.srcObject = null;
     };
-  }, [cameraMode, cameraSupported, facing, needsAudio, camAttempt]);
+  }, [cameraMode, cameraEnabled, cameraSupported, facing, needsAudio, camAttempt]);
 
   // Capture exactly what the fullscreen preview shows: the stream is
   // centre-cropped to the frame aspect (CSS object-fit: cover does the same
@@ -478,7 +480,7 @@ export function StoryCamera({
           periodHours: period,
         });
       } else {
-        const blob = captured.blob;
+        const blob = await cleanMedia(captured.blob);
         const form = new FormData();
         const ext = blob.type.includes("mp4")
           ? "mp4"
@@ -489,6 +491,7 @@ export function StoryCamera({
               : "jpg";
         form.append("file", blob, `story.${ext}`);
         form.append("kind", captured.kind);
+        form.append("duration", String(captured.duration));
         form.append("text", caption.trim().slice(0, 200));
         form.append("periodHours", String(period));
         await uploadStory(form, setUploadPct);
@@ -536,6 +539,12 @@ export function StoryCamera({
     <dialog
       ref={dialogRef}
       className="tg-cam"
+      onDragOver={(e) => e.preventDefault()}
+      onDrop={(e) => {
+        e.preventDefault();
+        const file = e.dataTransfer.files[0];
+        if (file && cameraMode && !busy) void pickFromGallery(file);
+      }}
       aria-label={cameraMode ? "Камера сторис" : "Предпросмотр сторис"}
       onCancel={(event) => {
         event.preventDefault();
@@ -572,6 +581,15 @@ export function StoryCamera({
             />
             {(!camReady || openingFile) && (
               <div className="tg-cam-status" role="status">
+                {!cameraEnabled && !openingFile ? (
+                  <>
+                    <Images size={32} />
+                    <strong>Фото или видео с компьютера</strong>
+                    <p>Перетащите файл сюда. Видео до 60 секунд и 25 МБ.</p>
+                    <button type="button" className="tg-cam-retry" onClick={() => fileRef.current?.click()}>Выбрать файл</button>
+                    {cameraSupported && <button type="button" className="tg-cam-retry" onClick={() => enableCamera(true)}>Включить камеру</button>}
+                  </>
+                ) : <>
                 {cameraMessage ? <CameraOff size={27} aria-hidden="true" /> : <Camera size={27} aria-hidden="true" />}
                 <strong>{openingFile ? "Открываем файл…" : cameraMessage ? "Камера недоступна" : "Включаем камеру…"}</strong>
                 {!openingFile && cameraMessage && <p>{cameraMessage}</p>}
@@ -580,6 +598,8 @@ export function StoryCamera({
                     Повторить
                   </button>
                 )}
+                {!openingFile && <button type="button" className="tg-cam-retry" onClick={() => fileRef.current?.click()}>Выбрать файл</button>}
+                </>}
               </div>
             )}
             <div className="tg-cam-topbar camera">

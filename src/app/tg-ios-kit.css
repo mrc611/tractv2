@@ -4816,3 +4816,29 @@ html[data-tg-compose] .tg-tabs {
 .auth-screen .auth-form-brand {
   color: var(--text);
 }
+
+.dialog-heading { justify-content: flex-start; gap: 12px; }
+.dialog-heading > div { min-width: 0; flex: 1; }
+:is(.dialog-heading, .tg-settings-root-bar, .conversation-header) > button:is(.tg-circle, .saved-back, .mobile-back),
+.dialog-heading > button { min-width: 44px; min-height: 44px; color: var(--accent); }
+:is(.tg-circle, .tg-circle-btn, .mobile-back, .saved-back, .dialog-heading > button):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  :is(.tg-circle, .tg-circle-btn, .mobile-back, .saved-back, .dialog-heading > button) {
+    transition: scale 160ms ease-out, opacity 160ms ease-out;
+  }
+  :is(.tg-circle, .tg-circle-btn, .mobile-back, .saved-back, .dialog-heading > button):active {
+    scale: .94;
+    opacity: .78;
+  }
+}
+@media (min-width: 761px) {
+  .tg-header.conversation-header .chat-identity { min-width: 0; flex: 1; }
+  .tg-header.conversation-header .conversation-tools { flex-shrink: 0; }
+  .tg-circle-btn[aria-label="Избранное"], .tg-circle-btn[aria-label="Выложить сторис"] {
+    width: 40px; height: 40px; display: inline-grid; place-items: center;
+    border-radius: 50%; background: color-mix(in srgb, currentColor 8%, transparent);
+  }
+}

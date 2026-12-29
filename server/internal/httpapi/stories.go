@@ -143,7 +143,7 @@ func (s *Server) handleStory(w http.ResponseWriter, r *http.Request) {
 		plainText(w, http.StatusInternalServerError, "Сторис недоступна")
 		return
 	}
-	if !found || st.Kind != "photo" || st.File == nil || st.Mime == nil ||
+	if !found || (st.Kind != "photo" && st.Kind != "video") || st.File == nil || st.Mime == nil ||
 		!st.ExpiresAt().After(time.Now()) {
 		w.WriteHeader(http.StatusNotFound)
 		return
@@ -193,12 +193,74 @@ func (s *Server) handleStory(w http.ResponseWriter, r *http.Request) {
 	}
 	h := w.Header()
 	h.Set("Content-Type", *st.Mime)
-	h.Set("Content-Length", strconv.FormatInt(info.Size(), 10))
-	// Stories expire and the author can delete them, so a short private
-	// cache only (same as the TS route).
-	h.Set("Cache-Control", "private, max-age=300")
+	h.Set("Cache-Control", "private, no-store")
 	h.Set("ETag", etag)
 	h.Set("X-Content-Type-Options", "nosniff")
-	w.WriteHeader(http.StatusOK)
-	_, _ = io.Copy(w, file)
+	http.ServeContent(w, r, st.ID, info.ModTime(), file)
+}
+
+func (s *Server) uploadVideoStory(w http.ResponseWriter, r *http.Request) {
+	fail := func(code int, msg string) { writeJSON(w, code, map[string]string{"error": msg}) }
+	if !sameOrigin(r) {
+		fail(403, "Недопустимый источник")
+		return
+	}
+	u, ok := s.uploadUser(w, r)
+	if !ok {
+		return
+	}
+	if s.StoryFiles == nil {
+		fail(503, "Сторис недоступны")
+		return
+	}
+	if err := s.rateLimit(r.Context(), "story-create:"+u.ID, 60); err != nil {
+		fail(429, "Повторите позже")
+		return
+	}
+	const limit = 25 << 20
+	r.Body = http.MaxBytesReader(w, r.Body, limit+(64<<10))
+	if err := r.ParseMultipartForm(limit + (64 << 10)); err != nil {
+		fail(400, "Проверьте файл и размер видео")
+		return
+	}
+	defer r.MultipartForm.RemoveAll()
+	f, head, err := r.FormFile("file")
+	if err != nil {
+		fail(400, "Нет видео")
+		return
+	}
+	defer f.Close()
+	if head.Size > limit {
+		fail(413, "Видео больше 25 МБ")
+		return
+	}
+	data, err := io.ReadAll(io.LimitReader(f, limit+1))
+	mime := http.DetectContentType(data)
+	if err != nil || len(data) > limit || (mime != "video/mp4" && mime != "video/webm") {
+		fail(400, "Выберите MP4 или WebM")
+		return
+	}
+	period, _ := strconv.Atoi(r.PostFormValue("periodHours"))
+	if period != 6 && period != 12 && period != 24 {
+		period = 24
+	}
+	caption := []rune(strings.TrimSpace(r.PostFormValue("text")))
+	if len(caption) > maxStoryText {
+		caption = caption[:maxStoryText]
+	}
+	id := newUUID()
+	st := store.Story{ID: id, UserID: u.ID, Kind: "video", PeriodHours: period, Text: string(caption), Mime: &mime, File: &id, Bytes: int64(len(data))}
+	if err := s.StoryFiles.Save(id, data); err != nil {
+		fail(500, "Ошибка записи видео")
+		return
+	}
+	if err := s.Store.InsertStory(r.Context(), st); err != nil {
+		_ = s.StoryFiles.Delete(id)
+		fail(500, "Ошибка публикации")
+		return
+	}
+	if s.Hub != nil {
+		s.Hub.Publish(u.Workspace)
+	}
+	s.writeTractJSON(w, 200, map[string]string{"id": id})
 }

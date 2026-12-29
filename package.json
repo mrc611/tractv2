@@ -28,6 +28,7 @@
     "gsap": "^3.15.1",
     "lottie-web": "^5.13.0",
     "lucide-react": "^1.88.0",
+    "mediabunny": "1.66.8",
     "next": "16.4.6",
     "pako": "^3.0.3",
     "pg": "8.20.0",
@@ -46,6 +47,7 @@
     "drizzle-kit": "^0.31.11",
     "eslint": "9.39.4",
     "eslint-config-next": "16.4.6",
+    "fake-indexeddb": "6.2.4",
     "postcss": "8.5.23",
     "tailwindcss": "4.1.17",
     "typescript": "5.9.3"

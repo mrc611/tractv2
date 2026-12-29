@@ -1,8 +1,9 @@
+import { readVault, writeVault } from "./device-vault";
 import type { Chat, Message, Person, Snapshot } from "./types";
 
 // Secret chats and messages are device-only. Nothing here is ever written to
 // the server: the relay only carries encrypted envelopes between the two
-// participating devices and deletes them after acknowledgement. The same
+// participating devices and removes them after the receiving vault commits. The same
 // device-local store also holds unsent direct-chat drafts (Messenger-style:
 // opening a chat with a new person creates nothing on the server until the
 // first message is sent) and the last known public profile of such a peer,
@@ -14,53 +15,58 @@ export type SecretStore = {
   people: Person[];
 };
 
-const key = (userId: string) => "tract-secret-store:" + userId;
-// A long secret chat easily exhausts the localStorage quota, after which every
-// write would fail silently and new messages would vanish on reload.
-const MAX_MESSAGES = 2000;
+const stores = new Map<string, SecretStore>();
+const loading = new Map<string, Promise<void>>();
+const revisions = new Map<string, number>();
+const writes = new Map<string, Promise<void>>();
 
-export function readSecretStore(userId: string): SecretStore {
-  if (typeof window === "undefined")
-    return { chats: [], messages: [], people: [] };
-  try {
-    const raw = localStorage.getItem(key(userId));
-    if (!raw) return { chats: [], messages: [], people: [] };
-    const parsed = JSON.parse(raw) as Partial<SecretStore>;
-    return {
-      chats: Array.isArray(parsed.chats) ? parsed.chats : [],
-      messages: Array.isArray(parsed.messages) ? parsed.messages : [],
-      people: Array.isArray(parsed.people) ? parsed.people : [],
-    };
-  } catch {
-    return { chats: [], messages: [], people: [] };
-  }
+export function loadSecretStore(uid: string) {
+  if (!loading.has(uid))
+    loading.set(
+      uid,
+      (async () => {
+        const row = await readVault<SecretStore>(uid, "secret");
+        const oldKey = "tract-secret-store:" + uid;
+        const legacy = localStorage.getItem(oldKey);
+        let value = row.value;
+        if (!value && legacy) {
+          value = JSON.parse(legacy) as SecretStore;
+          await writeVault(uid, "secret", value, 0);
+          row.revision++;
+          if (localStorage.getItem(oldKey) === legacy)
+            localStorage.removeItem(oldKey);
+        }
+        stores.set(uid, value ?? { chats: [], messages: [], people: [] });
+        revisions.set(uid, row.revision);
+      })().catch((e) => {
+        loading.delete(uid);
+        throw e;
+      }),
+    );
+  return loading.get(uid)!;
 }
-
-export function writeSecretStore(userId: string, store: SecretStore) {
-  if (typeof window === "undefined") return;
-  let keep = Math.min(store.messages.length, MAX_MESSAGES);
-  for (;;) {
-    const messages =
-      keep >= store.messages.length
-        ? store.messages
-        : store.messages.slice(store.messages.length - keep);
-    try {
-      localStorage.setItem(
-        key(userId),
-        JSON.stringify({
-          chats: store.chats,
-          messages,
-          people: store.people,
-        }),
-      );
-      if (messages !== store.messages) store.messages = messages;
-      return;
-    } catch {
-      // Storage full: keep the newest messages and shrink the history further.
-      if (!keep) return;
-      keep = Math.floor(keep / 4);
-    }
-  }
+export function readSecretStore(uid: string): SecretStore {
+  return structuredClone(
+    stores.get(uid) ?? { chats: [], messages: [], people: [] },
+  );
+}
+export function writeSecretStore(uid: string, store: SecretStore) {
+  if (!stores.has(uid)) throw new Error("Защищённое хранилище ещё не готово");
+  const data = structuredClone(store);
+  stores.set(uid, data);
+  const next = (writes.get(uid) ?? Promise.resolve())
+    .catch(() => {})
+    .then(async () => {
+      const rev = revisions.get(uid)!;
+      await writeVault(uid, "secret", data, rev);
+      revisions.set(uid, rev + 1);
+    });
+  writes.set(uid, next);
+  void next.catch(() => window.dispatchEvent(new Event("tract:storage-error")));
+  return next;
+}
+export function flushSecrets(uid: string) {
+  return writes.get(uid) ?? Promise.resolve();
 }
 
 export function mergeSecretStore(snapshot: Snapshot, userId: string): Snapshot {
@@ -84,8 +90,7 @@ export function mergeSecretStore(snapshot: Snapshot, userId: string): Snapshot {
     if (!seen.has(message.id) && localSecretIds.has(message.chatId))
       messages.push(message);
   messages.sort(
-    (a, b) =>
-      new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime(),
+    (a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime(),
   );
   // Device-known peers of drafts/secret chats survive server syncs even
   // before they are contacts. Directory surfaces filter by contactIds, so
@@ -100,8 +105,7 @@ export function mergeSecretStore(snapshot: Snapshot, userId: string): Snapshot {
 
 export function addLocalChat(userId: string, chat: Chat) {
   const store = readSecretStore(userId);
-  if (!store.chats.some((item) => item.id === chat.id))
-    store.chats.push(chat);
+  if (!store.chats.some((item) => item.id === chat.id)) store.chats.push(chat);
   writeSecretStore(userId, store);
   return store;
 }
@@ -145,9 +149,7 @@ export function updateLocalMessage(
 
 export function removeLocalMessage(userId: string, messageId: string) {
   const store = readSecretStore(userId);
-  store.messages = store.messages.filter(
-    (message) => message.id !== messageId,
-  );
+  store.messages = store.messages.filter((message) => message.id !== messageId);
   writeSecretStore(userId, store);
   return store;
 }

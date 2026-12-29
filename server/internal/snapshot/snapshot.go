@@ -190,24 +190,28 @@ func (s *Service) Snapshot(ctx context.Context, u store.User) (*SnapshotOut, err
 		return nil, err
 	}
 	ids := make([]string, 0, len(mine))
+	var channels []string
 	chatByID := map[string]store.Chat{}
 	for _, mc := range mine {
 		ids = append(ids, mc.Chat.ID)
 		chatByID[mc.Chat.ID] = mc.Chat
+		if mc.Chat.Kind == "channel" {
+			channels = append(channels, mc.Chat.ID)
+		}
 	}
 	if len(ids) > 0 {
-		if err := s.Store.DeleteExpiredMessages(ctx, ids); err != nil {
+		if err := s.Store.DeleteExpiredMessages(ctx, channels); err != nil {
 			return nil, err
 		}
 	}
-	s.runSweeps(ctx, ids, now)
+	s.runSweeps(ctx, channels, now)
 
 	allMembers, err := s.Store.AllMembers(ctx, ids)
 	if err != nil {
 		return nil, err
 	}
 	mediaBase := s.BasePath + "/api/media/"
-	allMessagesDesc, err := s.Store.MessagesForViewer(ctx, ids, u.ID, mediaBase)
+	allMessagesDesc, err := s.Store.MessagesForViewer(ctx, channels, u.ID, mediaBase)
 	if err != nil {
 		return nil, err
 	}
@@ -229,7 +233,7 @@ func (s *Service) Snapshot(ctx context.Context, u store.User) (*SnapshotOut, err
 			return nil, err
 		}
 	}
-	hasMessagesSet, err := s.Store.ChatsWithMessages(ctx, ids)
+	hasMessagesSet, err := s.Store.ChatsWithMessages(ctx, channels)
 	if err != nil {
 		return nil, err
 	}
@@ -251,7 +255,7 @@ func (s *Service) Snapshot(ctx context.Context, u store.User) (*SnapshotOut, err
 	}
 	groupPeerIds := orderedSet{}
 	for _, mc := range mine {
-		if mc.Chat.Kind == "group" {
+		if mc.Chat.Kind == "group" || mc.Chat.Kind == "direct" {
 			for _, pid := range memberIDsByChat[mc.Chat.ID] {
 				if pid != u.ID {
 					groupPeerIds.add(pid)
@@ -414,6 +418,11 @@ func (s *Service) Snapshot(ctx context.Context, u store.User) (*SnapshotOut, err
 			HasMessages: hasMessagesSet[c.ID],
 			MemberIDs:   nonNilStrings(memberIds),
 			CreatedAt:   ISO(c.CreatedAt),
+		}
+		if !isChannel {
+			out.PinText = ""
+			out.PinID = nil
+			out.Unread = 0
 		}
 		if isChannel {
 			n := len(fullMemberIds)

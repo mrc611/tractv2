@@ -11,8 +11,8 @@ android {
         applicationId = "su.tract611.app"
         minSdk = 26
         targetSdk = 33
-        versionCode = 2
-        versionName = "1.0.1"
+        versionCode = 3
+        versionName = "1.0.2"
 
         buildConfigField("String", "BASE_URL", "\"https://tract.611.su\"")
         // Адрес манифеста обновлений. Можно отдавать статикой из public/ или из API.
@@ -36,11 +36,7 @@ android {
         release {
             isMinifyEnabled = false
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            // Без своего ключа подписываем отладочным, чтобы APK ставился и обновлялся.
-            signingConfig = if (System.getenv("TRACT_KEYSTORE") != null)
-                signingConfigs.getByName("release")
-            else
-                signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName("release")
         }
         debug {
             applicationIdSuffix = ""

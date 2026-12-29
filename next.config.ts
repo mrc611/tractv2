@@ -59,6 +59,7 @@ const PROXIED = [
   "/api/version",
   "/api/media/:path*",
   "/api/files/:path*",
+  "/api/story/:path*",
   "/api/avatar/:path*",
   "/api/bot/:path*",
 ];

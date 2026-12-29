@@ -744,6 +744,10 @@ export function MobileSettings({
         inert={screen !== null || full}
       >
         <div className="tg-topbar tg-settings-root-bar" ref={bar}>
+          <button type="button" className="tg-circle" aria-label="Назад" onClick={onClose}>
+            <ChevronLeft size={22} />
+          </button>
+          <span className="tg-topbar-title">Настройки</span>
           <button
             type="button"
             className="tg-circle"
@@ -752,8 +756,7 @@ export function MobileSettings({
           >
             <Pencil size={18} />
           </button>
-          <span className="tg-topbar-title">Настройки</span>
-          <span className="tg-circle ghost" aria-hidden="true" />
+
         </div>
         <div className="tg-settings-scroll" ref={scroll}>
           <TGExpandableProfileHeader

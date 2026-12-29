@@ -162,8 +162,8 @@ func (s *Server) handleFileInit(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "Чат недоступен"})
 		return
 	}
-	if chat.Kind == "secret" {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Вложения в секретных чатах недоступны"})
+	if chat.Kind != "channel" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Личные вложения передаются только в зашифрованном виде"})
 		return
 	}
 	if chat.Kind == "channel" && chat.Owner != u.ID {
@@ -229,6 +229,11 @@ func (s *Server) pendingUpload(w http.ResponseWriter, r *http.Request, userID st
 	}
 	if meta.OwnerID != userID {
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "Нет доступа к загрузке"})
+		return "", filestore.Meta{}, false
+	}
+	chat, _, member, err := s.Store.ChatAccess(r.Context(), userID, meta.ChatID)
+	if err != nil || !member || chat.Kind != "channel" || chat.Owner != userID {
+		writeJSON(w, 403, map[string]string{"error": "Загрузка недоступна"})
 		return "", filestore.Meta{}, false
 	}
 	return id, meta, true

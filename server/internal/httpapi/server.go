@@ -41,6 +41,7 @@ type Server struct {
 	Push *push.Service
 	// Relay holds secret-chat envelopes in RAM only.
 	Relay *secretrelay.Relay
+	mail  mailbox
 	// StoryFiles keeps story photos on the data disk; nil disables story
 	// photos (the actions answer 500 and the route answers 404).
 	StoryFiles *storyfiles.Store
@@ -76,6 +77,7 @@ func (s *Server) Handler() http.Handler {
 		mux.HandleFunc("GET /api/media/{id}", s.handleMedia)
 		mux.HandleFunc("GET /api/avatar/{id}", s.handleAvatar)
 		mux.HandleFunc("GET /api/story/{id}", s.handleStory)
+ mux.HandleFunc("POST /api/story/upload", s.uploadVideoStory)
 		mux.HandleFunc("POST /api/files/init", s.handleFileInit)
 		mux.HandleFunc("PUT /api/files/{id}", s.handleFileChunk)
 		mux.HandleFunc("POST /api/files/{id}/complete", s.handleFileComplete)

@@ -1,0 +1,7 @@
+{
+  "versionCode": 3,
+  "versionName": "1.0.2",
+  "url": "https://tract.611.su/android/tract-3.apk",
+  "sha256": "94d4f43eb157f962a30d189913a0eb9a9b516441e43aa68e5de2d9b66486b634",
+  "notes": "Новая иконка Tract, исправления установки обновлений и проверки разрешений камеры и микрофона."
+}

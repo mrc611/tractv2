@@ -418,7 +418,7 @@ export function Sidebar({
   };
   // Auto-advance through an author's stories, then close.
   useEffect(() => {
-    if (!currentStory) return;
+    if (!currentStory || currentStory.kind === "video") return;
     const timer = window.setTimeout(
       () => stepStory(1),
       storyDurationMs(currentStory),
@@ -920,7 +920,7 @@ export function Sidebar({
             <span className="preview-text">
               {c.typingIds?.length ? (
                 <span className="typing-label">Печатает…</span>
-              ) : c.kind === "secret" && !m ? (
+              ) : c.kind === "secret" ? (
                 <>
                   <LockKeyhole size={12} />
                   Секретный чат
@@ -1146,10 +1146,14 @@ export function Sidebar({
               <button
                 type="button"
                 className="tg-circle-btn"
-                aria-label="Секретные чаты"
-                onClick={() => onNotify?.("Функционал в разработке")}
+                aria-label="Избранное"
+                title="Избранное"
+                onClick={() => {
+                  const saved = data.chats.find(c => c.kind === "saved");
+                  if (saved) onSelect(saved.id);
+                }}
               >
-                <ShieldCheck size={18} />
+                <Bookmark size={19} />
               </button>
               <button
                 type="button"
@@ -2101,6 +2105,9 @@ export function Sidebar({
                     src={withBase(`/api/story/${currentStory.id}`)}
                     autoPlay
                     playsInline
+                    muted
+                    controls
+                    onError={() => onNotify?.("Не удалось воспроизвести видео")}
                     onEnded={() => stepStory(1)}
                     className="tg-story-video"
                   />

@@ -44,6 +44,55 @@ export function UpdateBanner({
   build: string;
   version: string;
 }) {
+  const [apk, setApk] = useState<{ name: string; url: string } | null>(null);
+  useEffect(() => {
+    // v1.0.1 builds the native dialog with an application context. Provide
+    // the upgrade via Android DownloadManager even on those older builds.
+    const current = navigator.userAgent.match(
+      /TractAndroid\/(\d+\.\d+\.\d+)/,
+    )?.[1];
+    if (!current) return;
+    let alive = true;
+    const checkAndroid = async () => {
+      try {
+        const res = await fetch(withBase("/android/release.json"), {
+          cache: "no-store",
+        });
+        if (!res.ok) return;
+        const next = await res.json();
+        if (
+          !/^\d+\.\d+\.\d+$/.test(next.versionName) ||
+          !Number.isSafeInteger(next.versionCode)
+        )
+          return;
+        const old = current.split(".").map(Number);
+        const diff = String(next.versionName)
+          .split(".")
+          .map((v, i) => Number(v) - old[i])
+          .find((n) => n !== 0);
+        if (
+          alive &&
+          diff &&
+          diff > 0 &&
+          sessionStorage.getItem("tract-apk-later") !== next.versionName
+        )
+          setApk({
+            name: next.versionName,
+            url: withBase("/android/tract-" + next.versionCode + ".apk"),
+          });
+      } catch {
+        /* retry after reconnect */
+      }
+    };
+    void checkAndroid();
+    const timer = setInterval(() => {
+      if (!document.hidden) void checkAndroid();
+    }, 300000);
+    return () => {
+      alive = false;
+      clearInterval(timer);
+    };
+  }, []);
   const [latest, setLatest] = useState<VersionPayload | null>(null);
   const [state, setState] = useState<State>("idle");
   const installed = useRef(false);
@@ -89,6 +138,27 @@ export function UpdateBanner({
     };
   }, [check]);
 
+  if (apk)
+    return (
+      <aside className="tg-update-banner" role="status">
+        <span className="tg-update-banner-copy">
+          <strong>Tract для Android {apk.name}</strong>
+          <small>Откройте скачанный APK и подтвердите обновление</small>
+        </span>
+        <a className="apk-download" href={apk.url} download>
+          Скачать
+        </a>
+        <button
+          type="button"
+          onClick={() => {
+            setApk(null);
+            sessionStorage.setItem("tract-apk-later", apk.name);
+          }}
+        >
+          Позже
+        </button>
+      </aside>
+    );
   if (!latest) return null;
 
   const label = latest.version || version || "1.0.0";

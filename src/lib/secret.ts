@@ -6,7 +6,13 @@ import {
   PROTOCOL_NAME,
   LEGACY_PROTOCOL_NAME,
 } from "./protocol";
-const b64 = (a: ArrayBuffer) => btoa(String.fromCharCode(...new Uint8Array(a)));
+const b64 = (a: ArrayBuffer) => {
+  const bytes = new Uint8Array(a);
+  let result = "";
+  for (let i = 0; i < bytes.length; i += 8192)
+    result += String.fromCharCode(...bytes.subarray(i, i + 8192));
+  return btoa(result);
+};
 const bytes = (s: string) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
 const ids = new Map<string, Promise<CryptoKeyPair>>();
 // A device id is derived from this device's own public key (first 16 bytes
@@ -277,9 +283,8 @@ async function sharedLegacy(
 }
 
 // 611/2: per-message ephemeral X25519 key. The sender discards the ephemeral
-// private key after sealing, so a later compromise of the long-term device key
-// cannot reveal previously sent messages (forward secrecy). Each message is
-// independent and self-contained.
+// private key after sealing. The recipient key is static, so archived
+// ciphertext is not protected against later compromise of that key.
 export async function encrypt(
   id: string,
   peer: string | null,
@@ -291,7 +296,10 @@ export async function encrypt(
     throw new Error(
       "Подождите, пока собеседник войдёт в Tract: для шифрования нужен ключ его устройства.",
     );
-  pinPeerKey(id, chat, peerDeviceId, peer);
+  // A private transport context includes a unique event ID. Keep one
+  // fingerprint per room/device instead of leaking an entry per message.
+  const scope = chat.startsWith('["tract-private-v1",') ? JSON.parse(chat)[1] : chat;
+  pinPeerKey(id, scope, peerDeviceId, peer);
   const eph = (await crypto.subtle.generateKey(
     { name: "X25519" },
     true,
@@ -333,12 +341,8 @@ export async function encrypt(
   if (text.includes("\u0000"))
     throw new Error("Сообщение содержит недопустимый символ");
   const encoder = new TextEncoder();
-  let padded = text + "\u0000";
-  while (
-    encoder.encode(padded).length < 256 ||
-    encoder.encode(padded).length % 256 !== 0
-  )
-    padded += " ";
+  const terminated = text + "\u0000";
+  const padded = terminated + " ".repeat((256 - encoder.encode(terminated).length % 256) % 256);
   const sealed = await crypto.subtle.encrypt(
     {
       name: "AES-GCM",

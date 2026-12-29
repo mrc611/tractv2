@@ -142,6 +142,12 @@ class MainActivity : AppCompatActivity() {
 
         webView.webChromeClient = object : WebChromeClient() {
             override fun onPermissionRequest(request: PermissionRequest) {
+                if (request.origin.scheme != "https" || request.origin.host != PRIMARY_HOST ||
+                    request.origin.port !in listOf(-1, 443) ||
+                    request.resources.any { it != PermissionRequest.RESOURCE_AUDIO_CAPTURE && it != PermissionRequest.RESOURCE_VIDEO_CAPTURE }) {
+                    request.deny()
+                    return
+                }
                 val needed = request.resources.filter {
                     it == PermissionRequest.RESOURCE_AUDIO_CAPTURE ||
                         it == PermissionRequest.RESOURCE_VIDEO_CAPTURE
@@ -248,6 +254,7 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         webView.onResume()
+        UpdateManager.checkAndPrompt(this, silent = true)
     }
 
     companion object {

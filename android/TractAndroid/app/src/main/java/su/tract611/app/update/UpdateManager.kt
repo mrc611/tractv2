@@ -1,5 +1,7 @@
 package su.tract611.app.update
 
+import android.app.Activity
+import java.lang.ref.WeakReference
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -31,7 +33,7 @@ object UpdateManager {
     private val running = AtomicBoolean(false)
     private var lastCheckAt = 0L
     private var lastPromptedCode = 0
-    private var appContext: Context? = null
+    private var foreground = WeakReference<Activity>(null)
 
     const val CHECK_INTERVAL_MS = 6L * 60L * 60L * 1000L
 
@@ -44,14 +46,14 @@ object UpdateManager {
     )
 
     fun onPageLoaded() {
-        val ctx = appContext ?: return
+        val ctx = foreground.get() ?: return
         if (System.currentTimeMillis() - lastCheckAt < CHECK_INTERVAL_MS) return
         checkAndPrompt(ctx, silent = true)
     }
 
     fun checkAndPrompt(context: Context, silent: Boolean) {
-        appContext = context.applicationContext
-        val ctx = appContext ?: return
+        if (context is Activity) foreground = WeakReference(context)
+        val ctx = foreground.get() ?: return
         if (silent && System.currentTimeMillis() - lastCheckAt < CHECK_INTERVAL_MS) return
         if (!running.compareAndSet(false, true)) return
         lastCheckAt = System.currentTimeMillis()
@@ -73,8 +75,15 @@ object UpdateManager {
                 return@runAsync
             }
             if (silent && release.versionCode <= lastPromptedCode) return@runAsync
-            lastPromptedCode = release.versionCode
-            android.os.Handler(ctx.mainLooper).post { showDialog(ctx, release) }
+            android.os.Handler(ctx.mainLooper).post {
+                val owner = foreground.get() ?: return@post
+                if (owner.isDestroyed || owner.isFinishing || !owner.hasWindowFocus()) {
+                    lastCheckAt = 0L
+                    return@post
+                }
+                lastPromptedCode = release.versionCode
+                showDialog(owner, release)
+            }
         }
     }
 
@@ -91,6 +100,8 @@ object UpdateManager {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
             !context.packageManager.canRequestPackageInstalls()
         ) {
+            lastPromptedCode = 0
+            lastCheckAt = 0L
             toast(context, "Разрешите установку из этого источника и нажмите «Обновить» снова")
             try {
                 context.startActivity(
@@ -134,7 +145,8 @@ object UpdateManager {
             }
             val code = json.optInt("versionCode", 0)
             val apkUrl = json.optString("url", "")
-            if (code <= 0 || apkUrl.isEmpty()) continue
+            if (code <= 0 || !apkUrl.startsWith(BuildConfig.BASE_URL + "/android/")) continue
+            if (!Regex("[a-fA-F0-9]{64}").matches(json.optString("sha256"))) continue
             return Release(
                 versionCode = code,
                 versionName = json.optString("versionName").ifEmpty { code.toString() },
@@ -166,13 +178,15 @@ object UpdateManager {
     private fun download(context: Context, release: Release): File {
         val dir = File(context.cacheDir, "updates").apply { mkdirs() }
         val target = File(dir, "tract-${release.versionCode}.apk")
-        if (target.exists() && target.length() > 0) return target
+        if (target.exists() && verify(target, release.sha256)) return target
 
         val temp = File(dir, "tract-${release.versionCode}.part")
         val connection = URL(release.url).openConnection() as HttpURLConnection
         connection.connectTimeout = 20000
         connection.readTimeout = 60000
         connection.instanceFollowRedirects = true
+        require(connection.responseCode == 200 && connection.url.protocol == "https" &&
+            connection.url.host == URL(BuildConfig.BASE_URL).host)
         val total = connection.contentLengthLong
         val notificationId = 611001
         val builder = NotificationCompat.Builder(context, TractApp.CH_UPDATES)
@@ -215,7 +229,7 @@ object UpdateManager {
     }
 
     private fun verify(file: File, expected: String?): Boolean {
-        if (expected.isNullOrBlank()) return file.length() > 0
+        if (expected.isNullOrBlank()) return false
         val digest = MessageDigest.getInstance("SHA-256")
         file.inputStream().use { input ->
             val buffer = ByteArray(64 * 1024)

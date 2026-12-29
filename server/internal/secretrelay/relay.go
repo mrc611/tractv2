@@ -79,6 +79,7 @@ func (r *Relay) Put(env Envelope, now time.Time) {
 	r.total++
 	items := r.queues[key]
 	for len(items) > maxPerQueue {
+		items[0] = stored{}
 		items = items[1:]
 		r.total--
 	}
@@ -103,6 +104,40 @@ type Item struct {
 // Take removes and returns the envelopes of the requested queues, ordered
 // by global creation sequence like TS.
 func (r *Relay) Take(userID string, deviceIDs []*string, now time.Time) []Item {
+	return r.fetch(userID, deviceIDs, now, true)
+}
+
+// Peek leaves messages available after a network failure or a full device.
+func (r *Relay) Peek(userID string, deviceIDs []*string, now time.Time) []Item {
+	return r.fetch(userID, deviceIDs, now, false)
+}
+func (r *Relay) Ack(userID string, deviceIDs []*string, ids []string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	remove := map[string]bool{}
+	for _, id := range ids {
+		remove[id] = true
+	}
+	for _, d := range deviceIDs {
+		key := queueKey(userID, d)
+		items := r.queues[key]
+		keep := items[:0]
+		for _, item := range items {
+			if remove[item.ID] {
+				r.total--
+			} else {
+				keep = append(keep, item)
+			}
+		}
+		clear(items[len(keep):])
+		if len(keep) == 0 {
+			delete(r.queues, key)
+		} else {
+			r.queues[key] = keep
+		}
+	}
+}
+func (r *Relay) fetch(userID string, deviceIDs []*string, now time.Time, consume bool) []Item {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.pruneLocked(now)
@@ -113,8 +148,10 @@ func (r *Relay) Take(userID string, deviceIDs []*string, now time.Time) []Item {
 	for _, deviceID := range deviceIDs {
 		key := queueKey(userID, deviceID)
 		items := r.queues[key]
-		delete(r.queues, key)
-		r.total -= len(items)
+		if consume {
+			delete(r.queues, key)
+			r.total -= len(items)
+		}
 		taken = append(taken, items...)
 	}
 	sort.SliceStable(taken, func(i, j int) bool { return taken[i].seq < taken[j].seq })
@@ -136,6 +173,13 @@ func (r *Relay) Total() int {
 	return r.total
 }
 
+// Prune releases expired envelopes even when no clients are polling.
+func (r *Relay) Prune(now time.Time) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.pruneLocked(now)
+}
+
 func (r *Relay) pruneLocked(now time.Time) {
 	removed := 0
 	for key, items := range r.queues {
@@ -145,6 +189,7 @@ func (r *Relay) pruneLocked(now time.Time) {
 				alive = append(alive, item)
 			}
 		}
+		clear(items[len(alive):])
 		removed += len(items) - len(alive)
 		if len(alive) > 0 {
 			r.queues[key] = alive
@@ -171,6 +216,7 @@ func (r *Relay) trimTotalLocked() {
 		if oldestKey == "" {
 			return
 		}
+		r.queues[oldestKey][0] = stored{}
 		items := r.queues[oldestKey][1:]
 		r.total--
 		if len(items) == 0 {

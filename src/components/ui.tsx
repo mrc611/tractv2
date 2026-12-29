@@ -6,6 +6,7 @@ import { useScreenHistory } from "@/lib/nav";
 import { TGHeader } from "./tg-ios-kit";
 import {
   X,
+  ChevronLeft,
   Search,
   Bookmark,
   AudioLines,
@@ -221,11 +222,12 @@ export function Dialog({
         aria-labelledby={id}
       >
         <TGHeader className="dialog-heading">
+          <IconButton icon={ChevronLeft} label="Назад" onClick={onClose} />
           <div>
             {kicker && <div className="eyebrow">{kicker}</div>}
             <h2 id={id}>{title}</h2>
           </div>
-          <IconButton icon={X} label="Закрыть" onClick={onClose} />
+
         </TGHeader>
         {children}
       </div>

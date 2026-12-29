@@ -92,10 +92,7 @@ func Issue(ctx context.Context, w http.ResponseWriter, r *http.Request, st *stor
 		return err
 	}
 	token := base64.RawURLEncoding.EncodeToString(raw)
-	agent := r.UserAgent()
-	if runes := []rune(agent); len(runes) > 200 {
-		agent = string(runes[:200])
-	}
+	agent := "" // Do not keep browser/device fingerprints in session records.
 	expires := time.Now().Add(30 * 24 * time.Hour)
 	if err := st.InsertSession(ctx, store.Digest(token), userID, agent, expires); err != nil {
 		return err

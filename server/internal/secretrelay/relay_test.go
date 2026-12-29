@@ -62,3 +62,39 @@ func TestChatDeleteOutlivesMessageTTL(t *testing.T) {
 		t.Errorf("chat-delete should survive the message TTL, got %+v", items)
 	}
 }
+
+func TestIdlePruneReleasesExpiredReferences(t *testing.T) {
+	r := New()
+	now := time.Now()
+	r.Put(Envelope{ID: "delete", Kind: "chat-delete", To: "b"}, now)
+	r.Put(Envelope{ID: "msg", Kind: "message", Text: "fixture", To: "b"}, now)
+	backing := r.queues[queueKey("b", nil)]
+	r.Prune(now.Add(5 * time.Minute))
+	if r.Total() != 1 || backing[1].Text != "" {
+		t.Fatal("expired envelope retained")
+	}
+	if got := r.Take("b", nil, now.Add(6*time.Minute)); len(got) != 1 || got[0].ID != "delete" {
+		t.Fatal("lost deletion event")
+	}
+}
+
+func TestDurableFetchAndDeviceScopedAck(t *testing.T) {
+	r := New()
+	now := time.Now()
+	d := device("phone")
+	r.Put(Envelope{ID: "message", To: "a", ToDeviceID: d}, now)
+	for i := 0; i < 2; i++ {
+		if len(r.Peek("a", []*string{d}, now)) != 1 {
+			t.Fatal("lost before ack")
+		}
+	}
+	r.Ack("b", []*string{d}, []string{"message"})
+	r.Ack("a", []*string{device("other")}, []string{"message"})
+	if r.Total() != 1 {
+		t.Fatal("cross-device ack")
+	}
+	r.Ack("a", []*string{d}, []string{"message"})
+	if r.Total() != 0 {
+		t.Fatal("ack failed")
+	}
+}

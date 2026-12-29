@@ -1,4 +1,6 @@
 "use client";
+import { loadPrivate, mergePrivate, privateAction, postPrivate, pumpPrivate, markPrivateRead } from "@/lib/private-chat";
+import { cleanDocument, cleanMedia } from "@/lib/clean-upload";
 import { withBase } from "@/lib/base";
 import {
   startTransition,
@@ -11,6 +13,7 @@ import {
 } from "react";
 import { MotionConfig } from "framer-motion";
 import {
+  Eye,
   Phone,
   Video,
   Search,
@@ -104,6 +107,7 @@ import {
   currentDeviceId,
 } from "@/lib/secret";
 import {
+  loadSecretStore, flushSecrets,
   addLocalChat,
   addLocalMessage,
   addLocalPerson,
@@ -144,6 +148,7 @@ import { formatBytes, MAX_UPLOAD_BYTES, uploadChatFile } from "@/lib/upload";
 import { markAppReady } from "./Splash";
 import { useKeyboard } from "@/lib/keyboard";
 import { PasscodeLock } from "./PasscodeLock";
+import { RichBlocks } from "./RichBlocks";
 import { RichText } from "./RichText";
 import {
   RichEditor,
@@ -354,6 +359,7 @@ export default function Messenger({
     [draftOwnerId, setDraftOwnerId] = useState<string | null>(null),
     [authorSignatureMode, setAuthorSignatureMode] =
       useState<AuthorSignatureMode>("none"),
+    [postPreview, setPostPreview] = useState(false),
     [postEditorOpen, setPostEditorOpen] = useState(false),
     [postFormatOpen, setPostFormatOpen] = useState(false),
     [postEmojiOpen, setPostEmojiOpen] = useState(false),
@@ -460,7 +466,7 @@ export default function Messenger({
   const mergeSecret = useCallback(
     (snapshot: Snapshot): Snapshot =>
       withPendingSecretChat(
-        mergeSecretStore(snapshot, dataRef.current.me.id),
+        mergeSecretStore(mergePrivate(snapshot), dataRef.current.me.id),
         pendingSecret.current,
       ),
     [],
@@ -478,6 +484,7 @@ export default function Messenger({
   const activeTab = mobileSettings ? "settings" : section === "saved" ? "chats" : section;
   const overlayOpen = Boolean(modal || person || callTarget || forward || photo || confirm || deleteTarget || postEditorOpen);
   const closePostEditor = useCallback(() => {
+    if (postPreview) { setPostPreview(false); return; }
     // Closing the editor mid-edit must restore the pre-edit composer draft,
     // exactly like cancelling from the context chip; otherwise Escape/X left
     // the edited text in the composer as an unsent "new" draft and kept the
@@ -492,7 +499,7 @@ export default function Messenger({
     setPostMode("text");
     setArticleDoc(null);
     setPostEditorOpen(false);
-  }, [link]);
+  }, [link, postPreview]);
   // Plain draft → block document seed when «Статья» is opened on existing
   // markup text: paragraphs from blank-line splits, marks dropped (the
   // reverse trip through richDocToMarkup restores the common ones).
@@ -579,13 +586,19 @@ export default function Messenger({
     searchRef.current?.focus();
   }, [activeTab]);
 
+  const previousChat = useRef("");
   const closeConversation = useCallback(() => {
+    if (dataRef.current.chats.some(c => c.id === activeId && c.kind === "saved")) {
+      setSection("chats");
+      const others = dataRef.current.chats.filter(c => c.kind !== "saved");
+      setActiveId((others.find(c => c.id === previousChat.current) ?? others[0])?.id ?? "");
+    }
     // Backing out of a not-yet-messaged secret chat discards the in-memory
     // room entirely: it must not linger in the chat list.
     discardPendingSecret();
     setMobileChat(false);
     setChatSearch(null);
-  }, [discardPendingSecret]);
+  }, [discardPendingSecret, activeId]);
   useScreenHistory(mobileChat, closeConversation);
   useScreenHistory(mobileSettings, closeSettings);
   useScreenHistory(Boolean(callTarget), () => setCallTarget(null));
@@ -684,10 +697,39 @@ export default function Messenger({
           s.chats[0]?.id ||
           "",
     );
-    safeStore("tract-offline", JSON.stringify(next));
+
     setConnected(true);
     setReady(true);
   }, [mergeSecret]);
+  useEffect(() => {
+    if (!ready || passcodeLocked) return;
+    const uid = data.me.id;
+    let alive = true;
+    const failed = () => notify("Не удалось записать историю. Проверьте место на устройстве и закройте другие вкладки Tract");
+    const tick = async () => {
+      if (!alive || passcodeLockedRef.current) return;
+      try {
+        await Promise.all([loadSecretStore(uid), loadPrivate(uid)]);
+        if (!alive) return;
+        if (localStorage.getItem("tract-offline")) localStorage.removeItem("tract-offline");
+        setData(d => mergeSecret(d));
+        if (navigator.onLine) {
+          await pumpPrivate(dataRef.current);
+        }
+        if (alive) setData(d => mergeSecret(d));
+      } catch (e) {
+        if (alive && !(e instanceof TypeError)) notify((e as Error).message);
+      }
+    };
+    void tick();
+    const interval = window.setInterval(() => { if (!document.hidden) void tick(); }, 4000);
+    window.addEventListener("tract:storage-error", failed);
+    return () => {
+      alive = false;
+      window.clearInterval(interval);
+      window.removeEventListener("tract:storage-error", failed);
+    };
+  }, [ready, passcodeLocked, data.me.id, mergeSecret, notify]);
   const pushInboxToast = useCallback(
     (t: { chatId: string; title: string; body: string; avatar?: string }) => {
       if (dataRef.current.me.preferences.notifications === false) return;
@@ -763,6 +805,7 @@ export default function Messenger({
     }
     if (!r.ok) throw new Error("Сервер временно недоступен");
     const s: Snapshot = await r.json();
+    if (s.me.id !== dataRef.current.me.id) throw new Error("Сменился аккаунт. Обновите страницу");
     if (ticket !== syncSeq.current || pending.current) return s;
     // Fresh incoming messages since the previous snapshot. While the app
     // is open and looking at another chat they become Messenger-style
@@ -812,16 +855,16 @@ export default function Messenger({
   useEffect(() => {
     if (!ready) return;
     let alive = true;
-    void localPublicKey(data.me.id).then((key) => {
+    void publishKey(data.me.id, data.me.publicKey).then(() => localPublicKey(data.me.id)).then((key) => {
       if (!alive) return;
       // Any registered device identity may pull its own relay queue; there
       // is no longer a single "primary" device gating secret chats.
       setSecretPrimary(Boolean(key));
-    });
+    }).catch(() => {});
     return () => {
       alive = false;
     };
-  }, [ready, data.me.id]);
+  }, [ready, data.me.id, data.me.publicKey]);
   // Delivers a secret event to every registered device of the peer (one
   // envelope copy each) and, as sync copies, to this account's other
   // devices. Plain events (invite/delete/chat-delete) carry no text except
@@ -916,9 +959,10 @@ export default function Messenger({
     try {
       const me = dataRef.current.me;
       const myDeviceId = await currentDeviceId(me.id);
+      await loadSecretStore(me.id);
       const response = await api(
         "secret-fetch",
-        myDeviceId ? { deviceId: myDeviceId } : {},
+        { deviceId: myDeviceId, durable: true },
       );
       const items = ((response as { items?: SecretRelayItem[] }).items || []);
       if (!items.length) return;
@@ -944,8 +988,7 @@ export default function Messenger({
         [];
       for (const item of items) {
         const person = people.get(item.from);
-        // 611/1 fetch is one-shot: the server has already dropped the envelope
-        // before this response arrived. Local ack is kept for compatibility.
+        // Acknowledge the batch only after the encrypted vault commits.
         if (!person) {
           ack.push(item.id);
           continue;
@@ -1081,14 +1124,14 @@ export default function Messenger({
             continue;
           }
           store.messages = store.messages.map((message) =>
-            message.id === item.messageId
+            message.chatId === item.chatId && message.senderId === item.from && message.id === item.messageId
               ? { ...message, text, edited: true }
               : message,
           );
           ack.push(item.id);
         } else if (item.kind === "delete" && item.messageId) {
           store.messages = store.messages.filter(
-            (message) => message.id !== item.messageId,
+            (message) => message.chatId !== item.chatId || message.senderId !== item.from || message.id !== item.messageId,
           );
           ack.push(item.id);
         }
@@ -1110,8 +1153,8 @@ export default function Messenger({
         }
         if (beep && me.preferences.sounds) playBeep();
       }
-      writeSecretStore(me.id, store);
-      if (ack.length) await api("secret-ack", { ids: ack }).catch(() => {});
+      await writeSecretStore(me.id, store);
+      if (ack.length) await api("secret-ack", { ids: ack, deviceId: myDeviceId, durable: true }).catch(() => {});
       setData((current) => {
         const merged = withPendingSecretChat(
           mergeSecretStore(current, me.id),
@@ -1203,6 +1246,8 @@ export default function Messenger({
           flushing.current = true;
           for (const q of queue) {
             try {
+              const dest = dataRef.current.chats.find(c => c.id === q.chatId);
+              if (!dest || dest.kind !== "channel") continue;
               await api("send", q);
             } catch (error) {
               const status = (error as { status?: number }).status;
@@ -1522,7 +1567,7 @@ export default function Messenger({
     }
     setDraftOwnerId(activeChatId);
     setDraft(
-      activeChatKind === "secret" || typeof window === "undefined"
+      activeChatKind !== "channel" || typeof window === "undefined"
         ? ""
         : localStorage.getItem("tract-draft:" + activeChatId) || "",
     );
@@ -1554,7 +1599,7 @@ export default function Messenger({
     if (
       ready &&
       activeChatId &&
-      activeChatKind !== "secret" &&
+      activeChatKind === "channel" &&
       draftOwnerId === activeChatId &&
       // While editing, the composer holds the message text, not the draft:
       // persisting it would overwrite the saved draft with the edit text.
@@ -1564,6 +1609,7 @@ export default function Messenger({
   }, [draft, activeChatId, activeChatKind, ready, draftOwnerId, link]);
   useEffect(() => {
     if (ready && connected && activeChatId && unreadCount) {
+      void markPrivateRead(data.me.id, activeChatId).catch(() => {});
       void api("read", { chatId: activeChatId })
         .then(() =>
           setData((d) => ({
@@ -1781,6 +1827,11 @@ export default function Messenger({
     async (action: string, payload: Record<string, unknown> = {}) => {
       if (!ready)
         throw new Error("Подключение к пространству ещё не завершено");
+      if (await privateAction(dataRef.current, action, payload)) {
+        setData(d => mergePrivate(d));
+        void pumpPrivate(dataRef.current).catch(() => {});
+        return { ok: true };
+      }
       if (!navigator.onLine)
         throw new Error("Для этого действия нужно подключение к сети");
       let effective = payload;
@@ -1910,6 +1961,7 @@ export default function Messenger({
     if (pendingSecret.current && pendingSecret.current.chat.id !== id)
       pendingSecret.current = null;
     dismissInboxToast(id);
+    if (id !== activeId) previousChat.current = activeId;
     setActiveId(id);
     const target = data.chats.find((item) => item.id === id);
     if (target?.kind === "secret" && target.unread) {
@@ -2439,6 +2491,7 @@ export default function Messenger({
           createdAt: secretAt,
           local: true,
         });
+        await flushSecrets(data.me.id);
         setData((current) => mergeSecret(current));
         setDraft("");
         setLink(null);
@@ -2466,6 +2519,29 @@ export default function Messenger({
             "Для отправки первого сообщения нужно подключение к сети",
           );
         effectiveChatId = await materializeDraft(chat.id);
+      }
+      if (chat.kind !== "channel") {
+        const previous = oldLink?.kind === "edit" ? oldLink.m : null;
+        if (a?.file && a.file.size > 3 * 1024 * 1024)
+          throw new Error("Личное вложение пока ограничено 3 МБ");
+        const media = a?.file ? await toData(a.file) : a?.media ?? previous?.media ?? null;
+        const message: Message = {
+          id: previous?.id ?? crypto.randomUUID(), chatId: effectiveChatId, senderId: data.me.id,
+          text: voice ? "" : original, type: a?.type ?? previous?.type ?? "text",
+          media, fileName: a?.fileName ?? previous?.fileName ?? null,
+          duration: a?.duration ?? previous?.duration ?? 0, replyTo: previous ? previous.replyTo : oldLink?.m.id ?? null,
+          encrypted: false, edited: !!previous, reactions: {}, createdAt: previous?.createdAt ?? new Date().toISOString(),
+        };
+        await postPrivate(data, { ...chat, id: effectiveChatId }, { op: previous ? "edit" : "send", message });
+        setData(d => mergePrivate(d));
+        setDraft(previous ? draftBeforeEditRef.current ?? "" : "");
+        draftBeforeEditRef.current = null;
+        setLink(null);
+        setAttachment(null);
+        setChatSearch(null);
+        scrollDown();
+        void pumpPrivate(dataRef.current).catch(() => notify("Сообщение в очереди на этом устройстве"));
+        return true;
       }
       // The upload id doubles as the future message id: /api/media/<id>
       // then resolves to the file on disk without an extra DB column.
@@ -2524,7 +2600,7 @@ export default function Messenger({
         });
         id = oldLink.m.id;
         setLink(null);
-        setDraft("");
+        setDraft(draftBeforeEditRef.current ?? "");
         draftBeforeEditRef.current = null;
         setAttachment(null);
         resetArticleState();
@@ -2690,9 +2766,12 @@ export default function Messenger({
           notify("Запись превышает 4 МБ. Запишите более короткое сообщение.");
           return;
         }
+        let cleaned: Blob;
+        try { cleaned = await cleanMedia(blob); }
+        catch { notify("Не удалось очистить аудиозапись. Сообщение не отправлено"); return; }
         await send({
           type: "voice",
-          media: await toData(blob),
+          media: await toData(cleaned),
           fileName: "Голосовое сообщение",
           duration: Math.max(
             1,
@@ -2722,7 +2801,7 @@ export default function Messenger({
       // HEIC and large camera photos are re-encoded first; this also strips
       // EXIF/location and keeps a chat photo close to Telegram's ~10 MB cap.
       const photo = isImage(file)
-        ? await preparePhoto(file).catch(() => null)
+        ? await preparePhoto(file)
         : null;
       const isPhoto =
         !!photo && /^image\/(png|jpeg|webp|gif)$/.test(photo.blob.type);
@@ -2735,7 +2814,7 @@ export default function Messenger({
         }
         articleEditorRef.current?.insertImage(
           await toData(photo.blob),
-          photo.name,
+          "Фото",
         );
         articleEditorRef.current?.focus();
         return;
@@ -2746,22 +2825,13 @@ export default function Messenger({
         !photoImage &&
         (/^video\//i.test(file.type) ||
           /\.(mp4|m4v|mov|webm|mkv|ogv|avi)$/i.test(file.name));
-      const blob: Blob = isPhoto ? photo.blob : file;
-      if (blob.size > MAX_UPLOAD_BYTES) {
-        notify("Максимальный размер вложения — 4 ГБ");
-        return;
-      }
-      const fileName = isPhoto ? photo.name : file.name;
-      const mime = isPhoto
-        ? blob.type || "image/jpeg"
-        : isVideo
-          ? file.type ||
-            (/\.mov$/i.test(file.name)
-              ? "video/quicktime"
-              : /\.webm$/i.test(file.name)
-                ? "video/webm"
-                : "video/mp4")
-          : file.type || "application/octet-stream";
+      const blob = isPhoto ? photo.blob :
+        isVideo || file.type.startsWith("audio/") ? await cleanMedia(file) : await cleanDocument(file);
+      if (blob.size > MAX_UPLOAD_BYTES) throw new Error("Слишком большой файл");
+      const mime = blob.type;
+      const fileName = isPhoto ? "photo." + mime.split("/")[1] :
+        mime === "text/plain" ? "document." + file.name.split(".").pop()?.toLowerCase() :
+        (isVideo ? "video." : "audio.") + mime.split("/")[1];
       const preview =
         isPhoto || isVideo ? URL.createObjectURL(blob) : "";
       setAttachment({
@@ -3013,7 +3083,7 @@ export default function Messenger({
       : chat?.kind === "channel"
         ? subscriberLabel(chat.subscriberCount ?? chat.memberIds.length)
         : chat?.kind === "saved"
-          ? "Личное облако"
+          ? "На этом устройстве"
           : chat?.kind === "secret"
             ? "Секретный чат"
             : peer?.online
@@ -3126,7 +3196,7 @@ export default function Messenger({
               <IconButton
                 icon={ArrowLeft}
                 label="К списку чатов"
-                className="mobile-back"
+                className={chat.kind === "saved" ? "saved-back" : "mobile-back"}
                 onClick={closeConversation}
               />
               <button
@@ -3542,12 +3612,12 @@ export default function Messenger({
                         chatSearch
                           ? "Попробуйте другой поисковый запрос."
                           : chat.kind === "secret"
-                            ? "Переписка шифруется на устройствах. Только вы и ваш собеседник можете прочитать сообщения."
+                            ? "Только текст. История хранится на устройствах участников. Если собеседник не подключится за 5 минут, сообщение может не дойти."
                             : chat.kind === "saved"
-                              ? "Сохраняйте важные сообщения, файлы и идеи в одном месте."
+                              ? "Избранное зашифровано на этом устройстве. При очистке данных приложения история будет потеряна."
                               : chat.kind === "channel"
                                 ? "Здесь публикуются сообщения канала. Писать может только его создатель."
-                                : "Отправьте первое сообщение — здесь начнётся ваша история."
+                                : "История хранится на устройствах участников. Откройте Tract для получения сообщений."
                       }
                     />
                   )}
@@ -4059,6 +4129,23 @@ export default function Messenger({
               postMode === "article" ? "Статья" : "Текст публикации"
             }
           >
+            {postPreview && (
+              <div className="channel-preview" role="dialog" aria-label="Предпросмотр поста">
+                <header><button type="button" autoFocus onClick={() => setPostPreview(false)}><ChevronLeft size={18}/>К правке</button><strong>Предпросмотр</strong></header>
+                <article className="rich-text">
+                  <strong>{chat.name}</strong>
+                  {(() => {
+                    const file = attachment || (link?.kind === "edit" ? link.m : null);
+                    if (!file?.media) return null;
+                    if (file.type === "photo") return <img src={file.media} alt="Фото публикации" />;
+                    if (file.type === "video") return <video controls playsInline src={file.media} />;
+                    return <p>{file.fileName || "Вложение"}</p>;
+                  })()}
+                  <RichBlocks json={postMode === "article" ? JSON.stringify(articleDoc) : null} fallbackText={draft} />
+                  <small>{editorSignatureLabel} {link?.kind === "edit" ? " · изменено" : ""}</small>
+                </article>
+              </div>
+            )}
             <span className="post-editor-grabber" aria-hidden="true" />
             <header className="post-editor-head">
               <button
@@ -4070,13 +4157,16 @@ export default function Messenger({
                 <X size={20} />
               </button>
               <div className="post-editor-title">
-                <h2>{postMode === "article" ? "Статья" : "Текст"}</h2>
+                <h2>{link?.kind === "edit" ? "Правка поста" : postMode === "article" ? "Статья" : "Новый пост"}</h2>
+                <small>{draft.length} / {postMode === "article" ? 32768 : 10000}</small>
               </div>
               <div
                 className="post-editor-history"
                 role="group"
-                aria-label="Отмена и возврат"
+                aria-label="Инструменты публикации"
               >
+                <button type="button" aria-label="Предпросмотр поста" title="Предпросмотр поста"
+                  onClick={() => setPostPreview(true)}><Eye size={18} /></button>
                 <button
                   type="button"
                   aria-label="Отменить"
@@ -4426,8 +4516,8 @@ export default function Messenger({
               <button
                 type="button"
                 className="post-editor-send"
-                aria-label="Опубликовать"
-                title="Опубликовать · Ctrl+Enter"
+                aria-label={link?.kind === "edit" ? "Сохранить изменения" : "Опубликовать"}
+                title={link?.kind === "edit" ? "Сохранить · Ctrl+Enter" : "Опубликовать · Ctrl+Enter"}
                 disabled={(!draft.trim() && !attachment) || sending || !ready}
                 onClick={() =>
                   void (async () => {
@@ -4438,7 +4528,7 @@ export default function Messenger({
                 {sending ? (
                   <LoaderCircle size={19} className="spin" />
                 ) : (
-                  <Send size={19} />
+                  link?.kind === "edit" ? <Check size={20} /> : <Send size={19} />
                 )}
               </button>
             </footer>
@@ -4794,7 +4884,7 @@ export default function Messenger({
                       {c.kind === "group"
                         ? "Группа"
                         : c.kind === "saved"
-                          ? "Личное облако"
+                          ? "На этом устройстве"
                           : "Личный чат"}
                     </small>
                   </span>

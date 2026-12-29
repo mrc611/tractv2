@@ -231,30 +231,11 @@ func (s *Store) DeleteDevice(ctx context.Context, userID, deviceID string) error
 
 // --- Security audit ---------------------------------------------------------
 
-// LogSecurity is the fire-and-forget audit insert (TS logSecurity):
-// failures are swallowed by design so telemetry never breaks requests.
-func (s *Store) LogSecurity(ctx context.Context, kind string, userID *string, ip string, detail *string) {
-	var ipHash any
-	if ip != "" {
-		h := Digest("ip:" + ip)
-		ipHash = h[:16]
-	}
-	var detailVal any
-	if detail != nil && *detail != "" {
-		d := *detail
-		if r := []rune(d); len(r) > 64 {
-			d = string(r[:64])
-		}
-		detailVal = d
-	}
-	_, _ = s.pool.Exec(ctx, `
-		insert into tract_security_events (id, kind, user_id, ip_hash, detail)
-		values ($1,$2,$3,$4,$5)`, newUUID(), kind, userID, ipHash, detailVal)
+// Count event categories only. Do not persist login, IP, user or device details.
+func (s *Store) LogSecurity(ctx context.Context, kind string, _ *string, _ string, _ *string) {
+	_, _ = s.pool.Exec(ctx, "insert into tract_security_events (id,kind) values ($1,$2)", newUUID(), kind)
 }
 
-// --- App keys (VAPID) -------------------------------------------------------
-
-// VapidPair is the stored web-push keypair.
 type VapidPair struct {
 	PublicKey  string
 	PrivateKey string

@@ -38,6 +38,9 @@
 
 # ------------------------------------------------------------------ http {}
 server {
+    access_log off;
+    error_log /dev/null emerg;
+    client_body_buffer_size 8m;
     listen 80;
     listen [::]:80;
     server_name example.com *.example.com;
@@ -45,6 +48,9 @@ server {
 }
 
 server {
+    access_log off;
+    error_log /dev/null emerg;
+    client_body_buffer_size 8m;
     # Reached only through the stream mux above.
     listen 127.0.0.1:8443 ssl proxy_protocol;
     set_real_ip_from 127.0.0.1;
@@ -86,6 +92,9 @@ server {
 # Any other *.example.com name gets the same cover site, so enumerating
 # subdomains (wildcard DNS) reveals nothing.
 server {
+    access_log off;
+    error_log /dev/null emerg;
+    client_body_buffer_size 8m;
     listen 127.0.0.1:8443 ssl proxy_protocol default_server;
     http2 on;
     server_name _;

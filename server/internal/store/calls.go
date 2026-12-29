@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
+	"sort"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -21,86 +23,118 @@ type CallRow struct {
 	Candidates json.RawMessage
 	CreatedAt  time.Time
 	Duration   int
+	finished   time.Time
 }
 
-const callColumns = `id, caller, callee, video, status, offer, answer,
-	candidates, created_at, duration`
-
-func scanCallRow(row interface {
-	Scan(dest ...any) error
-}) (CallRow, error) {
-	var c CallRow
-	err := row.Scan(&c.ID, &c.Caller, &c.Callee, &c.Video, &c.Status,
-		&c.Offer, &c.Answer, &c.Candidates, &c.CreatedAt, &c.Duration)
-	return c, err
-}
-
-// CallByIDForParticipant mirrors the TS lookup: only the caller or the
-// callee can read a call.
-func (s *Store) CallByIDForParticipant(ctx context.Context, id, userID string) (CallRow, bool, error) {
-	row := s.pool.QueryRow(ctx, `
-		select `+callColumns+` from tract_calls
-		where id = $1 and (caller = $2 or callee = $2)
-		limit 1`, id, userID)
-	c, err := scanCallRow(row)
-	if errors.Is(err, pgx.ErrNoRows) {
+// Signaling can contain client IPs. Keep it in the same single API process
+// as the relay. Terminal states survive briefly so the other participant
+// can observe hangup, but SDP and ICE are removed synchronously.
+func (s *Store) CallByIDForParticipant(_ context.Context, id, user string) (CallRow, bool, error) {
+	s.callMu.Lock()
+	defer s.callMu.Unlock()
+	c, ok := s.calls[id]
+	if !ok || (c.Caller != user && c.Callee != user) {
 		return CallRow{}, false, nil
-	}
-	if err != nil {
-		return CallRow{}, false, err
 	}
 	return c, true, nil
 }
-
-// InsertCall writes a ringing call with its offer.
-func (s *Store) InsertCall(ctx context.Context, id, caller, callee string, video bool, offer json.RawMessage) error {
-	_, err := s.pool.Exec(ctx, `
-		insert into tract_calls (id, caller, callee, video, offer)
-		values ($1, $2, $3, $4, $5)`, id, caller, callee, video, offer)
-	return err
+func (s *Store) InsertCall(_ context.Context, id, caller, callee string, video bool, offer json.RawMessage) error {
+	s.callMu.Lock()
+	defer s.callMu.Unlock()
+	if s.calls == nil {
+		s.calls = map[string]CallRow{}
+	}
+	if len(s.calls) >= 2048 {
+		return errors.New("call limit")
+	}
+	s.calls[id] = CallRow{ID: id, Caller: caller, Callee: callee, Video: video, Status: "ringing", Offer: offer, CreatedAt: time.Now()}
+	return nil
 }
-
-// AnswerCall moves a ringing call to connected and stores the answer.
-func (s *Store) AnswerCall(ctx context.Context, id string, answer json.RawMessage) error {
-	_, err := s.pool.Exec(ctx, `
-		update tract_calls set answer = $2, status = 'connected' where id = $1`, id, answer)
-	return err
+func (s *Store) AnswerCall(_ context.Context, id string, answer json.RawMessage) error {
+	s.callMu.Lock()
+	defer s.callMu.Unlock()
+	c := s.calls[id]
+	if c.Status != "ringing" {
+		return errors.New("call no longer ringing")
+	}
+	c.Status = "connected"
+	c.Answer = answer
+	s.calls[id] = c
+	return nil
 }
-
-// EndCall stores the final status/duration and drops the signaling blobs.
-func (s *Store) EndCall(ctx context.Context, id, status string, duration int) error {
-	_, err := s.pool.Exec(ctx, `
-		update tract_calls
-		set status = $2, duration = $3, offer = null, answer = null, candidates = '[]'::jsonb
-		where id = $1`, id, status, duration)
-	return err
-}
-
-// AppendCallCandidate adds one ICE candidate to the call.
-func (s *Store) AppendCallCandidate(ctx context.Context, id, from string, candidate json.RawMessage) error {
-	_, err := s.pool.Exec(ctx, `
-		update tract_calls
-		set candidates = candidates || jsonb_build_array(jsonb_build_object('from', $2::text, 'data', $3::jsonb))
-		where id = $1`, id, from, candidate)
-	return err
-}
-
-// DeleteFinishedCalls is the calls-screen cleanup: only finished rows of
-// the caller are removed (a call ringing longer than a minute counts as
-// finished, matching the snapshot).
-func (s *Store) DeleteFinishedCalls(ctx context.Context, userID string, ids []string, all bool, now time.Time) error {
-	if !all && len(ids) == 0 {
+func (s *Store) EndCall(_ context.Context, id, status string, duration int) error {
+	s.callMu.Lock()
+	defer s.callMu.Unlock()
+	c, ok := s.calls[id]
+	if !ok {
 		return nil
 	}
-	_, err := s.pool.Exec(ctx, `
-		delete from tract_calls
-		where (caller = $1 or callee = $1)
-		  and ($2::boolean or id = any($3::text[]))
-		  and (
-		    status not in ('ringing', 'connected')
-		    or (status = 'ringing' and created_at <= $4)
-		  )`, userID, all, ids, now.Add(-60*time.Second))
+	c.Status = status
+	c.Duration = duration
+	c.Offer = nil
+	c.Answer = nil
+	c.Candidates = nil
+	c.finished = time.Now()
+	s.calls[id] = c
+	return nil
+}
+func (s *Store) AppendCallCandidate(_ context.Context, id, from string, candidate json.RawMessage) error {
+	s.callMu.Lock()
+	defer s.callMu.Unlock()
+	c := s.calls[id]
+	if c.Status != "ringing" && c.Status != "connected" {
+		return errors.New("call ended")
+	}
+	var items []json.RawMessage
+	if len(c.Candidates) > 0 {
+		if err := json.Unmarshal(c.Candidates, &items); err != nil {
+			return err
+		}
+	}
+	if len(items) >= 256 {
+		return errors.New("candidate limit")
+	}
+	b, err := json.Marshal(map[string]any{"from": from, "data": candidate})
+	if err != nil {
+		return err
+	}
+	c.Candidates, err = json.Marshal(append(items, b))
+	if err == nil {
+		s.calls[id] = c
+	}
 	return err
+}
+func (s *Store) DeleteFinishedCalls(_ context.Context, user string, ids []string, all bool, now time.Time) error {
+	s.callMu.Lock()
+	defer s.callMu.Unlock()
+	for id, c := range s.calls {
+		if (c.Caller == user || c.Callee == user) && (all || slices.Contains(ids, id)) && (!c.finished.IsZero() || (c.Status == "ringing" && now.Sub(c.CreatedAt) > time.Minute)) {
+			delete(s.calls, id)
+		}
+	}
+	return nil
+}
+func (s *Store) SweepCalls(_ context.Context, now time.Time) error {
+	s.callMu.Lock()
+	defer s.callMu.Unlock()
+	for id, c := range s.calls {
+		if (!c.finished.IsZero() && now.Sub(c.finished) > 2*time.Minute) || (c.Status == "ringing" && now.Sub(c.CreatedAt) > 2*time.Minute) || now.Sub(c.CreatedAt) > 24*time.Hour {
+			delete(s.calls, id)
+		}
+	}
+	return nil
+}
+func (s *Store) CallsForUser(_ context.Context, user string) ([]Call, error) {
+	s.callMu.Lock()
+	defer s.callMu.Unlock()
+	var out []Call
+	for _, c := range s.calls {
+		if user == c.Caller || user == c.Callee {
+			out = append(out, Call{ID: c.ID, Caller: c.Caller, Callee: c.Callee, Video: c.Video, CreatedAt: c.CreatedAt, Status: c.Status, Duration: c.Duration})
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].CreatedAt.After(out[j].CreatedAt) })
+	return out[:min(len(out), 70)], nil
 }
 
 // UserDeviceByID confirms an addressed device belongs to the target user.

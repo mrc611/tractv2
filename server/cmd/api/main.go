@@ -69,6 +69,22 @@ func main() {
 		Hub:     realtime.New(),
 		Relay:   secretrelay.New(),
 	}
+	go func() {
+		ticker := time.NewTicker(10 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case now := <-ticker.C:
+				srv.Relay.Prune(now)
+				srv.PruneMailbox(now)
+				if st != nil {
+					_ = st.SweepCalls(ctx, now)
+				}
+			}
+		}
+	}()
 	if files, err := storyfiles.New(cfg.StoriesDir); err != nil {
 		logger.Error("story directory unavailable, stories are off",
 			"dir", cfg.StoriesDir, "error", err)

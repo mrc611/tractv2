@@ -1,60 +1,124 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Bell, Keyboard, MessageSquareMore, Sparkles, SquareDot, Vibrate } from "lucide-react";
-import { CHANGELOG } from "@/lib/changelog";
+import {
+  Bell,
+  Keyboard,
+  MessageSquareMore,
+  Sparkles,
+  SquareDot,
+  Vibrate,
+} from "lucide-react";
+import { createPortal } from "react-dom";
+import { api } from "@/lib/types";
+import { CHANGELOG, type ChangelogEntry } from "@/lib/changelog";
 import { tapHaptic } from "@/lib/haptics";
 import { useSheetDrag } from "@/lib/sheet-drag";
 
 const SEEN_KEY = "tract-whats-new";
-const ICONS = { vibrate: Vibrate, badge: SquareDot, sparkles: Sparkles, bell: Bell, keyboard: Keyboard, menu: MessageSquareMore };
+const ICONS = {
+  vibrate: Vibrate,
+  badge: SquareDot,
+  sparkles: Sparkles,
+  bell: Bell,
+  keyboard: Keyboard,
+  menu: MessageSquareMore,
+};
 
 // Shown once per changelog entry to signed-in users, right after the update
 // reload. Existing installs have no key yet, so they meet it on first launch.
-export function WhatsNew() {
-  const latest = CHANGELOG[0];
-  const [open, setOpen] = useState(false);
+export function WhatsNew({ uid }: { uid: string }) {
+  const [current, show] = useState<ChangelogEntry | null>(null);
+  useEffect(() => {
+    let active = true;
+    const poll = async () => {
+      if (document.hidden || document.documentElement.dataset.tractCall) return;
+      try {
+        const data = await api<{
+          notices: (ChangelogEntry & { publishAt: string })[];
+        }>("notice-current");
+        const n = data.notices[0];
+        if (!active) return;
+        if (n) {
+          const id = SEEN_KEY + ":" + uid + ":" + n.id;
+          if (localStorage.getItem(id)) return;
+          show(
+            (prev) =>
+              prev ?? {
+                ...n,
+                date: new Date(n.publishAt).toLocaleDateString("ru", {
+                  day: "numeric",
+                  month: "long",
+                  year: "numeric",
+                }),
+              },
+          );
+          return;
+        }
+      } catch {
+        /* Offline clients still get bundled release notes. */
+      }
+      const fallback = CHANGELOG[0];
+      if (active && fallback && localStorage.getItem(SEEN_KEY) !== fallback.id)
+        show((prev) => prev ?? fallback);
+    };
+    const timer = setTimeout(() => void poll(), 450);
+    const interval = setInterval(() => void poll(), 60000);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+      clearInterval(interval);
+    };
+  }, [uid]);
+  if (!current) return null;
+  return (
+    <NoticeSheet
+      entry={current}
+      onDismiss={() => {
+        try {
+          if (current.id === CHANGELOG[0]?.id)
+            localStorage.setItem(SEEN_KEY, current.id);
+          else
+            localStorage.setItem(SEEN_KEY + ":" + uid + ":" + current.id, "1");
+        } catch {}
+        show(null);
+      }}
+    />
+  );
+}
+export function NoticeSheet({
+  entry: latest,
+  onDismiss,
+}: {
+  entry: ChangelogEntry;
+  onDismiss: () => void;
+}) {
   const [closing, setClosing] = useState(false);
   const [draggedOut, setDraggedOut] = useState(false);
   const sheetRef = useRef<HTMLElement>(null);
 
-  useEffect(() => {
-    if (!latest) return;
-    try {
-      if (localStorage.getItem(SEEN_KEY) === latest.id) return;
-    } catch {
-      return;
-    }
-    // Let the messenger paint first so the sheet slides over a ready app.
-    const timer = window.setTimeout(() => setOpen(true), 450);
-    return () => window.clearTimeout(timer);
-  }, [latest]);
-
-  const seen = useCallback(() => {
-    try {
-      if (latest) localStorage.setItem(SEEN_KEY, latest.id);
-    } catch {
-      /* Private mode: it will show again next time, which is harmless. */
-    }
-  }, [latest]);
-  // Pulled down: the sheet is already off screen, just fade the backdrop.
   const dragged = useCallback(() => {
-    seen();
     setDraggedOut(true);
-    window.setTimeout(() => setOpen(false), 220);
-  }, [seen]);
-  useSheetDrag(sheetRef, dragged, open);
-
-  if (!latest || !open) return null;
-
+    window.setTimeout(onDismiss, 220);
+  }, [onDismiss]);
+  useSheetDrag(sheetRef, dragged, true);
+  useEffect(() => {
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.stopPropagation();
+        onDismiss();
+      }
+    };
+    window.addEventListener("keydown", escape, true);
+    return () => window.removeEventListener("keydown", escape, true);
+  }, [onDismiss]);
   const close = () => {
-    seen();
     tapHaptic();
     setClosing(true);
-    window.setTimeout(() => setOpen(false), 220);
+    window.setTimeout(onDismiss, 220);
   };
 
-  return (
+  return createPortal(
     <div
       className={`tg-whats-new${closing ? " closing" : ""}${draggedOut ? " dragged-out" : ""}`}
       role="dialog"
@@ -69,10 +133,10 @@ export function WhatsNew() {
         <small className="tg-whats-new-date">{latest.date}</small>
         <h2 id="tg-whats-new-title">{latest.title}</h2>
         <ul>
-          {latest.items.map((item) => {
+          {latest.items.map((item, index) => {
             const Icon = ICONS[item.icon];
             return (
-              <li key={item.title}>
+              <li key={index}>
                 <span className="tg-whats-new-icon" aria-hidden="true">
                   <Icon size={20} />
                 </span>
@@ -88,6 +152,7 @@ export function WhatsNew() {
           Продолжить
         </button>
       </section>
-    </div>
+    </div>,
+    document.body,
   );
 }

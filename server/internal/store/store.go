@@ -5,6 +5,8 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"sync"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -19,7 +21,12 @@ func Digest(s string) string {
 // Store owns the Postgres pool. It is intentionally tiny at this stage:
 // later phases add sqlc-generated queries next to each domain.
 type Store struct {
-	pool *pgxpool.Pool
+	pool      *pgxpool.Pool
+	callMu    sync.Mutex
+	calls     map[string]CallRow
+	limitMu   sync.Mutex
+	counters  map[string]rateWindow
+	nextSweep time.Time
 }
 
 func New(ctx context.Context, databaseURL string) (*Store, error) {

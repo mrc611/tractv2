@@ -139,7 +139,7 @@ export function AuthScreen({
           <span>Tract</span>
         </div>
         <p className="auth-pitch">Ваши люди.<br /><em>Ваши разговоры.</em></p>
-        <p className="auth-preface-note">Чаты, звонки и секретные переписки на вашем сервере.</p>
+        <p className="auth-preface-note">Личная переписка остаётся на устройствах участников.</p>
       </div>
       <section className="auth-simple-form" aria-labelledby="auth-title">
         <div className="auth-form-brand">

@@ -16,3 +16,9 @@ AGENTS.md
 
 # Real server config (domain + secret path) stays local
 deploy/nginx/*.conf
+
+android/TractAndroid/.gradle/
+android/TractAndroid/**/build/
+android/TractAndroid/local.properties
+android/keystore/*.jks
+android/keystore/password.txt

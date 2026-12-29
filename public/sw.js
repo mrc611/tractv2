@@ -3,7 +3,7 @@
 // is that path, so derive it here instead of hard-coding "/".
 const BASE = new URL(self.registration.scope).pathname.replace(/\/$/, "");
 const p = (path) => BASE + path;
-const CACHE = "tract-shell-v14";
+const CACHE = "tract-shell-v15";
 const PUBLIC_ASSETS = [
   p("/offline.html"),
   p("/icon-v4.svg"),
@@ -117,28 +117,7 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // Media lives on the device after the first download. The server only
-  // relays it until every chat member has a copy.
-  if (url.pathname.startsWith(p("/api/media/"))) {
-    event.respondWith(
-      (async () => {
-        const cache = await caches.open("tract-media-v1");
-        const cached = await cache.match(request.url);
-        if (cached) return cached;
-        const response = await fetch(request);
-        if (response.status === 200)
-          await cache.put(request.url, response.clone());
-        else if (response.status === 206)
-          fetch(request.url)
-            .then((full) => {
-              if (full.ok) return cache.put(request.url, full);
-            })
-            .catch(() => {});
-        return response;
-      })(),
-    );
-    return;
-  }
+  // Never bypass server authorization by serving a cached attachment.
   if (url.pathname.startsWith(p("/api/")) || url.pathname.includes("_rsc")) return;
   if (
     url.pathname.startsWith(p("/_next/static/")) ||

@@ -145,7 +145,7 @@ func (s *Store) MessagesForViewer(ctx context.Context, chatIDs []string, viewerI
 		         else media
 		       end as media_url
 		from tract_messages m
-		where chat_id = any($1::text[])
+		where chat_id = any($1::text[]) and (expires_at is null or expires_at>now())
 		  and not exists (
 		    select 1 from tract_message_hidden h
 		    where h.message_id = m.id and h.user_id = $2)
@@ -242,29 +242,6 @@ type Call struct {
 	CreatedAt time.Time
 }
 
-// CallsForUser returns the newest 70 calls involving the user.
-func (s *Store) CallsForUser(ctx context.Context, userID string) ([]Call, error) {
-	rows, err := s.pool.Query(ctx, `
-		select id, caller, callee, status, video, duration, created_at
-		from tract_calls
-		where caller = $1 or callee = $1
-		order by created_at desc, id desc
-		limit 70`, userID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []Call
-	for rows.Next() {
-		var c Call
-		if err := rows.Scan(&c.ID, &c.Caller, &c.Callee, &c.Status, &c.Video, &c.Duration, &c.CreatedAt); err != nil {
-			return nil, err
-		}
-		out = append(out, c)
-	}
-	return out, rows.Err()
-}
-
 // --- Sweeps (run throttled by the snapshot service, like TS) -----------------
 
 // DeleteExpiredMessages removes self-destructed messages in the chats.
@@ -287,18 +264,6 @@ func (s *Store) SweepRateAndSecurity(ctx context.Context, now time.Time) error {
 	return err
 }
 
-// SweepCalls ends stale ringing calls and prunes call history (>90 days).
-func (s *Store) SweepCalls(ctx context.Context, now time.Time) error {
-	if _, err := s.pool.Exec(ctx, `
-		update tract_calls
-		set status = 'missed', offer = null, answer = null, candidates = '[]'::jsonb
-		where status = 'ringing' and created_at < $1`, now.Add(-2*time.Minute)); err != nil {
-		return err
-	}
-	_, err := s.pool.Exec(ctx, `delete from tract_calls where created_at < $1`, now.Add(-90*24*time.Hour))
-	return err
-}
-
 // SweepMedia drops inline file payloads older than an hour, replacing
 // them with the canonical media URL (TS: concat('/api/media/', id)).
 func (s *Store) SweepMedia(ctx context.Context, chatIDs []string, now time.Time) error {
@@ -314,41 +279,38 @@ func (s *Store) SweepMedia(ctx context.Context, chatIDs []string, now time.Time)
 	return err
 }
 
-// Limit mirrors TS limit(): upsert a 15-minute window counter keyed by
-// sha256(key); blocked when count > max. The first blocked attempt per
-// window is audit-logged, exactly like TS.
-func (s *Store) Limit(ctx context.Context, key string, max int, now time.Time) (blocked bool, err error) {
-	since := now.Add(-15 * time.Minute)
-	var count int
-	err = s.pool.QueryRow(ctx, `
-		insert into tract_rate_limits (key, count, starts)
-		values ($1, 1, now())
-		on conflict (key) do update set
-		  count = case when tract_rate_limits.starts < $2 then 1 else tract_rate_limits.count + 1 end,
-		  starts = case when tract_rate_limits.starts < $2 then now() else tract_rate_limits.starts end
-		returning count`, Digest(key), since).Scan(&count)
-	if err != nil {
-		return false, fmt.Errorf("rate limit upsert: %w", err)
-	}
-	if count > max {
-		if count == max+1 {
-			prefix := key
-			if i := strings.Index(key, ":"); i >= 0 {
-				prefix = key[:i]
-			}
-			_ = s.logSecurityBestEffort(ctx, "rate_limited", nil, prefix)
-		}
-		return true, nil
-	}
-	return false, nil
+// Abuse counters expire in this process. Neither IPs nor stable hashes of
+// user identifiers are written to the database.
+type rateWindow struct {
+	until time.Time
+	count int
 }
 
-func (s *Store) logSecurityBestEffort(ctx context.Context, kind string, userID *string, detail string) error {
-	id := newUUID()
-	_, err := s.pool.Exec(ctx, `
-		insert into tract_security_events (id, kind, user_id, ip_hash, detail)
-		values ($1, $2, $3, null, $4)`, id, kind, userID, detail)
-	return err
+func (s *Store) Limit(_ context.Context, key string, max int, now time.Time) (bool, error) {
+	s.limitMu.Lock()
+	defer s.limitMu.Unlock()
+	if s.counters == nil {
+		s.counters = make(map[string]rateWindow)
+	}
+	if !now.Before(s.nextSweep) {
+		for k, v := range s.counters {
+			if !v.until.After(now) {
+				delete(s.counters, k)
+			}
+		}
+		s.nextSweep = now.Add(time.Minute)
+	}
+	k := Digest(key)
+	v := s.counters[k]
+	if !now.Before(v.until) {
+		if len(s.counters) >= 100000 {
+			return true, nil
+		}
+		v = rateWindow{until: now.Add(15 * time.Minute)}
+	}
+	v.count++
+	s.counters[k] = v
+	return v.count > max, nil
 }
 
 func newUUID() string {

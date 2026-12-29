@@ -132,32 +132,18 @@ func (s *Server) actionSecretFetch(ctx context.Context, w http.ResponseWriter, b
 	if err := s.rateLimit(ctx, "secret-fetch:"+u.ID, 1800); err != nil {
 		return err
 	}
-	deviceID, err := optionalDeviceID(body, "deviceId")
+	queueIDs, err := s.secretQueues(ctx, body, u)
 	if err != nil {
 		return err
-	}
-	var queueIDs []*string
-	switch {
-	case deviceID == nil:
-		queueIDs = []*string{nil, stringPtr("primary")}
-	case *deviceID == "primary":
-		queueIDs = []*string{stringPtr("primary"), nil}
-	default:
-		queueIDs = []*string{deviceID}
-		// The device that owns the legacy primary key also drains the
-		// legacy queues so pre-upgrade envelopes are not stranded.
-		ownKey, found, err := s.Store.UserDeviceByID(ctx, u.ID, *deviceID)
-		if err != nil {
-			return err
-		}
-		if found && u.PublicKey != nil && ownKey == *u.PublicKey {
-			queueIDs = append(queueIDs, stringPtr("primary"), nil)
-		}
 	}
 	if s.Relay == nil {
 		return apierr.Api("Не удалось сохранить изменения. Попробуйте ещё раз.", 500)
 	}
-	items := s.Relay.Take(u.ID, queueIDs, time.Now())
+	fetch := s.Relay.Take
+	if body["durable"] == true {
+		fetch = s.Relay.Peek
+	}
+	items := fetch(u.ID, queueIDs, time.Now())
 	senderIDs := make([]string, 0, len(items))
 	seen := map[string]bool{}
 	for _, item := range items {
@@ -187,13 +173,45 @@ func (s *Server) actionSecretFetch(ctx context.Context, w http.ResponseWriter, b
 	return nil
 }
 
-func (s *Server) actionSecretAck(ctx context.Context, w http.ResponseWriter, u store.User) error {
-	// Delivery is already one-shot in Take(); kept for older clients.
+func (s *Server) actionSecretAck(ctx context.Context, w http.ResponseWriter, body map[string]any, u store.User) error {
 	if err := s.rateLimit(ctx, "secret-ack:"+u.ID, 600); err != nil {
 		return err
+	}
+	if s.Relay != nil && body["durable"] == true {
+		queues, err := s.secretQueues(ctx, body, u)
+		if err != nil {
+			return err
+		}
+		s.Relay.Ack(u.ID, queues, stringList(body["ids"]))
 	}
 	s.writeTractOK(w)
 	return nil
 }
 
 func stringPtr(v string) *string { return &v }
+
+func (s *Server) secretQueues(ctx context.Context, body map[string]any, u store.User) ([]*string, error) {
+	deviceID, err := optionalDeviceID(body, "deviceId")
+	if err != nil {
+		return nil, err
+	}
+	var queueIDs []*string
+	switch {
+	case deviceID == nil:
+		queueIDs = []*string{nil, stringPtr("primary")}
+	case *deviceID == "primary":
+		queueIDs = []*string{stringPtr("primary"), nil}
+	default:
+		queueIDs = []*string{deviceID}
+		// The device that owns the legacy primary key also drains the
+		// legacy queues so pre-upgrade envelopes are not stranded.
+		ownKey, found, err := s.Store.UserDeviceByID(ctx, u.ID, *deviceID)
+		if err != nil {
+			return nil, err
+		}
+		if found && u.PublicKey != nil && ownKey == *u.PublicKey {
+			queueIDs = append(queueIDs, stringPtr("primary"), nil)
+		}
+	}
+	return queueIDs, nil
+}

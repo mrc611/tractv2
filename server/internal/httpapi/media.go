@@ -150,10 +150,10 @@ func (s *Server) handleMedia(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if _, _, member, err := s.Store.ChatAccess(r.Context(), u.ID, m.ChatID); err != nil {
+	if chat, _, member, err := s.Store.ChatAccess(r.Context(), u.ID, m.ChatID); err != nil {
 		plainText(w, http.StatusInternalServerError, "Вложение недоступно")
 		return
-	} else if !member {
+	} else if !member || chat.Kind != "channel" {
 		plainText(w, http.StatusForbidden, "Вложение недоступно")
 		return
 	}
@@ -185,11 +185,6 @@ func (s *Server) handleMedia(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		plainText(w, http.StatusInternalServerError, "Вложение недоступно")
 		return
-	}
-	if m.Type == "file" {
-		if all, err := s.Store.MarkMediaDelivered(r.Context(), m.ID, u.ID); err == nil && all {
-			_ = s.Store.TruncateMessageMedia(r.Context(), m.ID)
-		}
 	}
 	if m.Type == "voice" {
 		direct := directAudioRe.MatchString(mime) || !hasFfmpeg()

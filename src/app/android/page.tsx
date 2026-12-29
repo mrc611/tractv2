@@ -18,7 +18,7 @@ type Manifest = {
 async function manifest(): Promise<Manifest | null> {
   try {
     const raw = await readFile(
-      path.join(process.cwd(), "public", "android", "latest.json"),
+      path.join(process.cwd(), "public", "android", "release.json"),
       "utf8",
     );
     return JSON.parse(raw) as Manifest;

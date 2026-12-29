@@ -1,4 +1,5 @@
 "use client";
+import { NoticeEditor } from "./NoticeEditor";
 import { useEffect, useState } from "react";
 import {
   Pencil,
@@ -119,7 +120,7 @@ export function Admin({
   initialTab?: "users" | "security";
 }) {
   const [mode, setMode] = useState<"list" | "edit" | "delete">("list"),
-    [tab, setTab] = useState<"users" | "security">(initialTab),
+    [tab, setTab] = useState<"users" | "security" | "notices">(initialTab),
     [selected, setSelected] = useState<Person | null>(null),
     [search, setSearch] = useState(""),
     [name, setName] = useState(""),
@@ -351,8 +352,13 @@ export function Admin({
                 >
                   Мониторинг
                 </button>
+                <button type="button" role="tab" aria-selected={tab === "notices"}
+                  className={tab === "notices" ? "selected" : ""} onClick={() => setTab("notices")}>
+                  Объявления
+                </button>
               </div>
             )}
+            {admin && tab === "notices" && <NoticeEditor />}
             {admin && tab === "users" && (
               <>
                 {admin && (
